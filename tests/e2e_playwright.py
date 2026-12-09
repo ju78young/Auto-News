@@ -1,0 +1,382 @@
+"""Playwright 화면 테스트 — 폰(390×844)과 데스크톱(1440×900).
+
+실행:
+    LD_LIBRARY_PATH=/workspace/.pwlibs/root/usr/lib/x86_64-linux-gnu \
+    LD_LIBRARY_PATH=$LD_LIBRARY_PATH:/workspace/.pwlibs/root/lib/x86_64-linux-gnu \
+    python3 tests/e2e_playwright.py
+
+스크린샷: tests/screenshots/*.png
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from playwright.sync_api import sync_playwright, expect
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SERVER = os.path.join(ROOT, "desktop", "server.py")
+SHOTS = os.path.join(ROOT, "tests", "screenshots")
+os.makedirs(SHOTS, exist_ok=True)
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class Api:
+    def __init__(self, base):
+        self.base = base
+
+    def call(self, path, method="GET", body=None, token=None):
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(self.base + urllib.parse.quote(path, safe="/?=&:%,."),
+                                     data=data, method=method)
+        req.add_header("Content-Type", "application/json")
+        if token:
+            req.add_header("Authorization", "Bearer " + token)
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                return r.status, (json.loads(r.read() or b"{}"))
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read() or b"{}")
+
+
+def seed(api):
+    api.call("/api/setup", "POST", {"password": "1234"})
+    adm = api.call("/api/auth/login", "POST", {"mode": "admin", "password": "1234"})[1]["token"]
+    for name, pin in (("김기자", "1111"), ("박기자", "2222")):
+        api.call("/api/users", "POST", {"name": name, "pin": pin}, adm)
+    kim = api.call("/api/auth/login", "POST", {"name": "김기자", "pin": "1111"})[1]["token"]
+    park = api.call("/api/auth/login", "POST", {"name": "박기자", "pin": "2222"})[1]["token"]
+    samples = [
+        ("부산시, 시내버스 노선 다음 달부터 개편", "리포트", kim,
+         "다음 달부터 시내버스 12개 노선이 조정됩니다. 주요 내용을 취재했습니다.",
+         "부산시가 다음 달 1일부터 시내버스 12개 노선을 조정합니다.\n출퇴근 시간대 배차 간격이 평균 3분 줄어들 전망입니다.\n시는 이용객이 많은 구간을 중심으로 노선을 재편했다고 설명했습니다.", "1210_1R_02.mp4"),
+        ("지역 축제 개막… 주말 관광객 몰린다", "단신", kim,
+         "지역 축제가 오늘 개막했습니다.", "축제 첫날부터 관광객 발길이 이어지고 있습니다.", ""),
+        ("긴급) 태풍 영향권… 야외 행사 취소", "리포트", park,
+         "태풍 영향으로 오늘 저녁 야외 행사가 모두 취소됐습니다.",
+         "시는 안전을 위해 야간 행사도 취소한다고 밝혔습니다.\n대체 일정은 추후 공지됩니다.", "1210_2R_01.mp4"),
+        ("시의회 정례회 개회", "대담", kim,
+         "시의회 정례회가 오늘 개회했습니다.", "이번 정례회에서는 예산안이 집중 심사됩니다.", ""),
+        ("프로야구 개막전 매진", "스팟", park,
+         "프로야구 개막전이 매진됐습니다.", "구단은 관중 안전 관리에 만전을 기하고 있습니다.", "1210_S_03.mp4"),
+    ]
+    ids = []
+    for title, type_, tok, anchor, body, clip in samples:
+        st, b = api.call("/api/articles", "POST", {
+            "title": title, "type": type_, "anchor": anchor, "body": body,
+            "keywords": title.split()[0], "clip_id": clip, "air_date": today_str(),
+        }, tok)
+        ids.append(b["article"]["id"])
+        if type_ != "스팟":
+            api.call(f"/api/articles/{b['article']['id']}/submit", "POST", {}, tok)
+            api.call(f"/api/articles/{b['article']['id']}/review", "POST", {"decision": "approve"}, adm)
+    api.call("/api/notices", "POST", {"title": "오늘 데스크 브리핑 10:30",
+                                      "body": "속보 대비 클립 ID를 미리 확인해 주세요.", "pinned": True}, adm)
+    return adm, kim, ids
+
+
+def today_str():
+    return time.strftime("%Y-%m-%d")
+
+
+def main():
+    data_dir = tempfile.mkdtemp(prefix="nd_e2e_")
+    port = free_port()
+    base = f"http://127.0.0.1:{port}"
+    env = dict(os.environ, NEWSDESK_QUIET="1")
+    proc = subprocess.Popen([sys.executable, SERVER, "--port", str(port), "--no-browser",
+                             "--data", data_dir, "--host", "127.0.0.1"],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT, env=env)
+    api = Api(base)
+    for _ in range(80):
+        try:
+            if api.call("/api/health")[0] == 200:
+                break
+        except Exception:
+            time.sleep(0.15)
+    adm, kim, ids = seed(api)
+    errors = []
+    results = []
+
+    def step(name, fn):
+        t0 = time.time()
+        fn()
+        results.append((name, time.time() - t0))
+        print(f"PASS {name} ({time.time() - t0:.1f}s)")
+
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch()
+
+            # ───────────────────────── 폰 390×844
+            m = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2,
+                                    is_mobile=True, has_touch=True, locale="ko-KR")
+            page = m.new_page()
+            page.on("pageerror", lambda e: errors.append(f"mobile pageerror: {e}"))
+            page.on("console", lambda msg: errors.append(f"mobile console: {msg.text}") if msg.type == "error" else None)
+
+            def mobile_login_reporter():
+                page.goto(base + "/", wait_until="networkidle")
+                expect(page.locator("#login")).to_be_visible()
+                page.screenshot(path=os.path.join(SHOTS, "01_mobile_login.png"))
+                page.fill("#login-name", "김기자")
+                page.fill("#login-pin", "1111")
+                page.click("#login-go")
+                expect(page.locator("#app")).to_be_visible()
+                expect(page.locator(".topbar")).to_contain_text("김기자")
+            step("폰: 기자 로그인", mobile_login_reporter)
+
+            def mobile_list():
+                expect(page.locator(".acard").first).to_be_visible()
+                page.screenshot(path=os.path.join(SHOTS, "02_mobile_articles.png"), full_page=False)
+            step("폰: 기사 목록", mobile_list)
+
+            def mobile_create():
+                page.click("#new-article")
+                expect(page.locator("#editor")).to_be_visible()
+                page.fill("#ed-title", "모바일에서 쓴 기사 · 공원 준공")
+                page.select_option("#ed-type", "단신")
+                page.fill("#ed-anchor", "정관 구목정공원 준공식이 열렸습니다.")
+                page.fill("#ed-body", "공원은 주민 쉼터로 조성됐습니다. " * 12)
+                dur = page.inner_text("#ed-duration")
+                assert dur != "00:00", "소요시간 자동계산 실패"
+                page.screenshot(path=os.path.join(SHOTS, "03_mobile_editor.png"))
+                page.click("#ed-save")
+                expect(page.locator("#editor")).to_be_hidden()
+                expect(page.locator(".acard").first).to_contain_text("공원 준공")
+            step("폰: 기사 작성·저장", mobile_create)
+
+            def mobile_other_delete_blocked():
+                page.locator(".acard", has_text="긴급) 태풍").first.click()
+                expect(page.locator("#editor")).to_be_visible()
+                assert page.locator("#ed-delete").is_hidden(), "남의 기사에 삭제 버튼이 보임"
+                expect(page.locator("#ed-save")).to_be_disabled()
+                page.screenshot(path=os.path.join(SHOTS, "04_mobile_other_article.png"))
+                page.click("#ed-close")
+            step("폰: 남의 기사 삭제 버튼 차단", mobile_other_delete_blocked)
+
+            def mobile_notices():
+                page.click('#mainnav button[data-view="notices"]')
+                expect(page.locator(".ncard").first).to_be_visible()
+                expect(page.locator(".ncard").first).to_contain_text("브리핑")
+                page.screenshot(path=os.path.join(SHOTS, "05_mobile_notices.png"))
+            step("폰: 공지사항", mobile_notices)
+
+            def mobile_cue_readonly():
+                page.click('#mainnav button[data-view="cuesheet"]')
+                expect(page.locator("#cue-news-tabs button").first).to_be_visible()
+                # 기자에게는 확정 버튼이 없다
+                assert page.locator("#cue-confirm").is_hidden()
+                assert page.locator("#cue-news-tabs .addnews").count() == 0
+                page.screenshot(path=os.path.join(SHOTS, "06_mobile_cuesheet.png"))
+            step("폰: 큐시트 열람(권한)", mobile_cue_readonly)
+
+            m.close()
+
+            # ───────────────────────── 데스크톱 1440×900 (데스크)
+            d = browser.new_context(viewport={"width": 1440, "height": 900}, locale="ko-KR")
+            dp = d.new_page()
+            dp.on("pageerror", lambda e: errors.append(f"desktop pageerror: {e}"))
+            dp.on("console", lambda msg: errors.append(f"desktop console: {msg.text}") if msg.type == "error" else None)
+
+            def desktop_login_admin():
+                dp.goto(base + "/", wait_until="networkidle")
+                dp.click('#login-mode button[data-mode="admin"]')
+                dp.fill("#login-pw", "1234")
+                dp.click('#login-admin button[type="submit"]')
+                expect(dp.locator("#app")).to_be_visible()
+                expect(dp.locator("#who")).to_contain_text("데스크")
+                dp.screenshot(path=os.path.join(SHOTS, "10_desktop_articles.png"))
+            step("PC: 데스크 로그인", desktop_login_admin)
+
+            def desktop_article_list():
+                expect(dp.locator(".acard").first).to_be_visible()
+                assert dp.locator(".acard").count() >= 5
+                dp.click('#status-chips button[data-status="submitted"]')
+                dp.wait_for_timeout(400)
+                dp.click('#status-chips button[data-status=""]')
+                dp.wait_for_timeout(400)
+                dp.screenshot(path=os.path.join(SHOTS, "11_desktop_articles_desk.png"))
+            step("PC: 기사 목록·필터", desktop_article_list)
+
+            def desktop_cuesheet_build():
+                dp.click('#mainnav button[data-view="cuesheet"]')
+                expect(dp.locator("#rundown-list")).to_be_visible()
+                dp.click('#cue-news-tabs button:has-text("뉴스투데이")')
+                dp.wait_for_timeout(300)
+                dp.fill("#cue-target", "10:00")
+                dp.press("#cue-target", "Tab")
+                dp.wait_for_timeout(400)
+                # 승인 기사 3건 담기
+                picks = dp.locator("#pick-list .pickitem")
+                expect(picks.first).to_be_visible()
+                for i in range(3):
+                    dp.locator("#pick-list .pickitem").first.click()
+                    dp.wait_for_timeout(350)
+                rows = dp.locator("#rundown-list .ritem")
+                assert rows.count() == 3, rows.count()
+                # 순서 위로
+                dp.locator("#rundown-list .ritem").nth(2).locator('[data-act="up"]').click()
+                dp.wait_for_timeout(300)
+                # 상태 ON AIR
+                dp.locator("#rundown-list .ritem").first.locator('select[data-act="status"]').select_option("ON AIR")
+                dp.wait_for_timeout(350)
+                # 속보 표시
+                dp.locator("#rundown-list .ritem").first.locator('[data-act="breaking"]').click()
+                dp.wait_for_timeout(350)
+                import re as _re
+                expect(dp.locator("#rundown-list .ritem").first).to_have_class(_re.compile("onair"))
+                dp.screenshot(path=os.path.join(SHOTS, "12_desktop_cuesheet.png"))
+                # 요약에 누적/목표/여유 표시
+                expect(dp.locator("#cue-summary")).to_contain_text("여유")
+            step("PC: 큐시트 편성(담기·이동·ON AIR·속보)", desktop_cuesheet_build)
+
+            def desktop_export_csv():
+                dp.click("#cue-export-menu")
+                with dp.expect_download() as dl:
+                    dp.click('#cue-export-pop button[data-export="csv"]')
+                path = dl.value.path()
+                text = open(path, encoding="utf-8-sig").read()
+                assert text.splitlines()[0].startswith("뉴스,순번"), text.splitlines()[0]
+                assert "뉴스투데이" in text.splitlines()[1], text.splitlines()[1]
+                assert "ON AIR" in text
+                dp.wait_for_timeout(300)
+            step("PC: CSV 내보내기", desktop_export_csv)
+
+            def desktop_confirm():
+                dp.on("dialog", lambda dlg: dlg.accept())
+                dp.click("#cue-confirm")
+                expect(dp.locator("#modal")).to_be_visible()
+                dp.click("#modal-ok")
+                dp.wait_for_timeout(700)
+                expect(dp.locator("#cue-status")).to_contain_text("확정")
+                assert dp.locator("#cue-unlock").is_visible()
+                dp.screenshot(path=os.path.join(SHOTS, "13_desktop_confirmed.png"))
+            step("PC: 큐시트 확정·잠금", desktop_confirm)
+
+            def desktop_locked():
+                assert dp.locator("#rundown-list .ritem").first.locator('[data-act="up"]').is_disabled() is False
+                # 잠금 상태에서는 상태 변경 불가
+                assert dp.locator("#rundown-list select[data-act=status]").first.is_disabled()
+            step("PC: 확정 후 잠금 확인", desktop_locked)
+
+            def desktop_print():
+                pg = d.new_page()
+                pg.goto(base + "/print.html?date=" + today_str() + "&news=news2", wait_until="networkidle")
+                expect(pg.locator("table")).to_be_visible()
+                expect(pg.locator(".head h1")).to_contain_text("뉴스투데이")
+                pg.screenshot(path=os.path.join(SHOTS, "14_print.png"), full_page=True)
+                pg.close()
+            step("PC: 인쇄(PDF) 보기", desktop_print)
+
+            def desktop_prompter():
+                pg = d.new_page()
+                pg.set_viewport_size({"width": 1440, "height": 900})
+                pg.goto(base + "/prompter.html?date=" + today_str() + "&news=news2", wait_until="networkidle")
+                expect(pg.locator(".item").first).to_be_visible()
+                expect(pg.locator("#pnews")).to_contain_text("뉴스투데이")
+                expect(pg.locator("#pstatus")).to_contain_text("확정")
+                pg.screenshot(path=os.path.join(SHOTS, "15_prompter.png"))
+                # 자동 스크롤
+                before = pg.evaluate("window.scrollY")
+                pg.keyboard.press("Space")
+                pg.wait_for_timeout(1200)
+                pg.keyboard.press("Space")
+                after = pg.evaluate("window.scrollY")
+                assert after > before, (before, after)
+                # 글씨 크기/거울/다음 꼭지
+                pg.click("#pmirror")
+                assert pg.evaluate("document.body.classList.contains('mirror')")
+                pg.click("#pplay")
+                pg.wait_for_timeout(300)
+                pg.click("#pplay")
+                pg.keyboard.press("n")
+                pg.wait_for_timeout(500)
+                pg.screenshot(path=os.path.join(SHOTS, "16_prompter_mirror.png"))
+                pg.close()
+            step("PC: 프롬프터(자동스크롤·거울·꼭지 이동)", desktop_prompter)
+
+            def prompter_live_update():
+                pg = d.new_page()
+                pg.goto(base + "/prompter.html?date=" + today_str() + "&news=news3", wait_until="networkidle")
+                expect(pg.locator(".loading")).to_be_visible()
+                # 데스크가 뉴스라인 큐시트를 새로 편성
+                st, b = api.call("/api/cuesheets/%s/news3/items" % today_str(), "POST", {"article_id": ids[3]}, adm)
+                assert st == 201, b
+                api.call("/api/cuesheets/%s/news3/confirm" % today_str(), "POST", {}, adm)
+                pg.wait_for_timeout(9500)
+                expect(pg.locator(".item").first).to_be_visible()
+                expect(pg.locator("#psync")).to_contain_text("동기화")
+                pg.screenshot(path=os.path.join(SHOTS, "17_prompter_live.png"))
+                pg.close()
+            step("PC: 프롬프터 자동 동기화(데스크 편성 반영)", prompter_live_update)
+
+            def desktop_settings():
+                dp.click('#mainnav button[data-view="settings"]')
+                expect(dp.locator("#settings-admin")).to_be_visible()
+                expect(dp.locator("#lan-primary")).to_contain_text("http://")
+                expect(dp.locator("#program-list .prow")).to_have_count(4)
+                dp.screenshot(path=os.path.join(SHOTS, "18_desktop_settings.png"), full_page=True)
+                # 뉴스 이름 변경
+                first = dp.locator("#program-list .prow input").first
+                first.fill("모닝와이드 (평일)")
+                first.press("Tab")
+                dp.wait_for_timeout(700)
+                expect(dp.locator("#cue-news-tabs")).to_contain_text("모닝와이드 (평일)")
+            step("PC: 설정(사내망 주소·뉴스 제목 변경)", desktop_settings)
+
+            def desktop_logo():
+                logo = "/workspace/work/news-desk-app/tests/assets/logo_test.png"
+                dp.set_input_files("#set-logo-input", logo)
+                dp.wait_for_timeout(900)
+                assert dp.locator("#logo-preview img").count() == 1
+                assert dp.evaluate("!!document.querySelector('.topbar .logo-img')")
+                dp.screenshot(path=os.path.join(SHOTS, "19_desktop_logo.png"))
+            step("PC: 로고 업로드", desktop_logo)
+
+            def desktop_user_mgmt():
+                dp.click('#mainnav button[data-view="settings"]')
+                dp.fill("#user-name-new", "최기자")
+                dp.fill("#user-pin-new", "4444")
+                dp.click("#user-add")
+                dp.wait_for_timeout(700)
+                expect(dp.locator("#user-list")).to_contain_text("최기자")
+            step("PC: 사용자 추가", desktop_user_mgmt)
+
+            d.close()
+            browser.close()
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        shutil.rmtree(data_dir, ignore_errors=True)
+
+    print("\n--- 결과 ---")
+    for name, dt in results:
+        print(f"  {name}: {dt:.1f}s")
+    if errors:
+        print("\nJS 오류:")
+        for e in errors[:20]:
+            print("  ", e)
+        raise SystemExit(1)
+    print("\nALL PASS — 스크린샷:", SHOTS)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,868 @@
+#!/usr/bin/env python3
+"""뉴스 데스크 서버 — 인터넷 되는 PC 1대에서 실행하는 사내망 중계 서버.
+
+  * 웹 UI(docs/) 제공: 기사 작성·검색, 뉴스별 큐시트 편성, 프롬프터, 공지, 설정
+  * 로컬 데이터(data/)를 REST API 로 서빙 → 사내망 다른 PC·태블릿·폰이 접속
+  * 구글 드라이브(NewsDesk_Shared/)와 주기적/수동 양방향 동기화
+  * 확정·저장 때마다 송출용 큐시트 파일을 지정 폴더(네트워크 공유 포함)에 자동 저장
+
+표준 라이브러리만 사용한다(외부 패키지 설치 불필요, 오프라인 동작).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import platform
+import re
+import secrets
+import socket
+import sys
+import threading
+import time
+import urllib.parse
+import webbrowser
+from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, BASE_DIR)
+
+import auth          # noqa: E402
+import drive as drive_mod   # noqa: E402
+import exporters     # noqa: E402
+import laninfo       # noqa: E402
+import store as store_mod   # noqa: E402
+import updater       # noqa: E402
+
+VERSION = "1.0.0"
+APP_NAME = "NewsDesk"
+KST = timezone(timedelta(hours=9))
+DATE_RX = r"\d{4}-\d{2}-\d{2}"
+NEWS_RX = r"[a-z0-9_]{1,24}"
+
+
+def log(*args) -> None:
+    print(*args, flush=True)
+
+
+# ---------------------------------------------------------------- 애플리케이션
+class App:
+    def __init__(self, data_dir: str, docs_dir: str, host: str, port: int, demo: bool = False):
+        self.data_dir = os.path.abspath(data_dir)
+        self.docs_dir = os.path.abspath(docs_dir)
+        self.host = host
+        self.port = port
+        self.started_at = datetime.now(KST).isoformat(timespec="seconds")
+        self.store = store_mod.Store(self.data_dir)
+        self.throttle = auth.LoginThrottle()
+        self.demo = demo
+        root_name = self.store.settings.get("drive", {}).get("folder_name") or "NewsDesk_Shared"
+        self.drive = drive_mod.GoogleDrive(os.path.join(self.data_dir, "drive_token.json"), BASE_DIR, root_name)
+        self.sync = drive_mod.DriveSync(self.store, self.drive, self.store.sync_path, logger=log)
+        self.store.on_change = self._on_store_change
+        self._push_timer: threading.Timer | None = None
+        self._oauth_states: dict[str, float] = {}
+        self._sync_guard = threading.Lock()
+        self._update_cache: dict | None = None
+        self._update_checked_at = 0.0
+        if demo:
+            self.store.settings["demo_mode"] = True
+        self._start_auto_sync()
+
+    # ------------------------------------------------------------ 동기화 예약
+    def _on_store_change(self, key: str) -> None:
+        """파일이 바뀌면 잠시 뒤 드라이브로 올린다(연속 저장은 묶어서)."""
+        if not self.drive.connected:
+            return
+        if self._push_timer:
+            self._push_timer.cancel()
+        self._push_timer = threading.Timer(3.0, self.sync_now, kwargs={"reason": "change:" + key})
+        self._push_timer.daemon = True
+        self._push_timer.start()
+
+    def _start_auto_sync(self) -> None:
+        minutes = int(self.store.settings.get("drive", {}).get("auto_sync_min") or 0)
+        if not minutes:
+            return
+
+        def loop():
+            while True:
+                time.sleep(minutes * 60)
+                if self.drive.connected:
+                    self.sync_now(reason="auto")
+
+        threading.Thread(target=loop, daemon=True).start()
+
+    def sync_now(self, reason: str = "manual") -> dict:
+        if not self.drive.connected:
+            return {"ok": False, "errors": ["구글 드라이브에 연결되어 있지 않습니다. (오프라인 데모 모드)"]}
+        if not self._sync_guard.acquire(blocking=False):
+            return {"ok": False, "errors": ["동기화가 이미 진행 중입니다."]}
+        try:
+            result = self.sync.sync()
+            result["reason"] = reason
+            return result
+        finally:
+            self._sync_guard.release()
+
+    # ------------------------------------------------------------ 상태
+    def status(self) -> dict:
+        if self.drive.connected:
+            mode = "drive"
+        elif self.demo:
+            mode = "demo"
+        else:
+            mode = "local"
+        return {
+            "app": APP_NAME,
+            "version": VERSION,
+            "time": datetime.now(KST).isoformat(timespec="seconds"),
+            "mode": mode,
+            "first_run": not self.store.admin_configured,
+            "server": {
+                "host": self.host,
+                "port": self.port,
+                "started_at": self.started_at,
+                "lan": laninfo.access_urls(self.port),
+                "platform": platform.system(),
+                "python": platform.python_version(),
+            },
+            "settings": self.store.settings_public(),
+            "drive": self.drive.status(),
+            "sync": self.sync.status(),
+            "stats": self.store.db_stats(),
+            "update": ({"latest": self._update_cache.get("latest"),
+                        "update_available": self._update_cache.get("update_available")}
+                       if self._update_cache else None),
+        }
+
+    def issue_token(self, actor: dict) -> str:
+        return auth.make_token(self.store.server_key,
+                               {"sub": actor["id"], "name": actor["name"], "role": actor["role"]})
+
+    # ------------------------------------------------------------ 업데이트
+    def check_update(self, force: bool = False) -> dict:
+        if not force and self._update_cache and time.time() - self._update_checked_at < 600:
+            return self._update_cache
+        result = updater.check(VERSION)
+        self._update_cache = result
+        self._update_checked_at = time.time()
+        return result
+
+
+# ---------------------------------------------------------------- 라우팅
+ROUTES: list[tuple[str, re.Pattern, str]] = []
+
+
+def route(method: str, pattern: str):
+    def wrap(fn):
+        ROUTES.append((method, re.compile("^" + pattern + "$"), fn.__name__))
+        return fn
+    return wrap
+
+
+class ApiError(Exception):
+    def __init__(self, status: int, code: str, message: str):
+        super().__init__(message)
+        self.status, self.code, self.message = status, code, message
+
+
+def need_auth(ctx: dict) -> dict:
+    if not ctx.get("actor"):
+        raise ApiError(401, "unauthorized", "로그인이 필요합니다.")
+    return ctx["actor"]
+
+
+def need_admin(ctx: dict) -> dict:
+    actor = need_auth(ctx)
+    if actor.get("role") != "admin":
+        raise ApiError(403, "forbidden", "데스크(관리자) 권한이 필요합니다.")
+    return actor
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = f"NewsDesk/{VERSION}"
+    protocol_version = "HTTP/1.1"
+    app: App  # 서버 생성 시 주입
+
+    # ------------------------------------------------------------ 공통
+    def log_message(self, fmt, *args):
+        if os.environ.get("NEWSDESK_QUIET"):
+            return
+        log(f"{self.address_string()} - {fmt % args}")
+
+    def _json(self, status: int, payload) -> None:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _binary(self, status: int, body: bytes, content_type: str, extra: dict | None = None) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _read_body(self) -> dict:
+        length = int(self.headers.get("Content-Length") or 0)
+        if length > 16 * 1024 * 1024:
+            raise ApiError(413, "too_large", "요청이 너무 큽니다.")
+        if length == 0:
+            return {}
+        raw = self.rfile.read(length)
+        try:
+            data = json.loads(raw.decode("utf-8"))
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            raise ApiError(400, "bad_json", "JSON 형식이 올바르지 않습니다.")
+        if not isinstance(data, dict):
+            raise ApiError(400, "bad_json", "JSON 객체를 보내 주세요.")
+        return data
+
+    def _actor(self) -> dict | None:
+        header = self.headers.get("Authorization", "")
+        token = header[7:].strip() if header.lower().startswith("bearer ") else ""
+        if not token:
+            token = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("token", [""])[0]
+        if not token:
+            return None
+        payload = auth.verify_token(self.app.store.server_key, token)
+        if not payload:
+            return None
+        if payload.get("role") != "admin":
+            user = self.app.store.get_user(payload.get("sub", ""))
+            if not user or not user.get("active", True):
+                return None
+        return {"id": payload["sub"], "name": payload["name"], "role": payload["role"]}
+
+    def _dispatch(self, method: str) -> None:
+        parsed = urllib.parse.urlparse(self.path)
+        path = urllib.parse.unquote(parsed.path)
+        if method == "GET" and not path.startswith("/api/") and not path.startswith("/oauth2callback"):
+            return self._serve_static(path)
+        if method == "GET" and path == "/oauth2callback":
+            return self._oauth_callback(parsed)
+        for m, rx, fname in ROUTES:
+            if m != method:
+                continue
+            match = rx.match(path)
+            if not match:
+                continue
+            ctx = {
+                "app": self.app,
+                "params": match.groupdict(),
+                "query": {k: v[0] for k, v in urllib.parse.parse_qs(parsed.query).items()},
+                "actor": None if path == "/api/auth/login" else self._actor(),
+                "ip": self.client_address[0],
+                "headers": self.headers,
+            }
+            try:
+                if method in ("POST", "PUT", "PATCH", "DELETE"):
+                    ctx["body"] = self._read_body()
+                else:
+                    ctx["body"] = {}
+                result = getattr(self, fname)(ctx)
+                if result is None:
+                    return
+                status, payload = result if isinstance(result, tuple) else (200, result)
+                return self._json(status, payload)
+            except ApiError as exc:
+                return self._json(exc.status, {"error": exc.code, "message": exc.message})
+            except store_mod.StoreError as exc:
+                return self._json(exc.status, {"error": exc.code, "message": exc.message})
+            except drive_mod.DriveError as exc:
+                return self._json(502, {"error": "drive_error", "message": str(exc)})
+            except updater.Error as exc:
+                return self._json(400, {"error": "update_error", "message": str(exc)})
+            except BrokenPipeError:
+                return
+            except Exception as exc:  # pragma: no cover - 예상 못한 오류
+                log(f"[error] {method} {path}: {exc!r}")
+                return self._json(500, {"error": "server_error", "message": f"서버 오류: {exc}"})
+        return self._json(404, {"error": "not_found", "message": f"없는 주소입니다: {path}"})
+
+    def do_GET(self):    # noqa: N802
+        self._dispatch("GET")
+
+    def do_POST(self):   # noqa: N802
+        self._dispatch("POST")
+
+    def do_PUT(self):    # noqa: N802
+        self._dispatch("PUT")
+
+    def do_PATCH(self):  # noqa: N802
+        self._dispatch("PATCH")
+
+    def do_DELETE(self):  # noqa: N802
+        self._dispatch("DELETE")
+
+    def do_OPTIONS(self):  # noqa: N802
+        self.send_response(204)
+        self.send_header("Allow", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+        self.end_headers()
+
+    # ------------------------------------------------------------ 정적 파일
+    CONTENT_TYPES = {
+        ".html": "text/html; charset=utf-8", ".js": "application/javascript; charset=utf-8",
+        ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8",
+        ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon",
+        ".webmanifest": "application/manifest+json", ".txt": "text/plain; charset=utf-8",
+    }
+
+    def _serve_static(self, path: str) -> None:
+        if path in ("/", ""):
+            path = "/index.html"
+        rel = path.lstrip("/")
+        target = os.path.normpath(os.path.join(self.app.docs_dir, rel))
+        if not target.startswith(self.app.docs_dir):
+            return self._json(403, {"error": "forbidden", "message": "허용되지 않는 경로입니다."})
+        if not os.path.isfile(target):
+            if "." not in os.path.basename(rel):
+                target = os.path.join(self.app.docs_dir, "index.html")
+            else:
+                return self._json(404, {"error": "not_found", "message": "파일이 없습니다."})
+        ext = os.path.splitext(target)[1].lower()
+        ctype = self.CONTENT_TYPES.get(ext, "application/octet-stream")
+        with open(target, "rb") as f:
+            body = f.read()
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    # ------------------------------------------------------------ OAuth 콜백
+    def _oauth_callback(self, parsed) -> None:
+        q = {k: v[0] for k, v in urllib.parse.parse_qs(parsed.query).items()}
+        state = q.get("state", "")
+        expires = self.app._oauth_states.pop(state, 0)
+        if not state or expires < time.time():
+            return self._redirect("/?drive=error&message=state")
+        if q.get("error"):
+            return self._redirect("/?drive=error&message=" + urllib.parse.quote(q["error"]))
+        redirect_uri = f"http://127.0.0.1:{self.app.port}/oauth2callback"
+        try:
+            self.app.drive.exchange_code(q.get("code", ""), redirect_uri)
+        except Exception as exc:
+            log(f"[drive] 토큰 교환 실패: {exc}")
+            return self._redirect("/?drive=error&message=" + urllib.parse.quote(str(exc)[:200]))
+        try:
+            self.app.sync_now(reason="connect")
+        except Exception:
+            pass
+        return self._redirect("/?drive=connected")
+
+    def _redirect(self, location: str) -> None:
+        self.send_response(302)
+        self.send_header("Location", location)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    # ------------------------------------------------------------ 기본
+    @route("GET", r"/api/health")
+    def api_health(self, ctx):
+        return {"ok": True, "app": APP_NAME, "version": VERSION,
+                "time": datetime.now(KST).isoformat(timespec="seconds")}
+
+    @route("GET", r"/api/status")
+    def api_status(self, ctx):
+        payload = ctx["app"].status()
+        payload["me"] = ctx.get("actor")
+        return payload
+
+    @route("GET", r"/api/users/public")
+    def api_users_public(self, ctx):
+        return {"users": ctx["app"].store.list_users(),
+                "admin_configured": ctx["app"].store.admin_configured}
+
+    @route("GET", r"/api/programs")
+    def api_programs(self, ctx):
+        need_auth(ctx)
+        return {"programs": ctx["app"].store.list_programs()}
+
+    @route("POST", r"/api/programs")
+    def api_program_create(self, ctx):
+        actor = need_admin(ctx)
+        body = ctx["body"]
+        return 201, {"program": ctx["app"].store.create_program(
+            str(body.get("name") or ""), actor, body.get("id") or None)}
+
+    @route("PATCH", r"/api/programs/(?P<pid>" + NEWS_RX + r")")
+    def api_program_update(self, ctx):
+        actor = need_admin(ctx)
+        return {"program": ctx["app"].store.update_program(ctx["params"]["pid"], ctx["body"], actor)}
+
+    @route("DELETE", r"/api/programs/(?P<pid>" + NEWS_RX + r")")
+    def api_program_delete(self, ctx):
+        actor = need_admin(ctx)
+        ctx["app"].store.delete_program(ctx["params"]["pid"], actor)
+        return {"ok": True}
+
+    # ------------------------------------------------------------ 인증
+    @route("POST", r"/api/auth/login")
+    def api_login(self, ctx):
+        body = ctx["body"]
+        app: App = ctx["app"]
+        key = ctx["ip"]
+        blocked = app.throttle.check(key)
+        if blocked:
+            raise ApiError(429, "too_many_attempts", f"로그인 시도가 많습니다. {blocked}초 후 다시 시도하세요.")
+        if body.get("mode") == "admin":
+            if not app.store.admin_configured:
+                raise ApiError(409, "setup_required", "관리자 비밀번호가 아직 없습니다. 먼저 초기 설정을 해 주세요.")
+            if not app.store.verify_admin_password(str(body.get("password") or "")):
+                app.throttle.fail(key)
+                raise ApiError(401, "bad_password", "관리자 비밀번호가 맞지 않습니다.")
+            actor = {"id": "admin", "name": "데스크", "role": "admin"}
+        else:
+            try:
+                actor = app.store.verify_user_pin(str(body.get("name") or ""), str(body.get("pin") or ""))
+            except store_mod.Unauthorized as exc:
+                app.throttle.fail(key)
+                raise ApiError(401, exc.code, exc.message)
+        app.throttle.reset(key)
+        token = app.issue_token(actor)
+        return {"token": token, "user": actor, "status": app.status()}
+
+    @route("POST", r"/api/auth/register")
+    def api_register(self, ctx):
+        body = ctx["body"]
+        app: App = ctx["app"]
+        actor = app.store.create_user(str(body.get("name") or ""), str(body.get("pin") or ""), "reporter")
+        return {"token": app.issue_token(actor), "user": actor}
+
+    @route("POST", r"/api/auth/logout")
+    def api_logout(self, ctx):
+        return {"ok": True}
+
+    @route("GET", r"/api/me")
+    def api_me(self, ctx):
+        return {"user": need_auth(ctx), "status": ctx["app"].status()}
+
+    @route("POST", r"/api/me/pin")
+    def api_me_pin(self, ctx):
+        actor = need_auth(ctx)
+        if actor["role"] == "admin":
+            raise ApiError(400, "admin_account", "데스크는 '관리자 비밀번호 변경'을 사용하세요.")
+        body = ctx["body"]
+        ctx["app"].store.change_own_pin(actor["id"], str(body.get("current") or ""), str(body.get("new") or ""))
+        return {"ok": True}
+
+    @route("POST", r"/api/setup")
+    def api_setup(self, ctx):
+        app: App = ctx["app"]
+        if app.store.admin_configured:
+            raise ApiError(409, "already_setup", "관리자 비밀번호가 이미 설정되어 있습니다.")
+        app.store.set_admin_password(str(ctx["body"].get("password") or ""))
+        log("[setup] 관리자 비밀번호가 설정되었습니다.")
+        return {"ok": True}
+
+    @route("POST", r"/api/admin/password")
+    def api_admin_password(self, ctx):
+        need_admin(ctx)
+        body = ctx["body"]
+        ctx["app"].store.change_admin_password(str(body.get("current") or ""), str(body.get("new") or ""))
+        return {"ok": True}
+
+    # ------------------------------------------------------------ 기사
+    @route("GET", r"/api/articles")
+    def api_articles(self, ctx):
+        need_auth(ctx)
+        q = ctx["query"]
+        return {"articles": ctx["app"].store.list_articles(
+            q=q.get("q", ""), author=q.get("author", ""), date=q.get("date", ""),
+            type_=q.get("type", ""), status=q.get("status", ""))}
+
+    @route("POST", r"/api/articles")
+    def api_article_create(self, ctx):
+        actor = need_auth(ctx)
+        return 201, {"article": ctx["app"].store.create_article(ctx["body"], actor)}
+
+    @route("GET", r"/api/articles/(?P<id>[A-Za-z0-9_\-]+)")
+    def api_article_get(self, ctx):
+        need_auth(ctx)
+        return {"article": ctx["app"].store.get_article(ctx["params"]["id"])}
+
+    @route("PUT", r"/api/articles/(?P<id>[A-Za-z0-9_\-]+)")
+    def api_article_update(self, ctx):
+        actor = need_auth(ctx)
+        base_rev = ctx["body"].pop("base_rev", None)
+        return {"article": ctx["app"].store.update_article(
+            ctx["params"]["id"], ctx["body"], actor, int(base_rev) if base_rev is not None else None)}
+
+    @route("DELETE", r"/api/articles/(?P<id>[A-Za-z0-9_\-]+)")
+    def api_article_delete(self, ctx):
+        actor = need_auth(ctx)
+        ctx["app"].store.delete_article(ctx["params"]["id"], actor)
+        return {"ok": True}
+
+    @route("POST", r"/api/articles/(?P<id>[A-Za-z0-9_\-]+)/submit")
+    def api_article_submit(self, ctx):
+        actor = need_auth(ctx)
+        return {"article": ctx["app"].store.submit_article(ctx["params"]["id"], actor)}
+
+    @route("POST", r"/api/articles/(?P<id>[A-Za-z0-9_\-]+)/review")
+    def api_article_review(self, ctx):
+        actor = need_admin(ctx)
+        body = ctx["body"]
+        return {"article": ctx["app"].store.review_article(
+            ctx["params"]["id"], str(body.get("decision") or ""), str(body.get("note") or ""), actor)}
+
+    # ------------------------------------------------------------ 큐시트(뉴스별)
+    @route("GET", r"/api/cuesheets")
+    def api_cuesheets(self, ctx):
+        need_auth(ctx)
+        return {"cuesheets": ctx["app"].store.list_cuesheets(ctx["query"].get("date") or None)}
+
+    @route("GET", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")")
+    def api_cue_get(self, ctx):
+        need_auth(ctx)
+        return {"cuesheet": ctx["app"].store.get_cuesheet(ctx["params"]["date"], ctx["params"]["news"], create=False)}
+
+    @route("PUT", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")")
+    def api_cue_save(self, ctx):
+        actor = need_admin(ctx)
+        return {"cuesheet": ctx["app"].store.save_cuesheet(
+            ctx["params"]["date"], ctx["params"]["news"], ctx["body"], actor)}
+
+    @route("DELETE", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")")
+    def api_cue_delete(self, ctx):
+        actor = need_admin(ctx)
+        ctx["app"].store.delete_cuesheet(ctx["params"]["date"], ctx["params"]["news"], actor)
+        return {"ok": True}
+
+    @route("POST", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")/items")
+    def api_cue_add(self, ctx):
+        actor = need_admin(ctx)
+        body = ctx["body"]
+        return 201, {"cuesheet": ctx["app"].store.add_cue_item(
+            ctx["params"]["date"], ctx["params"]["news"], str(body.get("article_id") or ""), actor,
+            body.get("position"))}
+
+    @route("DELETE", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")/items/(?P<item>[A-Za-z0-9_\-]+)")
+    def api_cue_item_delete(self, ctx):
+        actor = need_admin(ctx)
+        return {"cuesheet": ctx["app"].store.remove_cue_item(
+            ctx["params"]["date"], ctx["params"]["news"], ctx["params"]["item"], actor)}
+
+    @route("POST", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")/items/(?P<item>[A-Za-z0-9_\-]+)/move")
+    def api_cue_item_move(self, ctx):
+        actor = need_admin(ctx)
+        return {"cuesheet": ctx["app"].store.move_cue_item(
+            ctx["params"]["date"], ctx["params"]["news"], ctx["params"]["item"],
+            str(ctx["body"].get("direction") or "down"), actor)}
+
+    @route("POST", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")/items/(?P<item>[A-Za-z0-9_\-]+)/status")
+    def api_cue_item_status(self, ctx):
+        actor = need_admin(ctx)
+        return {"cuesheet": ctx["app"].store.set_item_status(
+            ctx["params"]["date"], ctx["params"]["news"], ctx["params"]["item"],
+            str(ctx["body"].get("status") or ""), actor)}
+
+    @route("POST", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")/items/(?P<item>[A-Za-z0-9_\-]+)/breaking")
+    def api_cue_item_breaking(self, ctx):
+        actor = need_admin(ctx)
+        return {"cuesheet": ctx["app"].store.toggle_item_breaking(
+            ctx["params"]["date"], ctx["params"]["news"], ctx["params"]["item"], actor)}
+
+    @route("POST", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")/confirm")
+    def api_cue_confirm(self, ctx):
+        actor = need_admin(ctx)
+        return {"cuesheet": ctx["app"].store.confirm_cuesheet(
+            ctx["params"]["date"], ctx["params"]["news"], actor)}
+
+    @route("POST", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")/unlock")
+    def api_cue_unlock(self, ctx):
+        actor = need_admin(ctx)
+        return {"cuesheet": ctx["app"].store.unlock_cuesheet(
+            ctx["params"]["date"], ctx["params"]["news"], actor)}
+
+    @route("GET", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")/script")
+    def api_cue_script(self, ctx):
+        need_auth(ctx)
+        return {"script": ctx["app"].store.cuesheet_script(ctx["params"]["date"], ctx["params"]["news"])}
+
+    @route("GET", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")/export")
+    def api_cue_export_download(self, ctx):
+        need_auth(ctx)
+        fmt = (ctx["query"].get("format") or "json").lower()
+        try:
+            adapter = exporters.get_adapter(fmt)
+        except ValueError as exc:
+            raise ApiError(400, "bad_format", str(exc))
+        doc = ctx["app"].store.broadcast_doc(ctx["params"]["date"], ctx["params"]["news"])
+        body = exporters.render(doc, fmt)
+        filename = f"cuesheet_{doc['date']}_{doc['news_id']}.{adapter.ext}"
+        self._binary(200, body, self.CONTENT_TYPES.get("." + adapter.ext, "application/octet-stream"), {
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        })
+        return None
+
+    @route("POST", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")/export")
+    def api_cue_export_folder(self, ctx):
+        actor = need_auth(ctx)
+        body = ctx["body"]
+        formats = body.get("formats")
+        if formats is not None and not isinstance(formats, list):
+            raise ApiError(400, "bad_format", "formats 는 목록이어야 합니다.")
+        if actor.get("role") != "admin" and body.get("dir"):
+            raise ApiError(403, "forbidden", "폴더 지정은 데스크만 할 수 있습니다.")
+        return ctx["app"].store.export_cuesheet(
+            ctx["params"]["date"], ctx["params"]["news"], formats, body.get("dir") or None)
+
+    # ------------------------------------------------------------ 공지사항
+    @route("GET", r"/api/notices")
+    def api_notices(self, ctx):
+        need_auth(ctx)
+        return {"notices": ctx["app"].store.list_notices()}
+
+    @route("POST", r"/api/notices")
+    def api_notice_create(self, ctx):
+        actor = need_auth(ctx)
+        return 201, {"notice": ctx["app"].store.create_notice(ctx["body"], actor)}
+
+    @route("PUT", r"/api/notices/(?P<id>[A-Za-z0-9_\-]+)")
+    def api_notice_update(self, ctx):
+        actor = need_auth(ctx)
+        return {"notice": ctx["app"].store.update_notice(ctx["params"]["id"], ctx["body"], actor)}
+
+    @route("DELETE", r"/api/notices/(?P<id>[A-Za-z0-9_\-]+)")
+    def api_notice_delete(self, ctx):
+        actor = need_auth(ctx)
+        ctx["app"].store.delete_notice(ctx["params"]["id"], actor)
+        return {"ok": True}
+
+    # ------------------------------------------------------------ 사용자 관리
+    @route("GET", r"/api/users")
+    def api_users(self, ctx):
+        need_auth(ctx)
+        return {"users": ctx["app"].store.list_users(include_admin=True)}
+
+    @route("POST", r"/api/users")
+    def api_user_create(self, ctx):
+        actor = need_admin(ctx)
+        body = ctx["body"]
+        return 201, {"user": ctx["app"].store.create_user(
+            str(body.get("name") or ""), str(body.get("pin") or ""),
+            str(body.get("role") or "reporter"), actor)}
+
+    @route("PATCH", r"/api/users/(?P<id>[A-Za-z0-9_\-]+)")
+    def api_user_update(self, ctx):
+        actor = need_admin(ctx)
+        return {"user": ctx["app"].store.update_user(ctx["params"]["id"], ctx["body"], actor)}
+
+    @route("DELETE", r"/api/users/(?P<id>[A-Za-z0-9_\-]+)")
+    def api_user_delete(self, ctx):
+        actor = need_admin(ctx)
+        ctx["app"].store.delete_user(ctx["params"]["id"], actor)
+        return {"ok": True}
+
+    # ------------------------------------------------------------ 설정
+    @route("GET", r"/api/settings")
+    def api_settings(self, ctx):
+        need_admin(ctx)
+        app: App = ctx["app"]
+        settings = dict(app.store.settings)
+        settings.pop("admin", None)
+        settings.pop("_server_key", None)
+        settings["public"] = app.store.settings_public()
+        settings["lan"] = laninfo.access_urls(app.port)
+        return settings
+
+    @route("PUT", r"/api/settings")
+    def api_settings_update(self, ctx):
+        actor = need_admin(ctx)
+        return {"settings": ctx["app"].store.update_settings(ctx["body"], actor)}
+
+    @route("POST", r"/api/settings/test-dir")
+    def api_test_dir(self, ctx):
+        need_admin(ctx)
+        return ctx["app"].store.test_export_dir(str(ctx["body"].get("dir") or ""))
+
+    # ------------------------------------------------------------ 로고
+    @route("GET", r"/api/branding")
+    def api_branding(self, ctx):
+        return ctx["app"].store.get_branding()
+
+    @route("PUT", r"/api/branding")
+    def api_branding_set(self, ctx):
+        actor = need_admin(ctx)
+        body = ctx["body"]
+        return ctx["app"].store.set_branding(str(body.get("logo_data") or ""),
+                                             str(body.get("logo_name") or ""), actor)
+
+    @route("DELETE", r"/api/branding")
+    def api_branding_clear(self, ctx):
+        actor = need_admin(ctx)
+        ctx["app"].store.clear_branding(actor)
+        return {"ok": True}
+
+    # ------------------------------------------------------------ 드라이브
+    @route("GET", r"/api/drive")
+    def api_drive_status(self, ctx):
+        need_auth(ctx)
+        app: App = ctx["app"]
+        return {"drive": app.drive.status(), "sync": app.sync.status(), "mode": app.status()["mode"]}
+
+    @route("POST", r"/api/drive/connect")
+    def api_drive_connect(self, ctx):
+        need_admin(ctx)
+        app: App = ctx["app"]
+        if app.drive.connected:
+            return {"connected": True, "message": "이미 연결되어 있습니다."}
+        state = secrets.token_urlsafe(16)
+        app._oauth_states[state] = time.time() + 900
+        redirect_uri = f"http://127.0.0.1:{app.port}/oauth2callback"
+        try:
+            url = app.drive.auth_url(redirect_uri, state)
+        except drive_mod.DriveError as exc:
+            raise ApiError(400, "drive_not_configured", str(exc))
+        return {"auth_url": url, "redirect_uri": redirect_uri}
+
+    @route("POST", r"/api/drive/disconnect")
+    def api_drive_disconnect(self, ctx):
+        need_admin(ctx)
+        ctx["app"].drive.disconnect()
+        ctx["app"].store.settings["drive"]["connected"] = False
+        ctx["app"].store.settings["drive"]["email"] = ""
+        ctx["app"].store._save_settings()
+        return {"ok": True}
+
+    @route("POST", r"/api/drive/sync")
+    def api_drive_sync(self, ctx):
+        need_admin(ctx)
+        return ctx["app"].sync_now(reason="manual")
+
+    # ------------------------------------------------------------ 업데이트
+    @route("GET", r"/api/update/check")
+    def api_update_check(self, ctx):
+        need_admin(ctx)
+        try:
+            return ctx["app"].check_update(force=ctx["query"].get("force") == "1")
+        except updater.Error as exc:
+            raise ApiError(400, "update_error", str(exc))
+
+    @route("POST", r"/api/update/apply")
+    def api_update_apply(self, ctx):
+        need_admin(ctx)
+        app: App = ctx["app"]
+        info = app.check_update(force=True)
+        if not info.get("update_available"):
+            return {"ok": True, "message": "이미 최신 버전입니다.", "restarting": False}
+        asset = info.get("portable")
+        if not asset:
+            raise ApiError(400, "no_asset", "업데이트용 ZIP 파일이 릴리즈에 없습니다.")
+        tmp_dir = os.path.join(tempfile_dir(), "newsdesk_update")
+        try:
+            zip_path = updater.download(asset["url"], tmp_dir)
+            result = updater.apply_update(zip_path, BASE_DIR)
+        except updater.Error as exc:
+            raise ApiError(400, "update_error", str(exc))
+        log(f"[update] {info['latest']} 적용 예약: {result}")
+        # 응답을 보낸 뒤 이 프로세스만 종료한다(다른 프로그램은 건드리지 않음).
+        threading.Timer(3.0, lambda: os._exit(0)).start()
+        return {"ok": True, "message": f"v{info['latest']} 로 업데이트합니다. 잠시 후 이 페이지만 새로고침하세요.",
+                "restarting": True, "latest": info["latest"]}
+
+    @route("GET", r"/api/export/formats")
+    def api_formats(self, ctx):
+        return {"formats": exporters.FORMATS}
+
+
+def tempfile_dir() -> str:
+    import tempfile
+    return tempfile.gettempdir()
+
+
+# ---------------------------------------------------------------- 실행
+def pick_port(host: str, preferred: int) -> int:
+    for port in [preferred] + [preferred + i for i in range(1, 12)]:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                s.bind((host, port))
+                return port
+            except OSError:
+                continue
+    raise SystemExit(f"포트 {preferred} 근처에서 빈 포트를 찾지 못했습니다.")
+
+
+def print_banner(app: App, port: int) -> None:
+    lan = laninfo.access_urls(port)
+    line = "=" * 66
+    if app.drive.connected:
+        mode = "구글 드라이브 연결됨 (양방향 동기화)"
+    elif app.demo:
+        mode = "오프라인 모드 (이 PC 안에서 모든 기능 사용)"
+    else:
+        mode = "로컬 모드 (구글 미연결)"
+    print(line)
+    print(f"  뉴스 데스크 서버  v{VERSION}")
+    print("  " + mode)
+    print(line)
+    print(f"  이 PC에서 :  {lan['local_url']}")
+    if lan["lan_urls"]:
+        for i, url in enumerate(lan["lan_urls"]):
+            label = "사내망에서" if i == 0 else "            "
+            print(f"  {label}:  {url}")
+    else:
+        print("  사내망 주소를 찾지 못했습니다. 네트워크 연결을 확인하세요.")
+    print(line)
+    print("  사내망 다른 PC·태블릿·폰 브라우저에서 위 주소를 입력하세요.")
+    print("  (같은 공유기/사내망에 연결되어 있어야 합니다. 방화벽은 이 포트를 허용하세요.)")
+    print(line)
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description="뉴스 데스크 서버 (기사·큐시트·프롬프터·송출 리스트)")
+    parser.add_argument("--port", type=int, default=int(os.environ.get("NEWSDESK_PORT", "8765")))
+    parser.add_argument("--host", default=os.environ.get("NEWSDESK_HOST", "0.0.0.0"),
+                        help="0.0.0.0 = 사내망 공개(기본), 127.0.0.1 = 이 PC만")
+    parser.add_argument("--data", default=os.environ.get("NEWSDESK_DATA", os.path.join(BASE_DIR, "..", "data")))
+    parser.add_argument("--docs", default=os.path.join(BASE_DIR, "..", "docs"))
+    parser.add_argument("--demo", action="store_true", help="오프라인 모드로 시작")
+    parser.add_argument("--no-browser", action="store_true", help="시작할 때 브라우저를 열지 않음")
+    parser.add_argument("--local-only", action="store_true", help="이 PC에서만 접속 허용(127.0.0.1)")
+    args = parser.parse_args(argv)
+
+    if os.name == "nt":
+        try:
+            import ctypes
+            ctypes.windll.kernel32.SetConsoleOutputCP(65001)
+        except Exception:
+            pass
+        try:
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
+    host = "127.0.0.1" if args.local_only else args.host
+    port = pick_port("0.0.0.0" if host == "0.0.0.0" else host, args.port)
+    os.makedirs(args.data, exist_ok=True)
+    app = App(args.data, args.docs, host, port, demo=args.demo)
+    Handler.app = app
+    httpd = ThreadingHTTPServer((host, port), Handler)
+    httpd.daemon_threads = True
+
+    print_banner(app, port)
+    if not args.no_browser:
+        threading.Timer(1.0, lambda: webbrowser.open(f"http://127.0.0.1:{port}/")).start()
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        print("\n서버를 종료합니다.")
+    finally:
+        httpd.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

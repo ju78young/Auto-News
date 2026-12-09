@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>큐시트 인쇄 — 뉴스 데스크</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="print.css">
+</head>
+<body>
+<div class="bar">
+  <div class="bar-in">
+    <label>날짜 <input type="date" id="pdate"></label>
+    <select id="pnews"></select>
+    <button type="button" id="pdo">인쇄 / PDF 저장</button>
+    <button type="button" id="pback" class="ghost">닫기</button>
+  </div>
+</div>
+
+<main class="sheet" id="sheet">
+  <p class="loading">불러오는 중…</p>
+</main>
+
+<script src="sync.js"></script>
+<script src="print.js"></script>
+</body>
+</html>

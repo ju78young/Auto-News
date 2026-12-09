@@ -1,0 +1,10 @@
+{
+  "_설명": "이 파일을 desktop/oauth_client.json 으로 복사한 뒤 본인 값으로 채우세요. oauth_client.json 은 .gitignore 로 제외됩니다.",
+  "installed": {
+    "client_id": "YOUR_GOOGLE_OAUTH_CLIENT_ID.apps.googleusercontent.com",
+    "client_secret": "YOUR_GOOGLE_OAUTH_CLIENT_SECRET",
+    "auth_uri": "https://accounts.google.com/o/oauth2/auth",
+    "token_uri": "https://oauth2.googleapis.com/token",
+    "redirect_uris": ["http://127.0.0.1:8765/oauth2callback"]
+  }
+}

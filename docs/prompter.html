@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#0b0f14">
+<title>프롬프터 — 뉴스 데스크</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="prompter.css">
+</head>
+<body>
+
+<header class="ptop" id="ptop">
+  <div class="pleft">
+    <span class="plogo" id="plogo">ND</span>
+    <span class="pnews" id="pnews">뉴스</span>
+    <span class="pchip" id="pstatus">—</span>
+    <span class="pchip dim" id="psync">동기화 대기</span>
+  </div>
+  <div class="pright">
+    <select id="pnews-sel" title="뉴스 선택"></select>
+    <input type="date" id="pdate" title="날짜">
+    <button type="button" id="prefresh" title="지금 새로고침">↻</button>
+    <button type="button" id="pclose" title="닫기">✕</button>
+  </div>
+</header>
+
+<div class="jump" id="jump"></div>
+
+<main id="script" class="script">
+  <p class="loading">큐시트를 불러오는 중…</p>
+</main>
+
+<footer class="pcontrols" id="pcontrols">
+  <div class="pgroup">
+    <button type="button" id="pprev" title="이전 꼭지 (P)">◀</button>
+    <button type="button" id="pplay" class="play" title="재생/일시정지 (Space)">▶</button>
+    <button type="button" id="pnext" title="다음 꼭지 (N)">▶</button>
+  </div>
+  <div class="pgroup gspeed">
+    <span class="lab">속도</span>
+    <input type="range" id="pspeed" min="8" max="140" value="40" step="2">
+    <span class="val" id="pspeed-val">40</span>
+  </div>
+  <div class="pgroup gsize">
+    <span class="lab">글씨</span>
+    <input type="range" id="pfont" min="26" max="110" value="46" step="2">
+    <span class="val" id="pfont-val">46</span>
+  </div>
+  <div class="pgroup">
+    <button type="button" id="pmirror" title="좌우 반전(거울)">거울</button>
+  </div>
+  <div class="pgroup phint">Space 재생 · ↑↓ 속도 · N/P 꼭지 · M 거울</div>
+</footer>
+
+<div class="toast" id="toast"></div>
+
+<script src="sync.js"></script>
+<script src="prompter.js"></script>
+</body>
+</html>

@@ -1,0 +1,67 @@
+/* 큐시트 인쇄(PDF) — 뉴스별 런다운. A4 한 장에 담기게 여백을 줄였다. */
+@page { size: A4 portrait; margin: 12mm 10mm; }
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; background: #e9edf2; color: #101722; }
+body { font-family: system-ui, -apple-system, "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; }
+
+.bar { position: sticky; top: 0; z-index: 5; background: #0f1b2d; padding: 8px 12px; }
+.bar-in { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; color: #dfe7f3; font-size: 13px; max-width: 210mm; margin: 0 auto; }
+.bar input, .bar select, .bar button {
+  border: 1px solid #33445c; background: #16233a; color: #fff; border-radius: 8px; padding: 6px 9px; font-size: 13px;
+}
+.bar button { cursor: pointer; }
+.bar button.ghost { background: transparent; }
+.bar #pdo { background: #1b57d6; border-color: #1b57d6; font-weight: 700; margin-left: auto; }
+
+.sheet {
+  width: 210mm; min-height: 297mm; margin: 12px auto; background: #fff; padding: 10mm 9mm;
+  box-shadow: 0 2px 14px rgba(16,23,34,.14);
+}
+.loading { color: #67717f; text-align: center; margin-top: 60px; }
+
+.head { display: flex; align-items: flex-start; gap: 12px; border-bottom: 2.5px solid #101722; padding-bottom: 8px; margin-bottom: 10px; }
+.head .logo { height: 30px; max-width: 150px; object-fit: contain; }
+.head .titles { flex: 1; }
+.head h1 { margin: 0; font-size: 21px; letter-spacing: -.4px; }
+.head .sub { color: #4a5563; font-size: 12px; margin-top: 3px; }
+.head .stamp { text-align: right; font-size: 11.5px; color: #4a5563; }
+.head .stamp b { display: block; font-size: 15px; color: #101722; }
+
+.summary { display: flex; gap: 18px; flex-wrap: wrap; font-size: 12px; color: #35404f; margin-bottom: 8px; }
+.summary b { color: #101722; }
+.summary .over b { color: #c62f2f; }
+.summary .under b { color: #0d7a45; }
+
+table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+thead th {
+  background: #eef1f6; border-top: 1.5px solid #101722; border-bottom: 1.5px solid #101722;
+  padding: 5px 4px; text-align: left; font-size: 11px; white-space: nowrap;
+}
+tbody td { border-bottom: 1px solid #dfe4eb; padding: 6px 4px; vertical-align: top; }
+tbody tr:nth-child(even) td { background: #fafbfc; }
+td.num { width: 24px; color: #67717f; font-variant-numeric: tabular-nums; }
+td.badge { width: 30px; }
+.bdg { display: inline-block; min-width: 22px; text-align: center; border-radius: 4px; padding: 1px 5px; color: #fff; font-weight: 800; font-size: 10.5px; background: #24344d; }
+.bdg.R { background: #1b57d6; } .bdg.S { background: #0d7a45; } .bdg.T { background: #8a3fb5; } .bdg.SB { background: #b5651d; }
+td.title { font-weight: 700; }
+td.title .brk { background: #d21f3c; color: #fff; border-radius: 3px; padding: 0 4px; font-size: 9.5px; margin-right: 4px; }
+td.mono { font-variant-numeric: tabular-nums; white-space: nowrap; }
+td.st { white-space: nowrap; font-size: 10.5px; }
+td.clip { color: #4a5563; font-family: ui-monospace, monospace; font-size: 10px; }
+.anchorline { color: #5a6472; font-size: 10.5px; font-weight: 400; margin-top: 2px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+tr.onair td { background: #fff3f4 !important; }
+tr.skip td { color: #98a1ad; }
+
+.foot { display: flex; justify-content: space-between; font-size: 10.5px; color: #67717f; margin-top: 10px; border-top: 1px solid #dfe4eb; padding-top: 6px; }
+.sign { display: flex; gap: 26px; margin-top: 16px; font-size: 11px; color: #35404f; }
+.sign span { border-bottom: 1px solid #9aa3af; min-width: 110px; display: inline-block; }
+
+@media print {
+  body { background: #fff; }
+  .bar { display: none; }
+  .sheet { width: auto; min-height: 0; margin: 0; box-shadow: none; padding: 0; }
+}
+@media (max-width: 800px) {
+  .sheet { width: 100%; padding: 12px; }
+  .bar #pdo { margin-left: 0; }
+}

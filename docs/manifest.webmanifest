@@ -1,0 +1,11 @@
+{
+  "name": "뉴스 데스크 — 기사·큐시트·프롬프터",
+  "short_name": "뉴스 데스크",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#eef1f5",
+  "theme_color": "#0f1b2d",
+  "lang": "ko",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

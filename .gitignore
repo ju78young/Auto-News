@@ -1,0 +1,30 @@
+# 런타임 데이터 · 비밀값 (절대 커밋 금지)
+data/
+desktop/oauth_client.json
+desktop/client_secret.json
+desktop/drive_token.json
+*.log
+
+# 파이썬
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# 빌드 산출물
+dist/
+build/
+*.spec
+*.zip
+*.exe
+
+# 테스트 산출물
+tests/screenshots/
+tests/assets/*.tmp
+
+# 개인용 로고/브랜딩
+branding.local.json
+logo.local.*
+
+# OS
+.DS_Store
+Thumbs.db

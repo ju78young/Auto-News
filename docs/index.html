@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1b2d">
+<title>뉴스 데스크 — 기사·큐시트·프롬프터</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<!-- ───────────── 로그인 -->
+<section id="login" class="login">
+  <div class="login-card">
+    <div class="login-brand">
+      <div class="logo">ND</div>
+      <div>
+        <h1>뉴스 데스크</h1>
+        <p class="sub">기사 · 큐시트 · 프롬프터 · 송출 리스트</p>
+      </div>
+    </div>
+
+    <div class="seg" id="login-mode">
+      <button type="button" class="on" data-mode="reporter">기자</button>
+      <button type="button" data-mode="admin">데스크(관리자)</button>
+    </div>
+
+    <form id="login-reporter" class="login-form" autocomplete="off">
+      <label class="field">
+        <span>이름</span>
+        <input id="login-name" list="user-names" placeholder="등록된 이름 선택" autocapitalize="off">
+      </label>
+      <datalist id="user-names"></datalist>
+      <label class="field">
+        <span>PIN (4자리)</span>
+        <input id="login-pin" type="password" inputmode="numeric" maxlength="4" placeholder="••••">
+      </label>
+      <button type="submit" class="btn primary block" id="login-go">로그인</button>
+      <button type="button" class="btn ghost block" id="register-open">처음이면 이름 등록</button>
+    </form>
+
+    <form id="login-admin" class="login-form hidden" autocomplete="off">
+      <label class="field">
+        <span>관리자 비밀번호</span>
+        <input id="login-pw" type="password" placeholder="비밀번호">
+      </label>
+      <button type="submit" class="btn primary block">데스크 입장</button>
+      <div id="setup-box" class="setup hidden">
+        <p class="hint">처음 실행입니다. 관리자 비밀번호를 새로 만들어 주세요(4자 이상).</p>
+        <label class="field"><span>새 관리자 비밀번호</span>
+          <input id="setup-pw" type="password" placeholder="4자 이상"></label>
+        <button type="button" class="btn primary block" id="setup-go">관리자 비밀번호 만들기</button>
+      </div>
+      <p class="hint tiny">데스크는 모든 기사 열람·큐시트 편성·확정·사용자 관리가 가능합니다.</p>
+    </form>
+
+    <div class="login-foot">
+      <span id="login-mode-chip" class="chip">연결 확인 중…</span>
+      <span id="login-lan" class="lan"></span>
+    </div>
+  </div>
+  <p class="offline-note">인터넷이 없어도 사내망에서 그대로 동작합니다. 외부 CDN·폰트를 쓰지 않습니다.</p>
+</section>
+
+<!-- ───────────── 본 화면 -->
+<div id="app" class="app hidden">
+  <header class="topbar">
+    <div class="brand-sm"><span class="logo sm">ND</span><span class="name">뉴스 데스크</span></div>
+    <div class="top-right">
+      <span id="mode-chip" class="chip"></span>
+      <span id="who" class="who"></span>
+      <button class="btn tiny ghost" id="logout" type="button">나가기</button>
+    </div>
+  </header>
+
+  <nav class="mainnav" id="mainnav">
+    <button type="button" data-view="articles" class="on">기사</button>
+    <button type="button" data-view="cuesheet">큐시트</button>
+    <button type="button" data-view="notices">공지<span id="notice-dot" class="dot hidden"></span></button>
+    <button type="button" data-view="settings" id="nav-settings">설정</button>
+  </nav>
+
+  <main>
+    <!-- 기사 -->
+    <section id="view-articles" class="view">
+      <div class="toolbar">
+        <div class="search">
+          <input id="f-q" type="search" placeholder="제목·본문·키워드·작성자 검색">
+        </div>
+        <button type="button" class="btn primary" id="new-article">+ 새 기사</button>
+      </div>
+      <div class="filters" id="article-filters">
+        <div class="chips" id="status-chips">
+          <button type="button" class="chipbtn on" data-status="">전체</button>
+          <button type="button" class="chipbtn" data-status="draft">작성중</button>
+          <button type="button" class="chipbtn" data-status="submitted">송고</button>
+          <button type="button" class="chipbtn" data-status="approved">승인</button>
+          <button type="button" class="chipbtn" data-status="rejected">반려</button>
+        </div>
+        <div class="selects">
+          <select id="f-type" aria-label="구분">
+            <option value="">구분 전체</option>
+            <option>리포트</option><option>단신</option><option>대담</option>
+            <option>스팟</option><option>인터뷰</option><option>영상</option><option>기타</option>
+          </select>
+          <input id="f-date" type="date" aria-label="방송 날짜">
+          <button type="button" class="btn tiny ghost" id="f-reset">초기화</button>
+        </div>
+      </div>
+      <div id="article-list" class="cardlist"></div>
+      <p id="article-empty" class="empty hidden">조건에 맞는 기사가 없습니다. [+ 새 기사]로 작성하세요.</p>
+    </section>
+
+    <!-- 큐시트 -->
+    <section id="view-cuesheet" class="view hidden">
+      <div class="toolbar wrap">
+        <div class="datebar">
+          <button type="button" class="btn tiny ghost" id="cue-prev" aria-label="前一天">‹</button>
+          <input type="date" id="cue-date">
+          <button type="button" class="btn tiny ghost" id="cue-next" aria-label="다음날">›</button>
+          <button type="button" class="btn tiny ghost" id="cue-today">오늘</button>
+        </div>
+        <div class="cue-actions">
+          <span id="cue-status" class="chip"></span>
+          <button type="button" class="btn tiny" id="cue-print">인쇄(PDF)</button>
+          <div class="menu-wrap">
+            <button type="button" class="btn tiny" id="cue-export-menu">내보내기 ▾</button>
+            <div class="menu hidden" id="cue-export-pop">
+              <button type="button" data-export="json">JSON 다운로드</button>
+              <button type="button" data-export="csv">CSV 다운로드</button>
+              <button type="button" data-export="xml">XML 다운로드</button>
+              <button type="button" data-export="txt">TXT 다운로드</button>
+              <hr>
+              <button type="button" data-export-folder="1">송출 폴더로 지금 내보내기</button>
+            </div>
+          </div>
+          <button type="button" class="btn tiny primary" id="cue-confirm">확정</button>
+          <button type="button" class="btn tiny warn hidden" id="cue-unlock">잠금 해제</button>
+          <button type="button" class="btn tiny dark" id="cue-prompter">프롬프터</button>
+        </div>
+      </div>
+
+      <div class="newstabs" id="cue-news-tabs"></div>
+      <div class="cuesummary" id="cue-summary"></div>
+
+      <div class="docker">
+        <aside class="picker">
+          <div class="picker-head">
+            <input id="pick-q" type="search" placeholder="기사 검색해 담기">
+            <select id="pick-status">
+              <option value="approved">승인 기사</option>
+              <option value="submitted">송고 기사</option>
+              <option value="">전체 기사</option>
+            </select>
+          </div>
+          <div id="pick-list" class="picklist"></div>
+        </aside>
+        <div class="rundown">
+          <div class="rundown-head">
+            <label class="field inline">
+              <span>큐시트 제목</span>
+              <input id="cue-title" placeholder="예: 정오 종합뉴스">
+            </label>
+            <label class="field inline">
+              <span>목표 방송시간(분:초)</span>
+              <input id="cue-target" placeholder="15:00" inputmode="numeric">
+            </label>
+          </div>
+          <div id="rundown-list" class="rundown-list"></div>
+          <p id="rundown-empty" class="empty hidden">아직 편성된 기사가 없습니다. 왼쪽에서 기사를 눌러 담으세요.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 공지 -->
+    <section id="view-notices" class="view hidden">
+      <div class="toolbar">
+        <h2 class="h2">공지사항</h2>
+        <button type="button" class="btn primary" id="new-notice">+ 공지 작성</button>
+      </div>
+      <div id="notice-list" class="noticelist"></div>
+      <p id="notice-empty" class="empty hidden">아직 공지가 없습니다.</p>
+    </section>
+
+    <!-- 설정 -->
+    <section id="view-settings" class="view hidden">
+      <div id="settings-admin">
+        <div class="panel">
+          <h2 class="h2">사내망 접속 주소</h2>
+          <p class="hint">이 PC가 중계 서버입니다. 사내망의 다른 PC·프롬프터·태블릿은 아래 주소로 접속합니다.</p>
+          <div class="lanbox">
+            <div id="lan-primary" class="lanurl">-</div>
+            <button type="button" class="btn tiny" id="lan-copy">주소 복사</button>
+          </div>
+          <ul id="lan-all" class="lanlist"></ul>
+          <p class="hint tiny">방화벽에서 이 포트를 허용해야 다른 PC에서 접속됩니다. (Windows Defender 방화벽 → 인바운드 규칙)</p>
+        </div>
+
+        <div class="panel">
+          <h2 class="h2">송출용 큐시트 자동 저장</h2>
+          <p class="hint">큐시트를 저장·확정할 때마다 아래 폴더에 최신본(cuesheet_latest.*)과 날짜별 파일(cue_YYYY-MM-DD.*)을 자동으로 만듭니다. 사내 네트워크 공유 폴더(\\서버\공유)도 지정할 수 있습니다.</p>
+          <label class="field"><span>송출 폴더 경로</span>
+            <input id="set-export-dir" placeholder="예: C:\\Broadcast\\Cuesheet 또는 \\\\192.168.0.10\\share\\cuesheet">
+          </label>
+          <div class="row">
+            <button type="button" class="btn tiny" id="set-dir-test">경로 확인</button>
+            <button type="button" class="btn tiny" id="set-dir-save">경로 저장</button>
+            <button type="button" class="btn tiny primary" id="set-dir-export">지금 내보내기</button>
+          </div>
+          <label class="check"><input type="checkbox" id="set-auto-export"> 저장할 때마다 자동 내보내기</label>
+          <div class="formats" id="set-formats">
+            <label class="check"><input type="checkbox" value="json" checked> JSON</label>
+            <label class="check"><input type="checkbox" value="csv" checked> CSV</label>
+            <label class="check"><input type="checkbox" value="xml" checked> XML</label>
+            <label class="check"><input type="checkbox" value="txt" checked> TXT</label>
+          </div>
+          <p id="set-export-result" class="hint tiny"></p>
+        </div>
+
+        <div class="panel">
+          <h2 class="h2">원고 기준</h2>
+          <div class="row">
+            <label class="field inline"><span>채널 이름</span><input id="set-channel"></label>
+            <label class="field inline"><span>읽기 속도(초당 글자)</span><input id="set-cps" type="number" step="0.1" min="1" max="12"></label>
+            <button type="button" class="btn tiny" id="set-save-basic">저장</button>
+          </div>
+          <p class="hint tiny">기본 5.0자/초(분당 300자). 소요시간 = (앵커+본문 공백 제외 글자수) ÷ 속도, 올림.</p>
+        </div>
+
+        <div class="panel">
+          <h2 class="h2">뉴스 프로그램 (큐시트 단위)</h2>
+          <p class="hint">뉴스 제목별로 큐시트·프롬프터·송출 파일이 따로 만들어집니다. 이름을 바꾸거나 추가·삭제할 수 있습니다.</p>
+          <div id="program-list" class="programlist"></div>
+          <div class="row" style="margin-top:8px">
+            <input id="program-new" placeholder="새 뉴스 제목 (예: 주말뉴스)" class="grow">
+            <button type="button" class="btn tiny primary" id="program-add">뉴스 추가</button>
+          </div>
+        </div>
+
+        <div class="panel">
+          <h2 class="h2">방송 로고</h2>
+          <p class="hint">로고를 한 번 올리면 상단 헤더·프롬프터·큐시트 인쇄물에 함께 표시되고, 구글 드라이브 공용 설정으로 모든 기기에 동기화됩니다.</p>
+          <div class="logorow">
+            <div id="logo-preview" class="logopreview"></div>
+            <div class="row">
+              <label class="btn tiny">로고 파일 선택<input type="file" id="set-logo-input" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden></label>
+              <button type="button" class="btn tiny ghost" id="set-logo-clear">로고 지우기</button>
+            </div>
+          </div>
+          <p class="hint tiny">PNG(투명 배경) 권장 · 1MB 이하. 공개 저장소에는 방송사 로고를 넣지 않습니다(설정으로만 업로드).</p>
+        </div>
+
+        <div class="panel">
+          <h2 class="h2">프로그램 업데이트</h2>
+          <p class="hint">GitHub 릴리즈에서 새 버전을 확인해 내려받습니다. 적용할 때는 이 프로그램만 다시 시작하며, 실행 중인 다른 프로그램은 건드리지 않습니다.</p>
+          <div class="row">
+            <strong id="app-version">v-</strong>
+            <button type="button" class="btn tiny" id="update-check">업데이트 확인</button>
+            <button type="button" class="btn tiny primary hidden" id="update-apply">지금 업데이트</button>
+          </div>
+          <div id="update-result" class="hint tiny"></div>
+        </div>
+
+        <div class="panel">
+          <h2 class="h2">구글 드라이브 동기화</h2>
+          <div id="drive-box"></div>
+          <div class="row">
+            <button type="button" class="btn tiny primary" id="drive-connect">구글 드라이브 연결</button>
+            <button type="button" class="btn tiny" id="drive-sync">지금 동기화</button>
+            <button type="button" class="btn tiny ghost" id="drive-disconnect">연결 해제</button>
+          </div>
+          <p class="hint tiny">연결은 이 PC(인터넷 되는 1대)에서 한 번만 하면 됩니다. 기사·큐시트·공지는 드라이브 NewsDesk_Shared/ 폴더에 파일 단위로 저장됩니다.</p>
+        </div>
+
+        <div class="panel">
+          <h2 class="h2">사용자 관리</h2>
+          <div class="row">
+            <input id="user-name-new" placeholder="이름" class="grow">
+            <input id="user-pin-new" placeholder="PIN 4자리" inputmode="numeric" maxlength="4" class="narrow">
+            <button type="button" class="btn tiny primary" id="user-add">추가</button>
+          </div>
+          <div id="user-list" class="userlist"></div>
+        </div>
+
+        <div class="panel">
+          <h2 class="h2">관리자 비밀번호 변경</h2>
+          <div class="row">
+            <input id="pw-current" type="password" placeholder="현재 비밀번호">
+            <input id="pw-new" type="password" placeholder="새 비밀번호(4자 이상)">
+            <button type="button" class="btn tiny" id="pw-change">변경</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="settings-reporter" class="hidden">
+        <div class="panel">
+          <h2 class="h2">내 정보</h2>
+          <p id="me-info" class="hint"></p>
+          <div class="row">
+            <input id="mypin-current" type="password" placeholder="현재 PIN">
+            <input id="mypin-new" type="password" placeholder="새 PIN 4자리" inputmode="numeric" maxlength="4">
+            <button type="button" class="btn tiny" id="mypin-change">PIN 변경</button>
+          </div>
+        </div>
+        <div class="panel">
+          <h2 class="h2">사내망 접속 주소</h2>
+          <div id="lan-primary-rep" class="lanurl">-</div>
+          <p class="hint tiny">같은 주소를 폰·태블릿 브라우저에서 열면 기사 작성과 프롬프터를 그대로 쓸 수 있습니다.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="statusbar">
+    <span id="lan-url"></span>
+    <span id="sync-state"></span>
+  </footer>
+</div>
+
+<!-- ───────────── 기사 편집 (전체 화면 시트) -->
+<div id="editor" class="sheet hidden">
+  <header class="sheet-head">
+    <button type="button" class="btn tiny ghost" id="ed-close">‹ 닫기</button>
+    <div class="sheet-title"><span id="ed-mode">새 기사</span><span id="ed-status" class="chip"></span></div>
+    <div class="sheet-actions">
+      <button type="button" class="btn tiny ghost" id="ed-delete">삭제</button>
+      <button type="button" class="btn tiny" id="ed-save">저장</button>
+      <button type="button" class="btn tiny primary" id="ed-submit">송고</button>
+    </div>
+  </header>
+  <div class="sheet-body">
+    <div class="ed-grid">
+      <label class="field wide"><span>제목 *</span><input id="ed-title" placeholder="기사 제목"></label>
+      <label class="field"><span>구분</span>
+        <select id="ed-type">
+          <option>리포트</option><option>단신</option><option>대담</option>
+          <option>스팟</option><option>인터뷰</option><option>영상</option><option>기타</option>
+        </select>
+      </label>
+      <label class="field"><span>방송 날짜</span><input id="ed-date" type="date"></label>
+      <label class="field"><span>클립 / 영상 파일명 · ID</span><input id="ed-clip" placeholder="예: 1210_3R_01.mp4"></label>
+      <label class="field"><span>키워드 (쉼표)</span><input id="ed-keywords" placeholder="예: 부산, 교통, 파업"></label>
+      <label class="field wide"><span>앵커 멘트</span>
+        <textarea id="ed-anchor" rows="3" placeholder="앵커가 읽는 멘트"></textarea></label>
+      <label class="field wide"><span>리포트 본문</span>
+        <textarea id="ed-body" rows="14" placeholder="리포트 본문"></textarea></label>
+      <div class="ed-side">
+        <div class="meter">
+          <div class="meter-row"><span>예상 소요시간</span><strong id="ed-duration">00:00</strong></div>
+          <div class="meter-row small"><span id="ed-chars">0자</span><span id="ed-cps">5.0자/초</span></div>
+          <label class="check"><input type="checkbox" id="ed-manual"> 소요시간 직접 입력</label>
+          <input id="ed-duration-input" type="number" min="0" step="1" placeholder="초" disabled>
+        </div>
+        <label class="check"><input type="checkbox" id="ed-breaking"> 긴급 속보로 표시</label>
+        <div id="ed-review" class="reviewbox hidden"></div>
+        <div id="ed-review-actions" class="row hidden">
+          <button type="button" class="btn tiny ok" data-review="approve">승인</button>
+          <button type="button" class="btn tiny danger" data-review="reject">반려</button>
+        </div>
+        <p class="hint tiny" id="ed-meta"></p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 공지 작성/수정 -->
+<div id="notice-sheet" class="sheet hidden">
+  <header class="sheet-head">
+    <button type="button" class="btn tiny ghost" id="nt-close">‹ 닫기</button>
+    <div class="sheet-title"><span id="nt-mode">공지 작성</span></div>
+    <div class="sheet-actions"><button type="button" class="btn tiny primary" id="nt-save">올리기</button></div>
+  </header>
+  <div class="sheet-body">
+    <label class="field"><span>제목 *</span><input id="nt-title" placeholder="공지 제목"></label>
+    <label class="field"><span>내용 *</span><textarea id="nt-body" rows="12" placeholder="전달사항을 적어 주세요"></textarea></label>
+    <label class="check"><input type="checkbox" id="nt-pin"> 중요 공지 (상단 고정)</label>
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+<div id="modal" class="modal hidden"><div class="modal-card"><p id="modal-text"></p>
+  <div class="row end"><button type="button" class="btn tiny ghost" id="modal-cancel">취소</button>
+  <button type="button" class="btn tiny danger" id="modal-ok">확인</button></div></div></div>
+
+<script src="sync.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
