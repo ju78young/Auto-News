@@ -356,10 +356,20 @@ def main():
                 dp.click('#mainnav button[data-view="settings"]')
                 dp.fill("#user-name-new", "최기자")
                 dp.fill("#user-pin-new", "4444")
+                dp.select_option("#user-role-new", "admin")       # 역할 선택(관리자)
                 dp.click("#user-add")
-                dp.wait_for_timeout(700)
+                dp.wait_for_timeout(800)
                 expect(dp.locator("#user-list")).to_contain_text("최기자")
-            step("PC: 사용자 추가", desktop_user_mgmt)
+                row = dp.locator("#user-list .urow", has_text="최기자")
+                expect(row.locator(".role")).to_have_text("관리자")
+                dp.screenshot(path=os.path.join(SHOTS, "42_roles_user_list.png"))
+                # 기자로 되돌리기
+                row.locator('[data-uact="role"]').click()
+                expect(dp.locator("#modal")).to_be_visible()
+                dp.click("#modal-ok")
+                dp.wait_for_timeout(800)
+                expect(dp.locator("#user-list .urow", has_text="최기자").locator(".role")).to_have_text("기자")
+            step("PC: 사용자 추가·역할(기자/관리자) 변경", desktop_user_mgmt)
 
             def mobile_prompter():
                 m2 = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2,

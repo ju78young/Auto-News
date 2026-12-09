@@ -44,6 +44,7 @@ DEFAULT_CPS = 5.0  # 초당 글자 수(한국어 뉴스 원고 기준 분당 약
 DEFAULT_SETTINGS = {
     "channel_title": "뉴스 데스크",
     "read_cps": DEFAULT_CPS,
+    "updated_at": "",          # 공유 설정(채널 이름·읽기 속도)이 마지막으로 바뀐 시각 — 클라우드 동기화 기준
     "export_dir": "",
     "auto_export": True,
     "export_formats": ["json", "csv", "xml", "txt"],
@@ -51,12 +52,18 @@ DEFAULT_SETTINGS = {
     "port": 8765,
     "admin": None,          # {"hash":..., "salt":..., "updated_at":...}
     "demo_mode": True,      # 구글 연결 전에는 로컬 데모 모드
+    "sync_mode": "",       # "drive" | "supabase" | "local"  (빈 값이면 자동 판단)
     "drive": {
         "connected": False,
         "email": "",
         "folder_name": "NewsDesk_Shared",
         "last_sync": None,
         "auto_sync_min": 5,
+    },
+    "supabase": {
+        "url": "",
+        "anon_key": "",
+        "auto_sync_sec": 12,
     },
 }
 
@@ -194,10 +201,11 @@ class Store:
         saved = _read_json(self.settings_path, {})
         if isinstance(saved, dict):
             data.update({k: v for k, v in saved.items() if k in DEFAULT_SETTINGS})
-            if isinstance(saved.get("drive"), dict):
-                drive = dict(DEFAULT_SETTINGS["drive"])
-                drive.update(saved["drive"])
-                data["drive"] = drive
+            for block in ("drive", "supabase"):
+                if isinstance(saved.get(block), dict):
+                    merged = dict(DEFAULT_SETTINGS[block])
+                    merged.update(saved[block])
+                    data[block] = merged
         return data
 
     @property
@@ -224,8 +232,9 @@ class Store:
             return DEFAULT_CPS
 
     def settings_public(self) -> dict:
-        """브라우저에 내려도 되는 설정만(비밀번호·토큰 제외)."""
+        """브라우저에 내려도 되는 설정만(비밀번호·토큰·anon 키 제외)."""
         s = self._settings
+        sb = s.get("supabase") or {}
         return {
             "channel_title": s["channel_title"],
             "read_cps": self.read_cps,
@@ -234,21 +243,29 @@ class Store:
             "export_formats": list(s.get("export_formats") or []),
             "admin_configured": bool(s.get("admin")),
             "demo_mode": bool(s.get("demo_mode")),
+            "sync_mode": s.get("sync_mode") or "",
             "drive": {k: v for k, v in s["drive"].items() if k != "refresh_token"},
+            "supabase": {"configured": bool(sb.get("url") and sb.get("anon_key")),
+                         "auto_sync_sec": int(sb.get("auto_sync_sec") or 12)},
         }
 
     def update_settings(self, patch: dict, actor: dict) -> dict:
         self._require_admin(actor)
+        shared_changed = False
         with self.lock:
             if "channel_title" in patch:
                 title = str(patch["channel_title"] or "").strip()
                 self._settings["channel_title"] = title[:60] or DEFAULT_SETTINGS["channel_title"]
+                shared_changed = True
             if "read_cps" in patch:
                 try:
                     cps = float(patch["read_cps"])
                 except (TypeError, ValueError):
                     raise ValidationError("읽기 속도는 숫자여야 합니다.")
                 self._settings["read_cps"] = min(12.0, max(1.0, cps))
+                shared_changed = True
+            if shared_changed:
+                self._settings["updated_at"] = now_iso()
             if "export_dir" in patch:
                 self._settings["export_dir"] = str(patch["export_dir"] or "").strip()
             if "auto_export" in patch:
@@ -260,6 +277,22 @@ class Store:
                 for k, v in patch["drive"].items():
                     if k in self._settings["drive"]:
                         self._settings["drive"][k] = v
+            if "sync_mode" in patch:
+                mode = str(patch["sync_mode"] or "").strip()
+                if mode not in ("drive", "supabase", "local", ""):
+                    raise ValidationError("동기화 방식은 드라이브·Supabase·로컬 중 하나입니다.")
+                self._settings["sync_mode"] = mode
+            if "supabase" in patch and isinstance(patch["supabase"], dict):
+                block = self._settings["supabase"]
+                if "url" in patch["supabase"]:
+                    block["url"] = str(patch["supabase"]["url"] or "").strip()[:300]
+                if "anon_key" in patch["supabase"]:
+                    block["anon_key"] = str(patch["supabase"]["anon_key"] or "").strip()[:600]
+                if "auto_sync_sec" in patch["supabase"]:
+                    try:
+                        block["auto_sync_sec"] = max(5, min(300, int(patch["supabase"]["auto_sync_sec"])))
+                    except (TypeError, ValueError):
+                        pass
             self._save_settings()
         return self.settings_public()
 
@@ -1275,6 +1308,10 @@ class Store:
 
     def tombstones(self) -> dict:
         return self._load_tombstones().get("items", {})
+
+    def record_deletion(self, key: str, by: str = "") -> None:
+        """다른 기기(클라우드)에서 지워진 것을 이 PC 에도 기록한다(드라이브 동기화 전파용)."""
+        self._add_tombstone(key, {"name": by})
 
     def purge_tombstone(self, key: str) -> None:
         with self.lock:

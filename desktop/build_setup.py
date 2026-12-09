@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Windows 설치파일(NSIS) 빌드.
 
-  python3 desktop/build_setup.py --version 1.0.0
-  python3 desktop/build_setup.py --version 1.0.0 --portable dist/NewsDesk_Portable_v1.0.0.zip
+  python3 desktop/build_setup.py --version 1.1.0
+  python3 desktop/build_setup.py --version 1.1.0 --portable dist/NewsDesk_Portable_v1.1.0.zip
 
 먼저 build_pc.py 로 포터블 패키지를 만들어 두면 그 내용을 그대로 설치합니다.
 (없으면 새로 빌드합니다.)
@@ -131,7 +131,7 @@ def build_portable_if_needed(version: str, dist: str) -> str:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="뉴스 데스크 Windows 설치파일 빌드(NSIS)")
-    ap.add_argument("--version", default="1.0.0")
+    ap.add_argument("--version", default="1.1.0")
     ap.add_argument("--out", default=os.path.join(ROOT, "dist"))
     ap.add_argument("--portable", default="", help="사용할 포터블 ZIP (없으면 자동 빌드)")
     ap.add_argument("--keep", action="store_true", help="중간 산출물 유지")

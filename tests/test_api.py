@@ -20,6 +20,9 @@ import urllib.request
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SERVER = os.path.join(ROOT, "desktop", "server.py")
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from mock_supabase import MockPostgrest   # noqa: E402
+
 
 def free_port() -> int:
     with socket.socket() as s:
@@ -71,7 +74,8 @@ class ApiTest(unittest.TestCase):
                     return r.status, payload, dict(r.headers)
                 return r.status, (json.loads(payload) if payload else None)
         except urllib.error.HTTPError as exc:
-            return exc.code, json.loads(exc.read() or b"{}")
+            payload = json.loads(exc.read() or b"{}")
+            return (exc.code, payload, dict(exc.headers)) if raw else (exc.code, payload)
 
     def login_admin(self):
         status, body = self.call("/api/auth/login", "POST", {"mode": "admin", "password": "1234"})
@@ -297,7 +301,8 @@ class ApiTest(unittest.TestCase):
 
     def test_07_static_ui(self):
         for path in ("/", "/app.js", "/sync.js", "/styles.css", "/prompter.html", "/print.html",
-                     "/prompter.js", "/print.js", "/icon.svg", "/manifest.webmanifest"):
+                     "/prompter.js", "/print.js", "/icon.svg", "/manifest.webmanifest",
+                     "/cloud.js", "/supabase_schema.sql"):
             s, raw, headers = self.call(path, raw=True)
             self.assertEqual(s, 200, path)
             if path.endswith(".html"):
@@ -306,6 +311,114 @@ class ApiTest(unittest.TestCase):
                 self.assertNotIn("cdn.", text)
                 self.assertNotIn("jsdelivr", text)
                 self.assertNotIn("unpkg", text)
+        s, raw, headers = self.call("/supabase_schema.sql", raw=True)
+        sql = raw.decode("utf-8")
+        for table in ("nd_articles", "nd_cuesheets", "nd_notices", "nd_meta"):
+            self.assertIn("create table if not exists public." + table, sql)
+        self.assertIn("row level security", sql)
+        # 예시 주소(abcdefghijkl)만 있고 실제 프로젝트 주소·키는 없어야 한다
+        self.assertIn("abcdefghijkl.supabase.co", sql)
+        self.assertNotIn("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.ey", sql)
+
+    def test_08_supabase_cloud(self):
+        adm = self.__class__.adm
+        _, park = self.call("/api/auth/login", "POST", {"name": "박기자", "pin": "2222"})
+        kim = park["token"]   # 기자 권한 확인용(앞 시험에서 김기자 계정을 중지시켰음)
+        mock = MockPostgrest(key="test-anon-key").start()
+        try:
+            # 기자는 클라우드 설정을 볼 수 없다
+            s, b = self.call("/api/supabase", token=kim)
+            self.assertEqual(s, 403)
+            s, b = self.call("/api/supabase", token=adm)
+            self.assertEqual(s, 200, b)
+            self.assertFalse(b["configured"])
+            # 키가 틀리면 연결 실패
+            s, b = self.call("/api/supabase/config", "POST",
+                             {"url": mock.url, "anon_key": "bad-key", "auto_sync_sec": 5}, adm)
+            self.assertEqual(s, 200, b)
+            self.assertFalse(b["ok"])
+            self.assertTrue(b["check"]["reachable"])
+            # service_role 키는 거부
+            s, b = self.call("/api/supabase/config", "POST",
+                             {"url": mock.url, "anon_key": "service_role_xyz"}, adm)
+            self.assertEqual(s, 422)
+            # 올바른 키 → 연결 + 첫 동기화
+            s, b = self.call("/api/supabase/config", "POST",
+                             {"url": mock.url, "anon_key": "test-anon-key", "auto_sync_sec": 5}, adm)
+            self.assertEqual(s, 200, b)
+            self.assertTrue(b["ok"], b)
+            self.assertTrue(mock.rows("nd_articles"), "첫 동기화에서 기사가 올라가야 함")
+            self.assertTrue(mock.row("nd_meta", "users"))
+            # 동기화 방식을 Supabase 로
+            s, b = self.call("/api/settings", "PUT", {"sync_mode": "supabase"}, adm)
+            self.assertEqual(s, 200, b)
+            s, b = self.call("/api/status")
+            self.assertEqual(b["mode"], "supabase")
+            self.assertEqual(b["sync_mode"], "supabase")
+            self.assertTrue(b["supabase"]["configured"])
+            # 다른 기기(웹)가 기사를 올림 → 이 PC 로 들어와야 함
+            from datetime import datetime, timedelta, timezone
+            later = (datetime.now(timezone(timedelta(hours=9))) - timedelta(seconds=1)).isoformat(timespec="seconds")
+            doc = {"id": "20261210120000-cloud1", "title": "클라우드에서 쓴 기사", "type": "단신",
+                   "status": "submitted", "author": "최기자", "author_id": "u_cloud1",
+                   "anchor": "클라우드 앵커", "body": "클라우드 본문", "clip_id": "",
+                   "air_date": "2026-12-10", "duration_sec": 7, "breaking": False,
+                   "created_at": later, "updated_at": later, "rev": 1}
+            mock.tables["nd_articles"][doc["id"]] = {
+                "id": doc["id"], "title": doc["title"], "category": doc["type"], "status": "submitted",
+                "author": doc["author"], "clip_id": "", "anchor_ment": doc["anchor"], "body": doc["body"],
+                "duration_sec": 7, "breaking": False, "updated_at": later, "deleted": False, "data": doc}
+            s, b = self.call("/api/supabase/sync", "POST", {}, adm)
+            self.assertEqual(s, 200, b)
+            self.assertEqual(b["pulled"], 1, b)
+            s, b = self.call("/api/articles?q=클라우드에서", token=adm)
+            self.assertEqual(len(b["articles"]), 1)
+            self.assertEqual(b["articles"][0]["author"], "최기자")
+            # 이 PC 에서 지우면 클라우드에도 deleted 표시
+            s, b = self.call(f"/api/articles/{doc['id']}", "DELETE", None, adm)
+            self.assertEqual(s, 200, b)
+            self.call("/api/supabase/sync", "POST", {}, adm)
+            self.assertTrue(mock.row("nd_articles", doc["id"])["deleted"])
+            # 연결 해제
+            s, b = self.call("/api/supabase", "DELETE", None, adm)
+            self.assertEqual(s, 200, b)
+            s, b = self.call("/api/supabase", token=adm)
+            self.assertFalse(b["configured"])
+            s, b = self.call("/api/status")
+            self.assertEqual(b["mode"], "local")
+        finally:
+            mock.stop()
+
+
+    def test_09_roles(self):
+        """부장·데스크도 각자 이름 계정에 관리자 권한을 받아 쓴다."""
+        adm = self.__class__.adm
+        s, b = self.call("/api/users", "POST", {"name": "부장", "pin": "5555", "role": "admin"}, adm)
+        self.assertEqual(s, 201, b)
+        self.assertEqual(b["user"]["role"], "admin")
+        uid = b["user"]["id"]
+        s, b = self.call("/api/auth/login", "POST", {"name": "부장", "pin": "5555"})
+        self.assertEqual(s, 200, b)
+        self.assertEqual(b["user"]["role"], "admin")
+        token = b["token"]
+        s, b = self.call("/api/settings", token=token)
+        self.assertEqual(s, 200, b)          # 본인 이름으로 데스크 업무
+        s, b = self.call("/api/users", token=token)
+        self.assertEqual(s, 200, b)
+        s, b = self.call("/api/auth/register", "POST", {"name": "역할없음", "pin": "6666"})
+        self.assertEqual(b["user"]["role"], "reporter")
+        # 기자로 되돌리면 즉시 권한이 사라진다(토큰은 그대로여도)
+        s, b = self.call(f"/api/users/{uid}", "PATCH", {"role": "reporter"}, adm)
+        self.assertEqual(b["user"]["role"], "reporter")
+        s, b = self.call("/api/settings", token=token)
+        self.assertEqual(s, 403, b)
+        # 본인 PIN 변경은 관리자 역할 계정도 가능
+        s, b = self.call(f"/api/users/{uid}", "PATCH", {"role": "admin"}, adm)
+        s, b = self.call("/api/me/pin", "POST", {"current": "5555", "new": "7777"}, token)
+        self.assertEqual(s, 200, b)
+        s, b = self.call("/api/auth/login", "POST", {"name": "부장", "pin": "7777"})
+        self.assertEqual(s, 200)
+        self.call(f"/api/users/{uid}", "DELETE", None, adm)
 
 
 if __name__ == "__main__":

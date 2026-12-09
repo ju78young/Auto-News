@@ -33,9 +33,10 @@ import drive as drive_mod   # noqa: E402
 import exporters     # noqa: E402
 import laninfo       # noqa: E402
 import store as store_mod   # noqa: E402
+import supabase as supabase_mod   # noqa: E402
 import updater       # noqa: E402
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 APP_NAME = "NewsDesk"
 KST = timezone(timedelta(hours=9))
 DATE_RX = r"\d{4}-\d{2}-\d{2}"
@@ -60,8 +61,11 @@ class App:
         root_name = self.store.settings.get("drive", {}).get("folder_name") or "NewsDesk_Shared"
         self.drive = drive_mod.GoogleDrive(os.path.join(self.data_dir, "drive_token.json"), BASE_DIR, root_name)
         self.sync = drive_mod.DriveSync(self.store, self.drive, self.store.sync_path, logger=log)
+        self.supabase = supabase_mod.SupabaseClient.from_settings(self.store.settings)
+        self.sb_sync = supabase_mod.SupabaseSync(self.store, self.supabase, logger=log)
         self.store.on_change = self._on_store_change
         self._push_timer: threading.Timer | None = None
+        self._sb_timer: threading.Timer | None = None
         self._oauth_states: dict[str, float] = {}
         self._sync_guard = threading.Lock()
         self._update_cache: dict | None = None
@@ -69,11 +73,27 @@ class App:
         if demo:
             self.store.settings["demo_mode"] = True
         self._start_auto_sync()
+        self._start_supabase_loop()
 
     # ------------------------------------------------------------ 동기화 예약
+    def sync_mode(self) -> str:
+        """설정에서 고른 동기화 방식(비어 있으면 연결 상태로 자동 판단)."""
+        mode = (self.store.settings.get("sync_mode") or "").strip()
+        if mode in ("drive", "supabase", "local"):
+            return mode
+        return "drive" if self.drive.connected else "local"
+
     def _on_store_change(self, key: str) -> None:
-        """파일이 바뀌면 잠시 뒤 드라이브로 올린다(연속 저장은 묶어서)."""
-        if not self.drive.connected:
+        """파일이 바뀌면 잠시 뒤 클라우드로 올린다(연속 저장은 묶어서)."""
+        mode = self.sync_mode()
+        if mode == "supabase" and self.supabase.configured:
+            if self._sb_timer:
+                self._sb_timer.cancel()
+            self._sb_timer = threading.Timer(2.0, self.supabase_sync_now, kwargs={"reason": "change:" + key})
+            self._sb_timer.daemon = True
+            self._sb_timer.start()
+            return
+        if mode != "drive" or not self.drive.connected:
             return
         if self._push_timer:
             self._push_timer.cancel()
@@ -106,19 +126,64 @@ class App:
         finally:
             self._sync_guard.release()
 
+    # ------------------------------------------------------------ Supabase
+    def _start_supabase_loop(self) -> None:
+        def loop():
+            while True:
+                try:
+                    sec = int((self.store.settings.get("supabase") or {}).get("auto_sync_sec") or 12)
+                except (TypeError, ValueError):
+                    sec = 12
+                time.sleep(max(5, min(300, sec)))
+                if self.sync_mode() == "supabase" and self.supabase.configured:
+                    try:
+                        self.supabase_sync_now(reason="auto")
+                    except Exception as exc:  # pragma: no cover - 네트워크 오류
+                        log(f"[supabase] 자동 동기화 실패: {exc!r}")
+
+        threading.Thread(target=loop, daemon=True).start()
+
+    def supabase_sync_now(self, reason: str = "manual") -> dict:
+        result = self.sb_sync.sync()
+        result["reason"] = reason
+        return result
+
+    def apply_supabase_config(self, url: str, anon_key: str, auto_sync_sec=None) -> dict:
+        """설정을 저장하고 새 클라이언트로 연결을 확인한다."""
+        old = dict(self.store.settings.get("supabase") or {})
+        patch = {"supabase": {"url": url, "anon_key": anon_key}}
+        if auto_sync_sec is not None:
+            patch["supabase"]["auto_sync_sec"] = auto_sync_sec
+        self.store.update_settings(patch, {"id": "admin", "name": "데스크", "role": "admin"})
+        self.supabase = supabase_mod.SupabaseClient.from_settings(self.store.settings)
+        self.sb_sync = supabase_mod.SupabaseSync(self.store, self.supabase, logger=log)
+        if (old.get("url") or "") != self.supabase.url or (old.get("anon_key") or "") != self.supabase.key:
+            self.sb_sync.reset_tracking()
+        check = self.supabase.ping()
+        if check.get("ok"):
+            try:
+                self.supabase_sync_now(reason="config")
+            except Exception as exc:  # pragma: no cover
+                log(f"[supabase] 첫 동기화 실패: {exc!r}")
+        return check
+
     # ------------------------------------------------------------ 상태
     def status(self) -> dict:
-        if self.drive.connected:
-            mode = "drive"
-        elif self.demo:
+        mode = self.sync_mode()
+        if self.demo:
             mode = "demo"
-        else:
+        elif mode == "supabase" and not self.supabase.configured:
             mode = "local"
+        elif mode == "drive" and not self.drive.connected:
+            mode = "local"
+        sb = self.supabase.status()
+        sb_status = self.sb_sync.status()
         return {
             "app": APP_NAME,
             "version": VERSION,
             "time": datetime.now(KST).isoformat(timespec="seconds"),
             "mode": mode,
+            "sync_mode": self.sync_mode(),
             "first_run": not self.store.admin_configured,
             "server": {
                 "host": self.host,
@@ -131,6 +196,10 @@ class App:
             "settings": self.store.settings_public(),
             "drive": self.drive.status(),
             "sync": self.sync.status(),
+            "supabase": {"configured": self.supabase.configured,
+                         "last_sync": sb_status.get("last_sync"),
+                         "last_result": sb_status.get("last_result"),
+                         "auto_sync_sec": int((self.store.settings.get("supabase") or {}).get("auto_sync_sec") or 12)},
             "stats": self.store.db_stats(),
             "update": ({"latest": self._update_cache.get("latest"),
                         "update_available": self._update_cache.get("update_available")}
@@ -235,11 +304,14 @@ class Handler(BaseHTTPRequestHandler):
         payload = auth.verify_token(self.app.store.server_key, token)
         if not payload:
             return None
-        if payload.get("role") != "admin":
-            user = self.app.store.get_user(payload.get("sub", ""))
-            if not user or not user.get("active", True):
-                return None
-        return {"id": payload["sub"], "name": payload["name"], "role": payload["role"]}
+        if payload.get("sub") == "admin":
+            return {"id": "admin", "name": payload.get("name") or "데스크", "role": "admin"}
+        user = self.app.store.get_user(payload.get("sub", ""))
+        if not user or not user.get("active", True):
+            return None
+        # 역할은 토큰이 아니라 명단의 현재 값을 쓴다(관리자 지정·해제가 바로 반영)
+        role = user.get("role") or "reporter"
+        return {"id": user["id"], "name": user.get("name") or payload.get("name"), "role": role}
 
     def _dispatch(self, method: str) -> None:
         parsed = urllib.parse.urlparse(self.path)
@@ -449,7 +521,7 @@ class Handler(BaseHTTPRequestHandler):
     @route("POST", r"/api/me/pin")
     def api_me_pin(self, ctx):
         actor = need_auth(ctx)
-        if actor["role"] == "admin":
+        if actor["id"] == "admin":
             raise ApiError(400, "admin_account", "데스크는 '관리자 비밀번호 변경'을 사용하세요.")
         body = ctx["body"]
         ctx["app"].store.change_own_pin(actor["id"], str(body.get("current") or ""), str(body.get("new") or ""))
@@ -741,6 +813,56 @@ class Handler(BaseHTTPRequestHandler):
         need_admin(ctx)
         return ctx["app"].sync_now(reason="manual")
 
+    # ------------------------------------------------------------ Supabase
+    @route("GET", r"/api/supabase")
+    def api_supabase_status(self, ctx):
+        need_admin(ctx)
+        app: App = ctx["app"]
+        block = app.store.settings.get("supabase") or {}
+        return {
+            "configured": app.supabase.configured,
+            "url": block.get("url", ""),
+            "anon_key": block.get("anon_key", ""),
+            "auto_sync_sec": int(block.get("auto_sync_sec") or 12),
+            "sync_mode": app.sync_mode(),
+            "sync": app.sb_sync.status(),
+            "tables": list(supabase_mod.TABLES),
+        }
+
+    @route("POST", r"/api/supabase/config")
+    def api_supabase_config(self, ctx):
+        need_admin(ctx)
+        app: App = ctx["app"]
+        body = ctx["body"]
+        url = supabase_mod.normalize_url(str(body.get("url") or ""))
+        key = str(body.get("anon_key") or "").strip()
+        if not url or not key:
+            raise ApiError(422, "validation_error", "Supabase 주소(Project URL)와 anon 키를 모두 입력해 주세요.")
+        if "service_role" in key:
+            raise ApiError(422, "service_role_key", "service_role 키는 쓰면 안 됩니다. anon public 키를 넣어 주세요.")
+        check = app.apply_supabase_config(url, key, body.get("auto_sync_sec"))
+        return {"ok": bool(check.get("ok")), "check": check,
+                "supabase": {"configured": app.supabase.configured, "url": app.supabase.url},
+                "status": app.status()}
+
+    @route("POST", r"/api/supabase/sync")
+    def api_supabase_sync(self, ctx):
+        need_admin(ctx)
+        app: App = ctx["app"]
+        if not app.supabase.configured:
+            raise ApiError(400, "not_configured", "Supabase 주소·anon 키를 먼저 저장해 주세요.")
+        return app.supabase_sync_now(reason="manual")
+
+    @route("DELETE", r"/api/supabase")
+    def api_supabase_clear(self, ctx):
+        need_admin(ctx)
+        app: App = ctx["app"]
+        app.store.update_settings({"supabase": {"url": "", "anon_key": ""}, "sync_mode": "local"},
+                                  {"id": "admin", "name": "데스크", "role": "admin"})
+        app.supabase = supabase_mod.SupabaseClient.from_settings(app.store.settings)
+        app.sb_sync = supabase_mod.SupabaseSync(app.store, app.supabase, logger=log)
+        return {"ok": True}
+
     # ------------------------------------------------------------ 업데이트
     @route("GET", r"/api/update/check")
     def api_update_check(self, ctx):
@@ -798,15 +920,20 @@ def pick_port(host: str, preferred: int) -> int:
 def print_banner(app: App, port: int) -> None:
     lan = laninfo.access_urls(port)
     line = "=" * 66
-    if app.drive.connected:
-        mode = "구글 드라이브 연결됨 (양방향 동기화)"
-    elif app.demo:
-        mode = "오프라인 모드 (이 PC 안에서 모든 기능 사용)"
+    mode = app.sync_mode()
+    if app.demo:
+        mode_text = "오프라인 모드 (이 PC 안에서 모든 기능 사용)"
+    elif mode == "supabase" and app.supabase.configured:
+        mode_text = "Supabase 클라우드 DB 동기화 (외부 기자·폰과 실시간)"
+    elif mode == "supabase":
+        mode_text = "Supabase 선택됨 — 주소·키를 설정 화면에서 입력하세요"
+    elif app.drive.connected and mode == "drive":
+        mode_text = "구글 드라이브 연결됨 (양방향 동기화)"
     else:
-        mode = "로컬 모드 (구글 미연결)"
+        mode_text = "로컬 모드 (이 PC 안에서만 저장)"
     print(line)
     print(f"  뉴스 데스크 서버  v{VERSION}")
-    print("  " + mode)
+    print("  " + mode_text)
     print(line)
     print(f"  이 PC에서 :  {lan['local_url']}")
     if lan["lan_urls"]:

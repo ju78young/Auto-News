@@ -144,6 +144,11 @@
     async setBranding(logoData, logoName) { return this._json('/api/branding', 'PUT', { logo_data: logoData, logo_name: logoName }); },
     async clearBranding() { return this._json('/api/branding', 'DELETE'); },
 
+    async cloudInfo() { return this._json('/api/supabase', 'GET'); },
+    async cloudConfigure(body) { return this._json('/api/supabase/config', 'POST', body); },
+    async cloudSyncNow() { return this._json('/api/supabase/sync', 'POST', {}); },
+    async cloudDisconnect() { return this._json('/api/supabase', 'DELETE'); },
+
     async driveStatus() { return this._json('/api/drive', 'GET'); },
     async driveConnect() { return this._json('/api/drive/connect', 'POST', {}); },
     async driveSync() { return this._json('/api/drive/sync', 'POST', {}); },
@@ -153,8 +158,28 @@
     async applyUpdate() { return this._json('/api/update/apply', 'POST', {}); },
   };
 
-  /* ─────────────────────────── 정적 데모 모드 ─────────────────────────── */
-  const Demo = (function () {
+  /* ─────────────────── 로컬 엔진 (정적 데모 · Supabase 클라우드 공용) ───────────────────
+     저장소(storage)와 PIN 방식만 바꾸면 같은 화면·같은 권한 규칙을 그대로 쓴다.
+       · 정적 데모(Demo)  : 브라우저 저장소 + 평문 PIN(이 기기 안에서만)
+       · 클라우드(Cloud)  : Supabase 표 + 해시 PIN (docs/cloud.js) */
+  const PlainPin = {
+    fields(pin) { return { pin }; },
+    async verify(pin, user) { return !!user && user.pin === pin; },
+  };
+  const PlainAdmin = {
+    fields(pw) { return { password: pw }; },
+    async verify(pw, admin) { return !!admin && admin.password === pw; },
+  };
+  const defaultStorage = {
+    load() { try { return JSON.parse(localStorage.getItem(DEMO_KEY) || 'null'); } catch (e) { return null; } },
+    save(d) { localStorage.setItem(DEMO_KEY, JSON.stringify(d)); },
+  };
+
+  function makeLocalApi(opts) {
+    opts = opts || {};
+    const storage = opts.storage || defaultStorage;
+    const PIN = opts.pin || PlainPin;
+    const ADMIN = opts.admin || PlainAdmin;
     const nowISO = () => {
       const d = new Date(Date.now() - new Date().getTimezoneOffset() * 60000);
       return d.toISOString().slice(0, 19) + '+09:00';
@@ -171,8 +196,9 @@
       { id: 'news4', name: '프라임뉴스', order: 4, active: true },
     ];
 
-    function load() { try { return JSON.parse(localStorage.getItem(DEMO_KEY) || 'null'); } catch (e) { return null; } }
-    function seed() {
+    function load() { return storage.load(); }
+    function seed() { if (opts.seed) return opts.seed(); return demoSeed(); }
+    function demoSeed() {
       const d = today();
       const a1 = {
         id: '20261210090000-aaaaaa', title: '시내버스 노선 개편… 다음 달부터 적용',
@@ -235,7 +261,10 @@
       if (!d || d.version !== 4) { d = seed(); save(d); }
       return d;
     }
-    function save(d) { localStorage.setItem(DEMO_KEY, JSON.stringify(d)); }
+    function save(d) {
+      storage.save(d);
+      if (opts.onSave) { try { opts.onSave(d); } catch (e) { console.warn(e); } }
+    }
 
     function normalizeCue(doc) {
       let total = 0;
@@ -269,52 +298,72 @@
     function mustAdmin() { const d = db(); if (!d.session || d.session.role !== 'admin') throw new ApiError('데스크 권한이 필요합니다.', 403); }
 
     const api = {
-      mode: 'demo',
-      get token() { return 'demo'; },
+      mode: opts.mode || 'demo',
+      get token() { return this.mode; },
       get me() { return db().session; },
       async status() {
         const d = db();
+        const extra = opts.statusExtra ? (opts.statusExtra(d) || {}) : {};
         return {
-          app: 'NewsDesk', version: '1.0.0', mode: 'demo', first_run: false,
+          app: 'NewsDesk', version: opts.version || '1.1.0', mode: api.mode, first_run: false,
           server: { host: '0.0.0.0', port: 0, lan: { local_url: location.href, lan_urls: [], primary_lan_url: null } },
           settings: d.settings, drive: d.settings.drive, sync: { last_sync: null },
           stats: { articles: d.articles.length, cuesheets: d.cuesheets.length, notices: d.notices.length, users: d.users.length },
-          me: d.session,
+          me: d.session, ...extra,
         };
       },
-      async publicUsers() { const d = db(); return { users: d.users.filter(u => u.active).map(u => ({ id: u.id, name: u.name, role: u.role })), admin_configured: true }; },
+      async publicUsers() {
+        const d = db();
+        return { users: d.users.filter(u => u.active).map(u => ({ id: u.id, name: u.name, role: u.role })),
+                 admin_configured: !!(d.admin && (d.admin.hash || d.admin.password)) };
+      },
       async login(body) {
         const d = db();
         if (body.mode === 'admin') {
-          if (body.password !== d.admin.password) throw new ApiError('관리자 비밀번호가 맞지 않습니다.', 401);
+          if (!d.admin) throw new ApiError('관리자 비밀번호가 아직 없습니다. 먼저 초기 설정을 해 주세요.', 409);
+          if (!(await ADMIN.verify(String(body.password || ''), d.admin))) {
+            throw new ApiError('관리자 비밀번호가 맞지 않습니다.', 401);
+          }
           d.session = { id: 'admin', name: '데스크', role: 'admin' };
         } else {
           const u = d.users.find(x => x.name === body.name && x.active);
           if (!u) throw new ApiError('등록되지 않은 이름입니다.', 401);
-          if (u.pin !== body.pin) throw new ApiError('PIN이 맞지 않습니다.', 401);
+          if (!(await PIN.verify(String(body.pin || ''), u))) throw new ApiError('PIN이 맞지 않습니다.', 401);
           d.session = { id: u.id, name: u.name, role: u.role };
         }
-        save(d); setSession('demo', d.session);
-        return { token: 'demo', user: d.session };
+        save(d); setSession(api.mode, d.session);
+        return { token: api.mode, user: d.session };
       },
       async register(body) {
         const d = db();
         if (!/^\d{4}$/.test(body.pin)) throw new ApiError('PIN은 숫자 4자리여야 합니다.', 422);
+        if (!String(body.name || '').trim()) throw new ApiError('이름을 입력해 주세요.', 422);
         if (d.users.some(u => u.name === body.name)) throw new ApiError('이미 등록된 이름입니다.', 409);
-        const u = { id: uid('u_'), name: body.name, role: 'reporter', active: true, pin: body.pin };
+        const u = { id: uid('u_'), name: body.name, role: 'reporter', active: true,
+                    created_at: nowISO(), ...(await PIN.fields(String(body.pin))) };
         d.users.push(u); d.session = { id: u.id, name: u.name, role: u.role }; save(d);
-        setSession('demo', d.session);
-        return { token: 'demo', user: d.session };
+        setSession(api.mode, d.session);
+        return { token: api.mode, user: d.session };
       },
       async logout() { const d = db(); d.session = null; save(d); clearSession(); },
-      async setup() { throw new ApiError('데모에서는 이미 설정되어 있습니다.', 409); },
-      async changeAdminPassword(c, n) { const d = db(); if (c !== d.admin.password) throw new ApiError('현재 비밀번호가 맞지 않습니다.', 401); d.admin.password = n; save(d); },
+      async setup(password) {
+        const d = db();
+        if (d.admin && (d.admin.hash || d.admin.password)) throw new ApiError('관리자 비밀번호가 이미 설정되어 있습니다.', 409);
+        if (String(password || '').length < 4) throw new ApiError('관리자 비밀번호는 4자 이상이어야 합니다.', 422);
+        d.admin = await ADMIN.fields(String(password)); save(d);
+      },
+      async changeAdminPassword(c, n) {
+        const d = db();
+        if (!(await ADMIN.verify(String(c || ''), d.admin))) throw new ApiError('현재 비밀번호가 맞지 않습니다.', 401);
+        if (String(n || '').length < 4) throw new ApiError('관리자 비밀번호는 4자 이상이어야 합니다.', 422);
+        d.admin = await ADMIN.fields(String(n)); save(d);
+      },
       async changeMyPin(c, n) {
         const d = db(); const u = d.users.find(x => x.id === (d.session || {}).id);
         if (!u) throw new ApiError('기자 계정에서만 바꿀 수 있습니다.', 403);
-        if (u.pin !== c) throw new ApiError('현재 PIN이 맞지 않습니다.', 401);
+        if (!(await PIN.verify(String(c || ''), u))) throw new ApiError('현재 PIN이 맞지 않습니다.', 401);
         if (!/^\d{4}$/.test(n)) throw new ApiError('PIN은 4자리입니다.', 422);
-        u.pin = n; save(d);
+        Object.assign(u, await PIN.fields(String(n))); save(d);
       },
 
       async listPrograms() { return db().programs.slice().sort((a, b) => a.order - b.order); },
@@ -528,34 +577,48 @@
       },
       async saveSettings(patch) { mustAdmin(); const d = db(); Object.assign(d.settings, patch); save(d); return d.settings; },
       async testDir() { throw new ApiError('데모에서는 폴더를 확인할 수 없습니다.', 400); },
-      async listUsers() { mustAdmin(); const d = db(); return d.users.map(u => ({ ...u, pin: undefined })); },
+      async listUsers() {
+        mustAdmin(); const d = db();
+        return d.users.map(u => ({ ...u, pin: undefined, pin_hash: undefined, pin_salt: undefined }));
+      },
       async createUser(data) {
         mustAdmin(); const d = db();
         if (!/^\d{4}$/.test(data.pin || '')) throw new ApiError('PIN은 4자리입니다.', 422);
         if (d.users.some(u => u.name === data.name)) throw new ApiError('이미 있는 이름입니다.', 409);
-        const u = { id: uid('u_'), name: data.name, role: data.role || 'reporter', active: true, pin: data.pin };
-        d.users.push(u); save(d); return { ...u, pin: undefined };
+        const role = data.role === 'admin' ? 'admin' : 'reporter';
+        const u = { id: uid('u_'), name: data.name, role, active: true,
+                    created_at: nowISO(), ...(await PIN.fields(String(data.pin))) };
+        d.users.push(u); save(d); return { ...u, pin: undefined, pin_hash: undefined, pin_salt: undefined };
       },
       async updateUser(id, patch) {
         mustAdmin(); const d = db(); const u = d.users.find(x => x.id === id);
         if (!u) throw new ApiError('사용자를 찾을 수 없습니다.', 404);
-        if (patch.pin) u.pin = patch.pin;
+        if (patch.pin) Object.assign(u, await PIN.fields(String(patch.pin)));
         if (patch.active !== undefined) u.active = !!patch.active;
-        save(d); return { ...u, pin: undefined };
+        if (patch.role === 'admin' || patch.role === 'reporter') u.role = patch.role;
+        save(d); return { ...u, pin: undefined, pin_hash: undefined, pin_salt: undefined };
       },
       async deleteUser(id) { mustAdmin(); const d = db(); d.users = d.users.filter(x => x.id !== id); save(d); },
       async getBranding() { return db().branding; },
       async setBranding(data, name) { mustAdmin(); const d = db(); d.branding = { logo_data: data, logo_name: name, updated_at: nowISO(), rev: (d.branding.rev || 0) + 1 }; save(d); return d.branding; },
       async clearBranding() { mustAdmin(); const d = db(); d.branding = { logo_data: '', logo_name: '', updated_at: nowISO(), rev: 0 }; save(d); },
-      async driveStatus() { const d = db(); return { drive: d.settings.drive, sync: { last_sync: null }, mode: 'demo' }; },
+      async cloudInfo() {
+        return { configured: false, mode: api.mode, url: '', sync_mode: '', sync: { last_sync: null } };
+      },
+      async cloudConfigure() { throw new ApiError('이 화면에서는 클라우드 주소를 저장할 수 없습니다. PC 서버 설정에서 하세요.', 400); },
+      async cloudSyncNow() { throw new ApiError('클라우드에 연결되어 있지 않습니다.', 400); },
+      async cloudDisconnect() { throw new ApiError('클라우드에 연결되어 있지 않습니다.', 400); },
+      async driveStatus() { const d = db(); return { drive: d.settings.drive, sync: { last_sync: null }, mode: api.mode }; },
       async driveConnect() { throw new ApiError('데모 모드에서는 구글 연결을 쓸 수 없습니다. PC 서버에서 연결하세요.', 400); },
       async driveSync() { throw new ApiError('데모 모드에서는 동기화할 드라이브가 없습니다.', 400); },
       async driveDisconnect() { throw new ApiError('데모 모드입니다.', 400); },
-      async checkUpdate() { return { current: '1.0.0', latest: '1.0.0', update_available: false, demo: true }; },
+      async checkUpdate() { return { current: opts.version || '1.1.0', latest: opts.version || '1.1.0', update_available: false, demo: true }; },
       async applyUpdate() { throw new ApiError('데모 모드에서는 업데이트할 수 없습니다.', 400); },
     };
     return api;
-  })();
+  }
+
+  const Demo = makeLocalApi({});
 
   /* ─────────────────────────── 공용 도우미 ─────────────────────────── */
   function setSession(t, u) {
@@ -625,17 +688,33 @@
 
   const ready = (async () => {
     mode = await probe();
-    const api = mode === 'server' ? ServerApi : Demo;
+    let api;
+    if (mode === 'server') {
+      api = ServerApi;
+    } else if (global.NDCloudFactory) {
+      // 서버가 없고 Supabase 설정이 저장돼 있으면 브라우저가 클라우드에 직접 붙는다
+      try { api = await global.NDCloudFactory.create(makeLocalApi); } catch (e) { console.warn('[cloud]', e); api = null; }
+      if (api) mode = 'cloud'; else api = Demo;
+    } else {
+      api = Demo;
+    }
     api.mode = mode;
     if (mode === 'demo') { token = 'demo'; me = Demo.me; }
+    if (mode === 'cloud') { token = 'cloud'; me = api.me; }
     global.ND = api;
     global.ND.ready = true;
     global.ND.ApiError = ApiError;
     global.ND.helpers = { mmss, esc, downloadBlob, mimeFor, renderExport };
+    global.ND.makeLocalApi = makeLocalApi;
+    global.ND.PlainPin = PlainPin;
+    global.ND.PlainAdmin = PlainAdmin;
     return api;
   })();
 
   global.ND = global.ND || {};
   global.ND.readyPromise = ready;
+  global.ND.makeLocalApi = makeLocalApi;
+  global.ND.PlainPin = PlainPin;
+  global.ND.PlainAdmin = PlainAdmin;
   global.ND.getMode = () => mode;
 })(window);

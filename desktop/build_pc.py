@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """포터블 실행 패키지 빌드 (Windows, 설치 불필요).
 
-  python3 desktop/build_pc.py --version 1.0.0
-  python3 desktop/build_pc.py --version 1.0.0 --brand-logo logo.png --personal
+  python3 desktop/build_pc.py --version 1.1.0
+  python3 desktop/build_pc.py --version 1.1.0 --brand-logo logo.png --personal
 
 만들어지는 것:
   dist/NewsDesk_Portable_v<버전>.zip
@@ -72,7 +72,7 @@ def copy_app(stage: str) -> None:
             shutil.copy2(src, os.path.join(app, extra))
     shutil.copytree(os.path.join(ROOT, "docs"), os.path.join(app, "docs"),
                     ignore=shutil.ignore_patterns("__pycache__"))
-    for name in ("README.md", "LICENSE"):
+    for name in ("README.md", "LICENSE", "supabase_schema.sql"):
         src = os.path.join(ROOT, name)
         if os.path.exists(src):
             shutil.copy2(src, os.path.join(app, name))
@@ -133,7 +133,7 @@ def make_branding(stage: str, logo_path: str, label: str = "") -> None:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="뉴스 데스크 포터블 패키지 빌드")
-    ap.add_argument("--version", default="1.0.0")
+    ap.add_argument("--version", default="1.1.0")
     ap.add_argument("--out", default=os.path.join(ROOT, "dist"))
     ap.add_argument("--brand-logo", default="")
     ap.add_argument("--brand-label", default="")

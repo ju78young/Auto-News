@@ -12,6 +12,7 @@
   const TYPE_OPTIONS = ['리포트', '단신', '대담', '스팟', '인터뷰', '영상', '기타'];
 
   let API = null;
+  let cloudRefreshTimer = null;
 
   const S = {
     status: null, me: null, view: 'articles',
@@ -19,7 +20,7 @@
     articles: [], articlesLoaded: false,
     cueDate: todayStr(), cue: null, programs: [], news: null, cueSummaries: [],
     pickQ: '', pickStatus: 'approved', pickList: [],
-    notices: [], users: [], settings: null, branding: {},
+    notices: [], users: [], settings: null, branding: {}, cloud: null,
     editing: null, edNew: false, noticeEditing: null, updateInfo: null,
     dragId: null,
   };
@@ -104,6 +105,18 @@
         foot.after(p);
       }
     }
+    if (API.onCloudChange) {
+      API.onCloudChange(() => {
+        clearTimeout(cloudRefreshTimer);
+        cloudRefreshTimer = setTimeout(async () => {
+          if (!S.me) return;
+          await loadArticles();
+          if (S.view === 'notices') await loadNotices();
+          if (S.view === 'cuesheet') await loadCue();
+          if (S.view === 'settings') { await loadSettings(); }
+        }, 400);
+      });
+    }
     if (API.me) await enterApp();
     else showLogin();
   }
@@ -128,8 +141,12 @@
     const chip = $('#login-mode-chip');
     const chip2 = $('#mode-chip');
     const isFile = location.protocol === 'file:';
-    const label = mode === 'drive' ? '구글 동기화' : mode === 'demo' ? (isFile ? '내장 모드' : '데모') : '사내망 로컬';
-    const cls = mode === 'drive' ? 'mode-drive' : mode === 'demo' ? 'mode-demo' : 'mode-local';
+    const isCloud = mode === 'cloud' || mode === 'supabase';
+    const label = mode === 'drive' ? '구글 동기화'
+      : isCloud ? '클라우드 동기화'
+      : mode === 'demo' ? (isFile ? '내장 모드' : '데모') : '사내망 로컬';
+    const cls = mode === 'drive' ? 'mode-drive' : isCloud ? 'mode-cloud'
+      : mode === 'demo' ? 'mode-demo' : 'mode-local';
     [chip, chip2].forEach(el => { if (el) { el.textContent = label; el.className = 'chip ' + cls; } });
     const lan = (S.status && S.status.server && S.status.server.lan) || {};
     const url = lan.primary_lan_url || '';
@@ -137,7 +154,19 @@
     if ($('#lan-url')) $('#lan-url').textContent = url ? '사내망 주소 ' + url : (API.mode === 'demo' ? '데모 모드' : '');
     if ($('#sync-state')) {
       const s = (S.status && S.status.sync && S.status.sync.last_sync) || '';
-      $('#sync-state').textContent = mode === 'drive' ? ('드라이브 동기화 ' + (s ? hhmm(s) : '대기')) : '';
+      const cloudLast = (S.status && S.status.supabase && S.status.supabase.last_sync) || '';
+      $('#sync-state').textContent = mode === 'drive' ? ('드라이브 동기화 ' + (s ? hhmm(s) : '대기'))
+        : isCloud ? ('클라우드 동기화 ' + (cloudLast ? hhmm(cloudLast) : '대기')) : '';
+    }
+    if ($('#cloud-login-open') && window.NDCloudFactory) {
+      const hasCfg = !!NDCloudFactory.readConfig();
+      $('#cloud-login-open').classList.toggle('hidden', mode === 'server' || hasCfg);
+      const st = $('#cloud-login-state');
+      if (st) {
+        st.classList.toggle('hidden', !hasCfg);
+        st.className = 'chip mode-cloud' + (hasCfg ? '' : ' hidden');
+        st.textContent = hasCfg ? '클라우드 접속 설정됨' : '';
+      }
     }
     const fileMode = location.protocol === 'file:';
     if ($('#lan-primary')) $('#lan-primary').textContent = fileMode ? '내장 화면(오프라인)' : (url || lan.local_url || '-');
@@ -899,7 +928,18 @@
     $('#settings-admin').classList.toggle('hidden', !isAdmin());
     $('#settings-reporter').classList.toggle('hidden', isAdmin());
     $('#me-info').textContent = S.me.name + ' · ' + (isAdmin() ? '데스크' : '기자');
-    if ($('#app-version')) $('#app-version').textContent = 'v' + ((S.status && S.status.version) || '1.0.0');
+    const builtinAdmin = !!(S.me && S.me.id === 'admin');
+    // 사내망 PC 서버로 쓰는 경우에만 의미 있는 항목(주소·송출 폴더·드라이브·업데이트)
+    const isServer = API.mode === 'server';
+    ['#panel-lan-admin', '#panel-export', '#panel-update', '#panel-drive', '#panel-lan-reporter'].forEach(sel => {
+      const el = $(sel);
+      if (el) el.classList.toggle('hidden', !isServer);
+    });
+    if (isServer) renderDrive();
+    if ($('#panel-sync')) $('#panel-sync').classList.toggle('hidden', API.mode === 'cloud');
+    if ($('#panel-admin-pw')) $('#panel-admin-pw').classList.toggle('hidden', !builtinAdmin);
+    if ($('#panel-my-pin')) $('#panel-my-pin').classList.toggle('hidden', builtinAdmin || !isAdmin());
+    if ($('#app-version')) $('#app-version').textContent = 'v' + ((S.status && S.status.version) || '1.1.0');
     await refreshStatus();
     if (!isAdmin()) return;
     S.settings = await API.getSettings().catch(() => null);
@@ -912,6 +952,8 @@
     }
     await loadUsers();
     renderDrive();
+    await renderSupabase();
+    await renderDeviceCloud();
   });
 
   const loadUsers = guard(async () => {
@@ -920,7 +962,8 @@
     $('#user-list').innerHTML = S.users.map(u => `
       <div class="urow ${u.active === false ? 'off' : ''}" data-id="${esc(u.id)}">
         <span class="n">${esc(u.name)}</span>
-        <span class="role">${u.role === 'admin' ? '관리자' : '기자'}</span>
+        <span class="role ${u.role === 'admin' ? 'admin' : ''}">${u.role === 'admin' ? '관리자' : '기자'}</span>
+        <button class="btn tiny ${u.role === 'admin' ? '' : 'ghost'}" data-uact="role">${u.role === 'admin' ? '기자로' : '관리자로'}</button>
         <button class="btn tiny ghost" data-uact="pin">PIN 초기화</button>
         <button class="btn tiny ghost" data-uact="toggle">${u.active === false ? '사용' : '중지'}</button>
         <button class="btn tiny ghost" data-uact="del">삭제</button>
@@ -929,7 +972,17 @@
       const id = row.dataset.id;
       $$('[data-uact]', row).forEach(btn => btn.addEventListener('click', guard(async () => {
         const act = btn.dataset.uact;
-        if (act === 'pin') {
+        if (act === 'role') {
+          const u = S.users.find(x => x.id === id);
+          const toAdmin = u.role !== 'admin';
+          const ok = await confirmBox(toAdmin
+            ? `${u.name} 님에게 관리자(데스크) 권한을 줄까요?\n본인 이름 + PIN 으로 로그인해 기사 승인·큐시트 편성·확정·사용자 관리까지 할 수 있습니다.\n승인·편성 기록에는 이 이름이 남습니다.`
+            : `${u.name} 님을 기자로 바꿀까요?\n기사 승인·큐시트 편성 권한이 사라집니다.`, toAdmin ? '관리자로' : '기자로');
+          if (!ok) return;
+          await API.updateUser(id, { role: toAdmin ? 'admin' : 'reporter' });
+          await loadUsers();
+          toast(toAdmin ? (u.name + ' 님을 관리자로 지정했습니다.') : (u.name + ' 님을 기자로 바꿨습니다.'));
+        } else if (act === 'pin') {
           const pin = (window.prompt('새 PIN 4자리를 입력하세요') || '').trim();
           if (!/^\d{4}$/.test(pin)) return toast('PIN은 4자리입니다.');
           await API.updateUser(id, { pin });
@@ -957,7 +1010,7 @@
     box.innerHTML = connected
       ? `<p><span class="ok">연결됨</span> · ${esc(d.email || '')} · 폴더 NewsDesk_Shared/
            <br><span class="hint tiny">마지막 동기화: ${esc(hhmm(sync.last_sync) || '아직 없음')}</span></p>`
-      : `<p><span class="no">연결 안 됨</span> · 지금은 이 PC(사내망) 안에서만 저장됩니다.
+      : `<p><span class="no">연결 안 됨</span> · ${(S.status && S.status.mode === 'supabase') ? 'Supabase 클라우드로 동기화 중입니다.' : '지금은 이 PC(사내망) 안에서만 저장됩니다.'}
            <br><span class="hint tiny">인터넷 되는 이 PC에서 한 번만 구글 로그인하면, 기사·큐시트·공지가 드라이브로 함께 동기화됩니다.</span></p>`;
     if (d.configured === false) {
       box.innerHTML += `<pre>구글 OAuth 클라이언트 정보가 없습니다.
@@ -996,16 +1049,23 @@ NEWSDESK_GOOGLE_CLIENT_ID / NEWSDESK_GOOGLE_CLIENT_SECRET 환경변수를 설정
     $('#user-add').addEventListener('click', guard(async () => {
       const name = $('#user-name-new').value.trim();
       const pin = $('#user-pin-new').value.trim();
+      const role = $('#user-role-new').value === 'admin' ? 'admin' : 'reporter';
       if (!name || !/^\d{4}$/.test(pin)) return toast('이름과 PIN 4자리를 입력하세요.');
-      await API.createUser({ name, pin });
+      await API.createUser({ name, pin, role });
       $('#user-name-new').value = ''; $('#user-pin-new').value = '';
+      $('#user-role-new').value = 'reporter';
       await loadUsers();
-      toast(name + ' 기자를 추가했습니다.');
+      toast(name + (role === 'admin' ? ' 님을 관리자로 추가했습니다.' : ' 기자를 추가했습니다.'));
     }));
     $('#pw-change').addEventListener('click', guard(async () => {
       await API.changeAdminPassword($('#pw-current').value, $('#pw-new').value);
       $('#pw-current').value = ''; $('#pw-new').value = '';
       toast('관리자 비밀번호를 바꿨습니다.');
+    }));
+    $('#apin-change').addEventListener('click', guard(async () => {
+      await API.changeMyPin($('#apin-current').value, $('#apin-new').value);
+      $('#apin-current').value = ''; $('#apin-new').value = '';
+      toast('PIN을 바꿨습니다.');
     }));
     $('#mypin-change').addEventListener('click', guard(async () => {
       await API.changeMyPin($('#mypin-current').value, $('#mypin-new').value);
@@ -1090,6 +1150,189 @@ NEWSDESK_GOOGLE_CLIENT_ID / NEWSDESK_GOOGLE_CLIENT_SECRET 환경변수를 설정
     }));
   }
 
+
+  /* ─────────────────────────── 클라우드(Supabase) ─────────────────────────── */
+  const PAGES_URL = 'https://ju78young.github.io/Auto-News/';
+  const SYNC_LABEL = { supabase: 'Supabase 클라우드 DB', drive: '구글 드라이브', local: '로컬 전용' };
+
+  async function loadCloudInfo() {
+    try { S.cloud = await API.cloudInfo(); } catch (e) { S.cloud = { configured: false, mode: API.mode }; }
+    return S.cloud;
+  }
+
+  function copyText(text, okMsg) {
+    const done = () => toast(okMsg || '복사했습니다.');
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done).catch(() => fallback());
+    } else fallback();
+    function fallback() {
+      const t = document.createElement('textarea');
+      t.value = text; t.style.position = 'fixed'; t.style.opacity = '0';
+      document.body.appendChild(t); t.select();
+      try { document.execCommand('copy'); done(); } catch (e) { window.prompt('복사하세요:', text); }
+      t.remove();
+    }
+  }
+
+  function inviteLinkFor(url, key) {
+    if (!url || !key) return '';
+    const base = /github\.io$/.test(location.hostname) || location.protocol === 'file:'
+      ? location.origin + location.pathname : PAGES_URL;
+    const raw = btoa(unescape(encodeURIComponent(String(url).replace(/\/+$/, '') + '|' + String(key).trim())));
+    return base.split('#')[0] + '#setup=' + encodeURIComponent(raw);
+  }
+
+  async function renderSupabase() {
+    if (!isAdmin() || !$('#sb-box')) return;
+    const info = await loadCloudInfo();
+    const st = (S.status && S.status.supabase) || {};
+    const configured = !!info.configured;
+    const last = info.sync && info.sync.last_result;
+    $('#sb-url').value = info.url || '';
+    $('#sb-key').value = info.anon_key || '';
+    if (document.activeElement !== $('#sb-auto')) $('#sb-auto').value = info.auto_sync_sec || st.auto_sync_sec || 12;
+    $('#sb-box').innerHTML = configured
+      ? `<p><span class="ok">연결됨</span> · ${esc(info.url || '')}
+           <br>마지막 동기화: ${esc(hhmm((info.sync || {}).last_sync) || '아직 없음')}
+           ${last ? ` · 올림 ${last.pushed || 0} · 내림 ${last.pulled || 0}` : ''}
+           ${last && (last.errors || []).length ? `<br><span class="no">오류: ${esc(last.errors[0])}</span>` : ''}</p>`
+      : `<p><span class="no">연결 안 됨</span> · Supabase 프로젝트의 Project URL 과 anon public 키를 넣고 [저장 · 연결 확인]을 눌러 주세요.
+           <br>아직 프로젝트가 없으면 <a href="https://supabase.com/dashboard" target="_blank" rel="noopener">supabase.com</a> 에서 무료로 만들 수 있습니다(카드 등록 없음).</p>`;
+    const mode = (S.status && S.status.sync_mode) || '';
+    $$('input[name=syncmode]').forEach(r => { r.checked = r.value === (mode || (configured ? 'supabase' : 'local')); });
+    $('#sync-mode-state').textContent = '지금: ' + (SYNC_LABEL[mode] || (configured ? SYNC_LABEL.supabase : SYNC_LABEL.local));
+    $('#sb-sync').disabled = !configured;
+    $('#sb-invite').disabled = !configured;
+    $('#sb-key').type = 'password';
+  }
+
+  async function renderDeviceCloud() {
+    const host = $('#d-sb-state');
+    if (!host) return;
+    const mode = API.mode;
+    if (mode === 'server') {
+      const sm = (S.status && S.status.sync_mode) || 'local';
+      host.innerHTML = '이 화면은 사내망 PC 서버를 거쳐 씁니다. 서버가 <b>' + esc(SYNC_LABEL[sm] || sm) + '</b> 로 동기화하고 있습니다.';
+      $('#d-sb-form').classList.add('hidden');
+      $('#d-sb-out').classList.add('hidden');
+      $('#d-sb-sync').classList.add('hidden');
+      return;
+    }
+    if (mode === 'cloud') {
+      const info = await loadCloudInfo();
+      host.innerHTML = '클라우드에 연결되어 있습니다.<br><span class="hint tiny">' + esc(info.url || '')
+        + ' · 마지막 동기화 ' + esc(hhmm((info.sync || {}).last_sync) || '대기') + '</span>';
+      $('#d-sb-form').classList.add('hidden');
+      $('#d-sb-out').classList.remove('hidden');
+      $('#d-sb-sync').classList.remove('hidden');
+      return;
+    }
+    host.textContent = '아직 클라우드에 연결되어 있지 않습니다. 데스크에게 받은 Project URL 과 anon 키를 넣으면, 구글 로그인 없이 이름 + PIN 으로 바로 씁니다.';
+    $('#d-sb-form').classList.remove('hidden');
+    $('#d-sb-out').classList.add('hidden');
+    $('#d-sb-sync').classList.add('hidden');
+  }
+
+  async function saveDeviceCloud(url, key) {
+    if (!url || !key) { toast('Project URL 과 anon 키를 입력하세요.'); return; }
+    if (API.mode === 'cloud' && API.cloudSave) { await API.cloudSave({ url, anon_key: key }); }
+    else if (window.NDCloudFactory) { NDCloudFactory.saveConfig({ url, key }); }
+    else { toast('이 화면에서는 저장할 수 없습니다.'); return; }
+    toast('저장했습니다. 새로 불러옵니다.');
+    setTimeout(() => location.reload(), 700);
+  }
+
+  function bindCloud() {
+    $('#cloud-login-open').addEventListener('click', () => {
+      $('#cloud-sheet').classList.remove('hidden');
+      if (window.NDCloudFactory) {
+        const cfg = NDCloudFactory.readConfig();
+        if (cfg) { $('#cs-url').value = cfg.url || ''; $('#cs-key').value = cfg.key || ''; }
+      }
+    });
+    $('#cs-close').addEventListener('click', () => $('#cloud-sheet').classList.add('hidden'));
+    $('#cs-save').addEventListener('click', guard(async () => {
+      await saveDeviceCloud($('#cs-url').value.trim(), $('#cs-key').value.trim());
+    }));
+
+    $('#sync-mode-save').addEventListener('click', guard(async () => {
+      const picked = $$('input[name=syncmode]').find(r => r.checked);
+      const v = picked ? picked.value : 'local';
+      if (API.mode !== 'server') return toast('동기화 방식은 사내망 PC 서버에서 바꿉니다.');
+      await API.saveSettings({ sync_mode: v });
+      await refreshStatus();
+      await renderSupabase();
+      toast('동기화 방식을 저장했습니다: ' + (SYNC_LABEL[v] || v));
+    }));
+
+    $('#sb-save').addEventListener('click', guard(async () => {
+      const url = $('#sb-url').value.trim();
+      const key = $('#sb-key').value.trim();
+      const auto = Number($('#sb-auto').value) || 12;
+      if (!url || !key) return toast('Project URL 과 anon 키를 입력하세요.');
+      $('#sb-result').textContent = '연결 확인 중…';
+      const r = await API.cloudConfigure({ url, anon_key: key, auto_sync_sec: auto });
+      if (r && r.reload) { toast('저장했습니다. 새로 불러옵니다.'); setTimeout(() => location.reload(), 600); return; }
+      const msg = (r && r.check && r.check.message) || '';
+      $('#sb-result').textContent = msg;
+      await refreshStatus();
+      await renderSupabase();
+      toast(r && r.ok ? '클라우드에 연결했습니다.' : (msg || '연결하지 못했습니다.'));
+    }));
+
+    $('#sb-sync').addEventListener('click', guard(async () => {
+      toast('동기화 중…');
+      const r = await API.cloudSyncNow();
+      await refreshStatus();
+      await renderSupabase();
+      toast(r && r.ok ? `동기화 완료 (올림 ${r.pushed || 0} · 내림 ${r.pulled || 0})`
+        : '동기화 오류: ' + (((r && r.errors) || [])[0] || ''));
+    }));
+
+    $('#sb-sql').addEventListener('click', guard(async () => {
+      let sql = '';
+      try {
+        const res = await fetch('supabase_schema.sql', { cache: 'no-store' });
+        if (res.ok) sql = await res.text();
+      } catch (e) { /* 무시 */ }
+      if (!sql) return toast('supabase_schema.sql 파일을 찾을 수 없습니다.');
+      copyText(sql, 'SQL을 복사했습니다. Supabase → SQL Editor 에 붙여넣고 RUN 하세요.');
+    }));
+
+    $('#sb-invite').addEventListener('click', guard(async () => {
+      const info = await loadCloudInfo();
+      const link = inviteLinkFor(info.url, info.anon_key);
+      if (!link) return toast('먼저 주소·키를 저장하세요.');
+      copyText(link, '직원용 접속 링크를 복사했습니다. 기자에게 보내면 한 번에 연결됩니다.');
+    }));
+
+    $('#sb-clear').addEventListener('click', guard(async () => {
+      const ok = await confirmBox('Supabase 연결을 해제할까요?\n이 PC의 데이터는 그대로 남고, 동기화만 멈춥니다.', '해제');
+      if (!ok) return;
+      await API.cloudDisconnect();
+      await refreshStatus();
+      await renderSupabase();
+      toast('클라우드 연결을 해제했습니다.');
+    }));
+
+    $('#d-sb-save').addEventListener('click', guard(async () => {
+      await saveDeviceCloud($('#d-sb-url').value.trim(), $('#d-sb-key').value.trim());
+    }));
+    $('#d-sb-sync').addEventListener('click', guard(async () => {
+      toast('동기화 중…');
+      const r = await API.cloudSyncNow();
+      await refreshStatus();
+      await renderDeviceCloud();
+      toast(r && r.ok ? `동기화 완료 (올림 ${r.pushed || 0} · 내림 ${r.pulled || 0})` : '동기화에 실패했습니다.');
+    }));
+    $('#d-sb-out').addEventListener('click', guard(async () => {
+      const ok = await confirmBox('이 기기에서 클라우드 연결을 해제할까요?', '해제');
+      if (!ok) return;
+      await API.cloudDisconnect();
+      setTimeout(() => location.reload(), 500);
+    }));
+  }
+
   /* ─────────────────────────── 공통 이벤트 ─────────────────────────── */
   function bindGlobal() {
     bindLogin();
@@ -1098,6 +1341,7 @@ NEWSDESK_GOOGLE_CLIENT_ID / NEWSDESK_GOOGLE_CLIENT_SECRET 환경변수를 설정
     bindCue();
     bindNotices();
     bindSettings();
+    bindCloud();
     $('#mainnav').addEventListener('click', (e) => {
       const b = e.target.closest('button[data-view]');
       if (b) switchView(b.dataset.view);

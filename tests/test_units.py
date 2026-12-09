@@ -19,7 +19,11 @@ import auth          # noqa: E402
 import drive as drive_mod   # noqa: E402
 import exporters     # noqa: E402
 import store as store_mod   # noqa: E402
+import supabase as supabase_mod   # noqa: E402
 import updater       # noqa: E402
+
+sys.path.insert(0, HERE)
+from mock_supabase import MockPostgrest   # noqa: E402
 
 ADMIN = {"id": "admin", "name": "데스크", "role": "admin"}
 KIM = {"id": "u_kim", "name": "김기자", "role": "reporter"}
@@ -378,6 +382,28 @@ class StoreTest(unittest.TestCase):
         shutil.rmtree(out, ignore_errors=True)
 
 
+class RepoLayoutTest(unittest.TestCase):
+    def test_schema_files_identical(self):
+        """저장소 루트와 docs/ 의 SQL 은 같은 내용이어야 한다(복사 버튼이 docs/ 를 읽음)."""
+        root = os.path.dirname(HERE)
+        a = open(os.path.join(root, "supabase_schema.sql"), encoding="utf-8").read()
+        b = open(os.path.join(root, "docs", "supabase_schema.sql"), encoding="utf-8").read()
+        self.assertEqual(a, b)
+        for table in ("nd_articles", "nd_cuesheets", "nd_notices", "nd_meta"):
+            self.assertIn(table, a)
+
+    def test_no_secret_keys_in_web_files(self):
+        """공개 저장소에 실제 Supabase 주소·키가 박히면 안 된다."""
+        root = os.path.dirname(HERE)
+        for name in os.listdir(os.path.join(root, "docs")):
+            if not name.endswith((".js", ".html")):
+                continue
+            text = open(os.path.join(root, "docs", name), encoding="utf-8").read()
+            self.assertNotIn("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.ey", text, name)  # 실제 JWT
+            self.assertIsNone(
+                __import__("re").search(r"https://[a-z]{15,}\.supabase\.co", text), name)
+
+
 class UpdaterApplyTest(unittest.TestCase):
     """업데이트 적용이 app/ 만 교체하고 data/ 는 건드리지 않는지 확인."""
 
@@ -420,6 +446,198 @@ class UpdaterApplyTest(unittest.TestCase):
         self.assertTrue(os.path.isdir(os.path.join(root, "backup")))
         shutil.rmtree(root, ignore_errors=True)
         shutil.rmtree(work, ignore_errors=True)
+
+
+class SupabaseSyncTest(unittest.TestCase):
+    """Supabase(PostgREST) 모의 서버로 양방향 동기화를 확인한다."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="nd_sb_")
+        self.store = store_mod.Store(self.dir)
+        self.store.set_admin_password("1234")
+        self.store.create_user("김기자", "1111")
+        kim = self.store.find_user_by_name("김기자")
+        self.kim = {"id": kim["id"], "name": kim["name"], "role": "reporter"}
+        self.mock = MockPostgrest(key="test-anon-key").start()
+        self.client = supabase_mod.SupabaseClient(self.mock.url, "test-anon-key")
+        self.sync = supabase_mod.SupabaseSync(self.store, self.client, os.path.join(self.dir, "_sb.json"))
+
+    def tearDown(self):
+        self.mock.stop()
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def _article(self, title="클라우드 기사", **kw):
+        data = {"title": title, "type": "리포트", "anchor": "앵커 " * 10, "body": "본문 " * 100,
+                "air_date": "2026-12-10", "clip_id": "1210_1R.mp4"}
+        data.update(kw)
+        return self.store.create_article(data, self.kim)
+
+    # ------------------------------------------------------------ 연결
+    def test_client_url_and_ping(self):
+        self.assertEqual(supabase_mod.normalize_url("abc.supabase.co/"), "https://abc.supabase.co")
+        self.assertEqual(supabase_mod.normalize_url("https://abc.supabase.co/rest/v1/"), "https://abc.supabase.co")
+        empty = supabase_mod.SupabaseClient("", "")
+        self.assertFalse(empty.configured)
+        self.assertFalse(empty.ping()["ok"])
+        ok = self.client.ping()
+        self.assertTrue(ok["ok"], ok)
+        self.assertTrue(ok["tables_ok"])
+        wrong = supabase_mod.SupabaseClient(self.mock.url, "wrong-key").ping()
+        self.assertFalse(wrong["ok"])
+        self.assertTrue(wrong["reachable"])
+        self.assertIn("anon", wrong["message"])
+
+    def test_ping_without_tables(self):
+        empty = MockPostgrest().start()
+        try:
+            for name in list(empty.tables):
+                empty.tables.pop(name)
+            client = supabase_mod.SupabaseClient(empty.url, empty.key)
+            result = client.ping()
+            self.assertFalse(result["ok"])
+            self.assertTrue(result["reachable"])
+            self.assertIn("supabase_schema.sql", result["message"])
+        finally:
+            empty.stop()
+
+    # ------------------------------------------------------------ 기사
+    def test_article_push_columns(self):
+        art = self._article("버스 노선 개편", breaking=True)
+        result = self.sync.sync()
+        self.assertTrue(result["ok"], result)
+        row = self.mock.row("nd_articles", art["id"])
+        self.assertIsNotNone(row)
+        self.assertEqual(row["title"], "버스 노선 개편")
+        self.assertEqual(row["category"], "리포트")
+        self.assertEqual(row["author"], "김기자")
+        self.assertEqual(row["anchor_ment"], art["anchor"])
+        self.assertEqual(row["body"], art["body"])
+        self.assertEqual(row["duration_sec"], art["duration_sec"])
+        self.assertTrue(row["breaking"])
+        self.assertFalse(row["deleted"])
+        self.assertEqual(row["data"]["id"], art["id"])
+        # 두 번째 동기화는 올릴 것이 없다
+        again = self.sync.sync()
+        self.assertTrue(again["ok"], again)
+        self.assertEqual(again["pushed"], 0)
+        self.assertEqual(again["pulled"], 0)
+
+    def test_article_pull_newer_and_delete(self):
+        art = self._article("원래 제목")
+        self.sync.sync()
+        row = dict(self.mock.row("nd_articles", art["id"]))
+        doc = dict(row["data"])
+        later = (datetime.now(store_mod.KST) + timedelta(hours=2)).isoformat(timespec="seconds")
+        doc.update(title="다른 기기가 고친 제목", updated_at=later, rev=int(doc.get("rev", 1)) + 1)
+        row.update(title="다른 기기가 고친 제목", updated_at=later, data=doc)
+        self.mock.tables["nd_articles"][art["id"]] = row
+        result = self.sync.sync()
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["pulled"], 1)
+        self.assertEqual(self.store.get_article(art["id"])["title"], "다른 기기가 고친 제목")
+        # 상대가 삭제 → 로컬에서도 사라지고 삭제 기록이 남는다
+        row["deleted"] = True
+        row["updated_at"] = (datetime.now(store_mod.KST) + timedelta(hours=3)).isoformat(timespec="seconds")
+        self.mock.tables["nd_articles"][art["id"]] = row
+        result = self.sync.sync()
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["deleted_local"], 1)
+        self.assertIsNone(self.store.find_article_or_none(art["id"]))
+        self.assertIn(f"articles/art_{art['id']}.json", self.store.tombstones())
+
+    def test_article_local_delete_propagates(self):
+        art = self._article("지울 기사")
+        self.sync.sync()
+        self.store.delete_article(art["id"], self.kim)
+        result = self.sync.sync()
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["deleted_remote"], 1)
+        self.assertTrue(self.mock.row("nd_articles", art["id"])["deleted"])
+
+    def test_article_permissions_still_enforced(self):
+        """클라우드 동기화 뒤에도 기자 삭제 규칙은 그대로다."""
+        park = self.store.create_user("박기자", "2222")
+        art = self._article("김기자 기사")
+        with self.assertRaises(store_mod.PermissionDenied):
+            self.store.delete_article(art["id"], {"id": park["id"], "name": "박기자", "role": "reporter"})
+
+    # ------------------------------------------------------------ 큐시트
+    def test_cuesheet_push_and_delete(self):
+        art = self._article("큐시트 기사")
+        admin = {"id": "admin", "name": "데스크", "role": "admin"}
+        self.store.add_cue_item("2026-12-10", "news2", art["id"], admin)
+        self.store.confirm_cuesheet("2026-12-10", "news2", admin)
+        result = self.sync.sync()
+        self.assertTrue(result["ok"], result)
+        row = self.mock.row("nd_cuesheets", "2026-12-10_news2")
+        self.assertIsNotNone(row)
+        self.assertEqual(row["news_id"], "news2")
+        self.assertEqual(row["news_date"], "2026-12-10")
+        self.assertTrue(row["locked"])
+        self.assertEqual(row["data"]["status"], "confirmed")
+        # 잠금 해제 후 삭제 → 클라우드 행도 사라진다
+        self.store.unlock_cuesheet("2026-12-10", "news2", admin)
+        self.store.delete_cuesheet("2026-12-10", "news2", admin)
+        result = self.sync.sync()
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["deleted_remote"], 1)
+        self.assertIsNone(self.mock.row("nd_cuesheets", "2026-12-10_news2"))
+
+    # ------------------------------------------------------------ 공지/설정
+    def test_notice_and_meta_roundtrip(self):
+        admin = {"id": "admin", "name": "데스크", "role": "admin"}
+        self.store.create_notice({"title": "브리핑", "body": "10:30", "pinned": True}, admin)
+        self.store.update_settings({"channel_title": "UBC 뉴스", "read_cps": 5.5}, admin)
+        result = self.sync.sync()
+        self.assertTrue(result["ok"], result)
+        notices = self.mock.rows("nd_notices")
+        self.assertEqual(len(notices), 1)
+        self.assertTrue(notices[0]["pinned"])
+        meta = {r["key"]: r for r in self.mock.rows("nd_meta")}
+        for key in ("users", "programs", "admin", "settings"):
+            self.assertIn(key, meta)
+        self.assertEqual(meta["settings"]["data"]["channel_title"], "UBC 뉴스")
+        self.assertEqual([u["name"] for u in meta["users"]["data"]["users"]], ["김기자"])
+        self.assertNotIn("anon_key", json.dumps(meta["settings"]["data"], ensure_ascii=False))
+
+        # 다른 기기가 뉴스 프로그램 이름을 바꿈 → 내려받기
+        programs = dict(meta["programs"]["data"])
+        later = (datetime.now(store_mod.KST) + timedelta(hours=1)).isoformat(timespec="seconds")
+        programs["programs"] = [dict(p) for p in programs["programs"]]
+        programs["programs"][0]["name"] = "모닝와이드 (외부)"
+        programs["updated_at"] = later
+        self.mock.tables["nd_meta"]["programs"] = {"key": "programs", "updated_at": later, "data": programs}
+        result = self.sync.sync()
+        self.assertTrue(result["ok"], result)
+        self.assertIn("모닝와이드 (외부)", [p["name"] for p in self.store.list_programs()])
+
+    def test_new_user_from_cloud_can_login(self):
+        """다른 기기(웹)에서 만든 기자 계정이 이 PC 에서도 그대로 로그인된다."""
+        h, salt = auth.hash_secret("4444")
+        later = (datetime.now(store_mod.KST) + timedelta(minutes=1)).isoformat(timespec="seconds")
+        users = {"rev": 5, "updated_at": later,
+                 "users": [{"id": "u_cloud1", "name": "최기자", "role": "reporter", "pin_hash": h,
+                             "pin_salt": salt, "active": True, "created_at": later}]}
+        self.mock.tables["nd_meta"]["users"] = {"key": "users", "updated_at": later, "data": users}
+        result = self.sync.sync()
+        self.assertTrue(result["ok"], result)
+        actor = self.store.verify_user_pin("최기자", "4444")
+        self.assertEqual(actor["name"], "최기자")
+        with self.assertRaises(store_mod.Unauthorized):
+            self.store.verify_user_pin("최기자", "0000")
+
+    def test_tombstone_not_resurrected(self):
+        art = self._article("지운 기사")
+        self.sync.sync()
+        self.store.delete_article(art["id"], self.kim)
+        self.sync.sync()
+        # 클라우드에 아직 옛 행이 남아 있어도 되살아나지 않는다
+        stale = {"id": art["id"], "title": art["title"], "updated_at": art["updated_at"],
+                 "deleted": False, "data": art}
+        self.mock.tables["nd_articles"][art["id"]] = stale
+        result = self.sync.sync()
+        self.assertTrue(result["ok"], result)
+        self.assertIsNone(self.store.find_article_or_none(art["id"]))
 
 
 if __name__ == "__main__":

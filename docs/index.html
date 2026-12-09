@@ -60,6 +60,10 @@
       <span id="login-mode-chip" class="chip">연결 확인 중…</span>
       <span id="login-lan" class="lan"></span>
     </div>
+    <div class="cloud-login">
+      <button type="button" class="btn tiny ghost" id="cloud-login-open">☁️ 클라우드(Supabase)로 접속</button>
+      <span id="cloud-login-state" class="chip hidden"></span>
+    </div>
   </div>
   <p class="offline-note">인터넷이 없어도 사내망에서 그대로 동작합니다. 외부 CDN·폰트를 쓰지 않습니다.</p>
 </section>
@@ -187,7 +191,42 @@
     <!-- 설정 -->
     <section id="view-settings" class="view hidden">
       <div id="settings-admin">
-        <div class="panel">
+        <div class="panel" id="panel-sync">
+          <h2 class="h2">동기화 방식</h2>
+          <p class="hint">기사·큐시트·공지를 어디에 모아 둘지 고릅니다. 기자가 사내망 밖(폰·노트북·웹)에서도 함께 쓰려면 <b>Supabase 클라우드 DB</b>를 쓰세요.</p>
+          <div class="syncmodes">
+            <label class="check"><input type="radio" name="syncmode" value="supabase" id="sm-supabase"> <b>Supabase 클라우드 DB</b> — 외부 기자·폰과 실시간 (구글 로그인 불필요)</label>
+            <label class="check"><input type="radio" name="syncmode" value="drive" id="sm-drive"> <b>구글 드라이브</b> — 이 PC가 인터넷 되는 1대, 드라이브로 백업·공유</label>
+            <label class="check"><input type="radio" name="syncmode" value="local" id="sm-local"> <b>로컬 전용</b> — 이 PC 안에서만 저장(인터넷 불필요)</label>
+          </div>
+          <div class="row" style="margin-top:8px">
+            <button type="button" class="btn tiny primary" id="sync-mode-save">동기화 방식 저장</button>
+            <span id="sync-mode-state" class="hint tiny"></span>
+          </div>
+        </div>
+
+        <div class="panel" id="panel-supabase">
+          <h2 class="h2">Supabase 클라우드 DB</h2>
+          <div id="sb-box" class="hint tiny"></div>
+          <label class="field"><span>Project URL</span>
+            <input id="sb-url" placeholder="https://abcdefgh.supabase.co" autocapitalize="off" spellcheck="false"></label>
+          <label class="field"><span>anon public 키</span>
+            <input id="sb-key" type="password" placeholder="eyJhbGciOiJIUzI1NiIs…" autocapitalize="off" spellcheck="false"></label>
+          <div class="row wrap">
+            <label class="field inline"><span>자동 동기화(초)</span>
+              <input id="sb-auto" type="number" min="5" max="300" value="12" style="width:90px"></label>
+            <button type="button" class="btn tiny primary" id="sb-save">저장 · 연결 확인</button>
+            <button type="button" class="btn tiny" id="sb-sync">지금 동기화</button>
+            <button type="button" class="btn tiny" id="sb-sql">SQL 복사</button>
+            <button type="button" class="btn tiny" id="sb-invite">직원용 접속 링크</button>
+            <button type="button" class="btn tiny ghost" id="sb-clear">연결 해제</button>
+          </div>
+          <p id="sb-result" class="hint tiny"></p>
+          <p class="hint tiny">처음 한 번 Supabase → <b>SQL Editor</b> 에서 <code>supabase_schema.sql</code> 을 실행해야 합니다([SQL 복사]로 바로 붙여넣기).
+            anon 키는 이 팀만의 공용 비밀번호와 같으니 기자·데스크에게만 나눠 주세요. service_role 키는 절대 넣지 마세요.</p>
+        </div>
+
+        <div class="panel" id="panel-lan-admin">
           <h2 class="h2">사내망 접속 주소</h2>
           <p class="hint">이 PC가 중계 서버입니다. 사내망의 다른 PC·프롬프터·태블릿은 아래 주소로 접속합니다.</p>
           <div class="lanbox">
@@ -198,7 +237,7 @@
           <p class="hint tiny">방화벽에서 이 포트를 허용해야 다른 PC에서 접속됩니다. (Windows Defender 방화벽 → 인바운드 규칙)</p>
         </div>
 
-        <div class="panel">
+        <div class="panel" id="panel-export">
           <h2 class="h2">송출용 큐시트 자동 저장</h2>
           <p class="hint">큐시트를 저장·확정할 때마다 아래 폴더에 최신본(cuesheet_latest.*)과 날짜별 파일(cue_YYYY-MM-DD.*)을 자동으로 만듭니다. 사내 네트워크 공유 폴더(\\서버\공유)도 지정할 수 있습니다.</p>
           <label class="field"><span>송출 폴더 경로</span>
@@ -252,7 +291,7 @@
           <p class="hint tiny">PNG(투명 배경) 권장 · 1MB 이하. 공개 저장소에는 방송사 로고를 넣지 않습니다(설정으로만 업로드).</p>
         </div>
 
-        <div class="panel">
+        <div class="panel" id="panel-update">
           <h2 class="h2">프로그램 업데이트</h2>
           <p class="hint">GitHub 릴리즈에서 새 버전을 확인해 내려받습니다. 적용할 때는 이 프로그램만 다시 시작하며, 실행 중인 다른 프로그램은 건드리지 않습니다.</p>
           <div class="row">
@@ -263,7 +302,7 @@
           <div id="update-result" class="hint tiny"></div>
         </div>
 
-        <div class="panel">
+        <div class="panel" id="panel-drive">
           <h2 class="h2">구글 드라이브 동기화</h2>
           <div id="drive-box"></div>
           <div class="row">
@@ -276,20 +315,36 @@
 
         <div class="panel">
           <h2 class="h2">사용자 관리</h2>
+          <p class="hint">기자는 본인 기사·공지만 다룰 수 있고, <b>관리자(데스크)</b>는 기사 승인·큐시트 편성·확정·사용자 관리까지 합니다.
+            부장·데스크 여럿이 <b>각자 이름으로 관리자 계정</b>을 만들면, 누가 승인·편성했는지 그대로 기록에 남습니다.</p>
           <div class="row">
             <input id="user-name-new" placeholder="이름" class="grow">
             <input id="user-pin-new" placeholder="PIN 4자리" inputmode="numeric" maxlength="4" class="narrow">
+            <select id="user-role-new" aria-label="역할">
+              <option value="reporter">기자</option>
+              <option value="admin">관리자(데스크)</option>
+            </select>
             <button type="button" class="btn tiny primary" id="user-add">추가</button>
           </div>
           <div id="user-list" class="userlist"></div>
         </div>
 
-        <div class="panel">
+        <div class="panel" id="panel-admin-pw">
           <h2 class="h2">관리자 비밀번호 변경</h2>
           <div class="row">
             <input id="pw-current" type="password" placeholder="현재 비밀번호">
             <input id="pw-new" type="password" placeholder="새 비밀번호(4자 이상)">
             <button type="button" class="btn tiny" id="pw-change">변경</button>
+          </div>
+        </div>
+
+        <div class="panel hidden" id="panel-my-pin">
+          <h2 class="h2">내 PIN 변경</h2>
+          <p class="hint">관리자 권한을 받은 계정은 이름 + PIN 으로 로그인합니다. PIN 을 바꿔 두세요.</p>
+          <div class="row">
+            <input id="apin-current" type="password" placeholder="현재 PIN">
+            <input id="apin-new" type="password" placeholder="새 PIN 4자리" inputmode="numeric" maxlength="4">
+            <button type="button" class="btn tiny" id="apin-change">PIN 변경</button>
           </div>
         </div>
       </div>
@@ -305,6 +360,21 @@
           </div>
         </div>
         <div class="panel">
+          <h2 class="h2">클라우드 접속 (이 기기)</h2>
+          <p id="d-sb-state" class="hint"></p>
+          <div id="d-sb-form" class="hidden">
+            <label class="field"><span>Project URL</span>
+              <input id="d-sb-url" placeholder="https://abcdefgh.supabase.co" autocapitalize="off" spellcheck="false"></label>
+            <label class="field"><span>anon public 키</span>
+              <input id="d-sb-key" type="password" placeholder="eyJhbGciOiJIUzI1NiIs…" autocapitalize="off" spellcheck="false"></label>
+            <div class="row"><button type="button" class="btn tiny primary" id="d-sb-save">저장 후 새로고침</button></div>
+          </div>
+          <div class="row">
+            <button type="button" class="btn tiny" id="d-sb-sync">지금 동기화</button>
+            <button type="button" class="btn tiny ghost" id="d-sb-out">연결 해제</button>
+          </div>
+        </div>
+        <div class="panel" id="panel-lan-reporter">
           <h2 class="h2">사내망 접속 주소</h2>
           <div id="lan-primary-rep" class="lanurl">-</div>
           <p class="hint tiny">같은 주소를 폰·태블릿 브라우저에서 열면 기사 작성과 프롬프터를 그대로 쓸 수 있습니다.</p>
@@ -379,11 +449,29 @@
   </div>
 </div>
 
+<!-- 클라우드 접속 설정 (로그인 화면·정적/PWA) -->
+<div id="cloud-sheet" class="sheet hidden">
+  <header class="sheet-head">
+    <button type="button" class="btn tiny ghost" id="cs-close">‹ 닫기</button>
+    <div class="sheet-title"><span>클라우드(Supabase) 접속</span></div>
+    <div class="sheet-actions"><button type="button" class="btn tiny primary" id="cs-save">저장</button></div>
+  </header>
+  <div class="sheet-body">
+    <p class="hint">데스크에게 받은 <b>Project URL</b> 과 <b>anon public 키</b>를 넣으면, 구글 로그인 없이 <b>이름 + PIN</b> 으로 바로 씁니다. 한 번만 넣으면 이 기기에 저장됩니다.</p>
+    <label class="field"><span>Project URL</span>
+      <input id="cs-url" placeholder="https://abcdefgh.supabase.co" autocapitalize="off" spellcheck="false"></label>
+    <label class="field"><span>anon public 키</span>
+      <input id="cs-key" type="password" placeholder="eyJhbGciOiJIUzI1NiIs…" autocapitalize="off" spellcheck="false"></label>
+    <p class="hint tiny">초대 링크를 받았다면 그 링크를 여는 것만으로 설정됩니다.</p>
+  </div>
+</div>
+
 <div id="toast" class="toast"></div>
 <div id="modal" class="modal hidden"><div class="modal-card"><p id="modal-text"></p>
   <div class="row end"><button type="button" class="btn tiny ghost" id="modal-cancel">취소</button>
   <button type="button" class="btn tiny danger" id="modal-ok">확인</button></div></div></div>
 
+<script src="cloud.js"></script>
 <script src="sync.js"></script>
 <script src="app.js"></script>
 <script src="native.js"></script>
