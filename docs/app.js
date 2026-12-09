@@ -94,6 +94,16 @@
     await loadPublicUsers();
     await refreshStatus();
     await loadBranding();
+    if (API.mode === 'demo') {
+      const foot = document.querySelector('.login-foot');
+      if (foot && !document.querySelector('.demo-hint')) {
+        const p = document.createElement('p');
+        p.className = 'hint tiny demo-hint';
+        p.style.gridColumn = '1 / -1';
+        p.textContent = '정적 데모 — 기자: 김기자 / 1234, 박기자 / 1234 · 데스크: 0000 (서버에 연결하면 실제 데이터로 동작)';
+        foot.after(p);
+      }
+    }
     if (API.me) await enterApp();
     else showLogin();
   }
