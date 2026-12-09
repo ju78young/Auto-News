@@ -541,6 +541,11 @@
   function renderCue() {
     const c = S.cue || { items: [] };
     const locked = !!(c.locked || c.status === 'confirmed');
+    const ro = !isAdmin();
+    const wrap = $('#view-cuesheet');
+    if (wrap) wrap.classList.toggle('readonly', ro);
+    $('#cue-title').disabled = ro || locked;
+    $('#cue-target').disabled = ro || locked;
     const chip = $('#cue-status');
     chip.textContent = locked ? '확정·잠금' : '작성중';
     chip.className = 'chip ' + (locked ? 'confirmed' : 'draft');
@@ -644,6 +649,7 @@
   });
 
   async function loadPicker() {
+    if (!isAdmin()) return;
     const params = { q: S.pickQ };
     if (S.pickStatus) params.status = S.pickStatus;
     let list = [];

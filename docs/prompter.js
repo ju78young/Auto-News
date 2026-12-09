@@ -13,7 +13,8 @@
   let script = null;
   let playing = false;
   let speed = Number(localStorage.getItem('nd.p.speed') || 40);
-  let fontSize = Number(localStorage.getItem('nd.p.font') || 46);
+  const storedFont = localStorage.getItem('nd.p.font');
+  let fontSize = storedFont ? Number(storedFont) : (window.innerWidth < 760 ? 34 : 46);
   let mirrored = localStorage.getItem('nd.p.mirror') === '1';
   let lastY = 0;
   let rafId = null;
@@ -48,6 +49,9 @@
     $('#pspeed').value = speed; $('#pspeed-val').textContent = speed;
     $('#pfont').value = fontSize; $('#pfont-val').textContent = fontSize;
     bind();
+    syncHeader();
+    window.addEventListener('resize', syncHeader);
+    if (window.ResizeObserver) new ResizeObserver(syncHeader).observe($('#ptop'));
     await loadBranding();
     await loadNewsList();
     await loadScript(true);
@@ -110,6 +114,10 @@
     localStorage.setItem('nd.p.speed', String(speed));
   }
   function applyFont() { document.documentElement.style.setProperty('--fs', fontSize + 'px'); }
+  function syncHeader() {
+    const h = $('#ptop').offsetHeight || 58;
+    document.documentElement.style.setProperty('--hdr', h + 'px');
+  }
   function applyMirror() { document.body.classList.toggle('mirror', mirrored); }
   function refreshUrl() {
     const u = new URL(location.href);
@@ -172,6 +180,7 @@
     script = data;
     signature = sig;
     $('#pnews').textContent = data.news_name || '';
+    syncHeader();
     $('#pstatus').textContent = (data.status === 'confirmed' ? '확정' : '작성중') + ' · ' +
       data.items.length + '건 · ' + mmss(data.total_duration_sec);
     $('#pstatus').className = 'pchip ' + (data.status === 'confirmed' ? 'ok' : '');
@@ -201,7 +210,7 @@
       </button>`).join('');
 
     const html = items.map((it, i) => {
-      const paras = splitBody(it.body);
+      const paras = paragraphs(it.body);
       return `
       <section class="item ${it.status === 'SKIP' ? 'skip' : ''} ${it.status === 'ON AIR' ? 'onair' : ''}" data-idx="${i}" id="it-${i}">
         <div class="ihead">
@@ -214,7 +223,7 @@
         </div>
         ${it.clip_id ? `<div class="clip">클립 ${esc(it.clip_id)}</div>` : ''}
         ${it.anchor ? `<div class="anchor"><span class="tag">앵커</span>${paragraphs(it.anchor)}</div>` : ''}
-        ${paras.length ? `<div class="body">${paras}</div>` : ''}
+        ${paras ? `<div class="body">${paras}</div>` : ''}
         ${it.note ? `<div class="note">${esc(it.note)}</div>` : ''}
       </section>`;
     }).join('<div class="sep"></div>');

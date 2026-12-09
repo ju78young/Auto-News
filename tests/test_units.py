@@ -378,5 +378,49 @@ class StoreTest(unittest.TestCase):
         shutil.rmtree(out, ignore_errors=True)
 
 
+class UpdaterApplyTest(unittest.TestCase):
+    """업데이트 적용이 app/ 만 교체하고 data/ 는 건드리지 않는지 확인."""
+
+    def test_apply_replaces_only_app(self):
+        import time as _time
+        import zipfile
+        root = tempfile.mkdtemp(prefix="nd_upd_")
+        app = os.path.join(root, "app")
+        os.makedirs(os.path.join(app, "docs"))
+        os.makedirs(os.path.join(root, "data"))
+        with open(os.path.join(app, "server.py"), "w", encoding="utf-8") as f:
+            f.write("# old version\n")
+        with open(os.path.join(app, "docs", "index.html"), "w", encoding="utf-8") as f:
+            f.write("old-ui")
+        with open(os.path.join(root, "data", "keep.json"), "w", encoding="utf-8") as f:
+            f.write('{"keep": true}')
+        work = tempfile.mkdtemp(prefix="nd_updzip_")
+        new_server = os.path.join(work, "server.py")
+        with open(new_server, "w", encoding="utf-8") as f:
+            f.write("# new version\nimport pathlib,sys\n"
+                    "pathlib.Path(__file__).with_name('restarted.txt').write_text('yes')\n")
+        zpath = os.path.join(work, "NewsDesk_Portable_v9.zip")
+        with zipfile.ZipFile(zpath, "w") as z:
+            z.write(new_server, "NewsDesk_Portable/app/server.py")
+            z.writestr("NewsDesk_Portable/app/docs/index.html", "new-ui")
+        res = updater.apply_update(zpath, app, pid=999999)
+        self.assertTrue(res["scheduled"])
+        deadline = _time.time() + 20
+        while _time.time() < deadline:
+            with open(os.path.join(app, "server.py"), encoding="utf-8") as f:
+                if "new version" in f.read():
+                    break
+            _time.sleep(0.3)
+        with open(os.path.join(app, "server.py"), encoding="utf-8") as f:
+            self.assertIn("new version", f.read())
+        with open(os.path.join(app, "docs", "index.html"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "new-ui")
+        with open(os.path.join(root, "data", "keep.json"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), '{"keep": true}')
+        self.assertTrue(os.path.isdir(os.path.join(root, "backup")))
+        shutil.rmtree(root, ignore_errors=True)
+        shutil.rmtree(work, ignore_errors=True)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

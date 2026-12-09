@@ -1,6 +1,7 @@
 /* 프롬프터 — 어두운 화면, 큰 글씨, 거울 모드. 외부 폰트 없음. */
 :root {
   --fs: 46px;
+  --hdr: 58px;
   --bg: #0a0d12;
   --ink: #eef3f9;
   --dim: #98a6b8;
@@ -19,18 +20,18 @@ body {
 
 /* 상단 */
 .ptop {
-  position: fixed; top: 0; left: 0; right: 0; height: 58px; z-index: 20;
-  display: flex; align-items: center; justify-content: space-between; gap: 10px;
-  padding: 0 14px; background: rgba(10, 13, 18, .96); border-bottom: 1px solid var(--line);
-  padding-top: env(safe-area-inset-top, 0px); height: calc(58px + env(safe-area-inset-top, 0px));
+  position: fixed; top: 0; left: 0; right: 0; min-height: 58px; z-index: 20;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  padding: 6px 14px; background: rgba(10, 13, 18, .96); border-bottom: 1px solid var(--line);
+  padding-top: calc(6px + env(safe-area-inset-top, 0px));
 }
 .pleft, .pright { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .plogo {
   display: inline-flex; align-items: center; justify-content: center; min-width: 34px; height: 34px;
   border-radius: 8px; background: #1a2536; font-weight: 800; font-size: 13px; color: #fff; flex: 0 0 auto;
 }
-.plogo.has-img { background: transparent; }
-.plogo-img { height: 26px; max-width: 130px; object-fit: contain; display: block; }
+.plogo.has-img { background: transparent; min-width: 0; width: auto; }
+.plogo-img { height: 24px; max-width: 120px; width: auto; object-fit: contain; display: block; }
 .pnews { font-weight: 800; font-size: 16px; white-space: nowrap; }
 .pchip { font-size: 11.5px; color: var(--dim); border: 1px solid var(--line); border-radius: 999px; padding: 2px 8px; white-space: nowrap; }
 .pchip.ok { color: #7fe0a8; border-color: #2c5a41; }
@@ -44,7 +45,7 @@ body {
 
 /* 꼭지 점프 */
 .jump {
-  position: fixed; top: calc(58px + env(safe-area-inset-top, 0px)); left: 0; right: 0; z-index: 15;
+  position: fixed; top: var(--hdr); left: 0; right: 0; z-index: 15;
   display: flex; gap: 6px; overflow-x: auto; padding: 6px 12px; background: rgba(10,13,18,.94);
   border-bottom: 1px solid var(--line); scrollbar-width: none;
 }
@@ -60,7 +61,7 @@ body {
 
 /* 본문 */
 .script {
-  max-width: 1080px; margin: 0 auto; padding: 52px 22px 130px; font-size: var(--fs);
+  max-width: 1080px; margin: 0 auto; padding: calc(var(--hdr) + 46px) 22px 130px; font-size: var(--fs);
   line-height: 1.72; letter-spacing: -0.01em; word-break: keep-all; overflow-wrap: anywhere;
 }
 .loading { color: var(--dim); font-size: 20px; text-align: center; margin-top: 18vh; }
@@ -133,14 +134,18 @@ body.mirror .jump, body.mirror .pcontrols, body.mirror .ptop { direction: rtl; }
 .toast.show { opacity: .96; transform: translate(-50%, 0); }
 
 @media (max-width: 760px) {
-  .script { padding: 46px 16px 150px; }
+  .script { padding: calc(var(--hdr) + 44px) 16px 150px; }
   :root { --fs: 34px; }
   .phint { display: none; }
   .pcontrols { gap: 8px; }
   .pcontrols input[type="range"] { width: 74px; }
   .pnews { font-size: 14px; }
-  .pright select { max-width: 110px; }
-  .pright input[type="date"] { max-width: 118px; }
+  .pnews + .pchip { display: none; }
+  #psync { display: none; }
+  .pright { gap: 5px; }
+  .pright select { max-width: 104px; padding: 5px 6px; }
+  .pright input[type="date"] { max-width: 108px; padding: 5px 4px; }
+  .plogo-img { height: 20px; max-width: 84px; }
 }
 @media (max-width: 420px) {
   .pcontrols .gsize, .pcontrols .gspeed .lab { display: none; }

@@ -439,3 +439,10 @@ body[data-logo-tone="dark"] .topbar .logo-img { filter: brightness(0) invert(1);
 body[data-logo-tone="light"] .login-brand .logo-img,
 body[data-logo-tone="light"] #logo-preview .logo-img { filter: brightness(0) opacity(.85); }
 .logo.has-img { background: transparent; }
+
+/* 기자(읽기 전용) 큐시트 화면 */
+#view-cuesheet.readonly .picker { display: none; }
+#view-cuesheet.readonly .rundown-head { display: none; }
+#view-cuesheet.readonly .ctl .iconbtn { display: none; }
+#view-cuesheet.readonly .docker { grid-template-columns: minmax(0, 1fr); }
+#view-cuesheet.readonly .rundown { border-radius: var(--radius); }

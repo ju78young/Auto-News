@@ -185,9 +185,9 @@ python3 desktop/server.py --port 8765 --no-browser
 ## 테스트
 
 ```bash
-python3 tests/test_units.py      # 저장소·권한·시간계산·내보내기·동기화 (19개)
+python3 tests/test_units.py      # 저장소·권한·시간계산·내보내기·동기화·업데이트 (20개)
 python3 tests/test_api.py        # 실제 서버 API 통합 (7개)
-python3 tests/e2e_playwright.py  # 폰 390×844 / PC 1440×900 화면 (Playwright)
+python3 tests/e2e_playwright.py  # 폰 390×844 / PC 1440×900 화면 19단계 (Playwright)
 ```
 Playwright 실행에는 브라우저 라이브러리가 필요합니다(Linux 기준 `libnspr4` 등).
 
@@ -209,6 +209,13 @@ python3 desktop/build_setup.py --version 1.0.0
 릴리즈 자산 이름 규칙: `NewsDesk_Portable_v<버전>.zip`, `NewsDesk_Setup_v<버전>.exe`
 앱 내 업데이트는 `ju78young/Auto-News` 의 **최신 릴리즈**에서 `*Portable*.zip` 을 찾아 `app/` 폴더만 교체합니다.
 (저장소가 비공개면 기자 PC에서 내려받을 수 없으므로 공개 저장소이거나 `NEWSDESK_GITHUB_TOKEN` 이 필요합니다.)
+
+### GitHub Pages (웹 UI 미리보기)
+`docs/` 는 서버 없이도 열리도록 만들어져 있습니다(브라우저 저장소 데모 모드).
+저장소 **Settings → Pages → Branch: `main` / 폴더 `/docs`** 로 지정하면
+`https://<사용자>.github.io/Auto-News/` 에서 화면을 그대로 볼 수 있습니다.
+※ 비공개 저장소는 GitHub 유료 플랜에서만 Pages를 쓸 수 있고, 실사용(기사 공유·저장)은
+   사내망 PC 서버 주소로 접속해야 합니다.
 
 ---
 

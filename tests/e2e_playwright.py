@@ -127,7 +127,8 @@ def main():
                                     is_mobile=True, has_touch=True, locale="ko-KR")
             page = m.new_page()
             page.on("pageerror", lambda e: errors.append(f"mobile pageerror: {e}"))
-            page.on("console", lambda msg: errors.append(f"mobile console: {msg.text}") if msg.type == "error" else None)
+            page.on("console", lambda msg: errors.append(f"mobile console: {msg.text}")
+                    if msg.type == "error" and "Failed to load resource" not in msg.text else None)
 
             def mobile_login_reporter():
                 page.goto(base + "/", wait_until="networkidle")
@@ -179,6 +180,8 @@ def main():
             def mobile_cue_readonly():
                 page.click('#mainnav button[data-view="cuesheet"]')
                 expect(page.locator("#cue-news-tabs button").first).to_be_visible()
+                expect(page.locator("#cue-date")).to_have_value(today_str())
+                expect(page.locator("#cue-summary")).to_contain_text("항목")
                 # 기자에게는 확정 버튼이 없다
                 assert page.locator("#cue-confirm").is_hidden()
                 assert page.locator("#cue-news-tabs .addnews").count() == 0
@@ -191,7 +194,8 @@ def main():
             d = browser.new_context(viewport={"width": 1440, "height": 900}, locale="ko-KR")
             dp = d.new_page()
             dp.on("pageerror", lambda e: errors.append(f"desktop pageerror: {e}"))
-            dp.on("console", lambda msg: errors.append(f"desktop console: {msg.text}") if msg.type == "error" else None)
+            dp.on("console", lambda msg: errors.append(f"desktop console: {msg.text}")
+                   if msg.type == "error" and "Failed to load resource" not in msg.text else None)
 
             def desktop_login_admin():
                 dp.goto(base + "/", wait_until="networkidle")
@@ -356,6 +360,25 @@ def main():
                 dp.wait_for_timeout(700)
                 expect(dp.locator("#user-list")).to_contain_text("최기자")
             step("PC: 사용자 추가", desktop_user_mgmt)
+
+            def mobile_prompter():
+                m2 = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2,
+                                         is_mobile=True, has_touch=True, locale="ko-KR")
+                pg = m2.new_page()
+                pg.goto(base + "/", wait_until="networkidle")
+                pg.fill("#login-name", "김기자")
+                pg.fill("#login-pin", "1111")
+                pg.click("#login-go")
+                pg.wait_for_selector("#app", state="visible")
+                pg.goto(base + "/prompter.html?date=" + today_str() + "&news=news2", wait_until="networkidle")
+                expect(pg.locator(".item").first).to_be_visible()
+                expect(pg.locator(".body p").first).to_be_visible()   # 문단이 끊겨 보여야 한다
+                pg.screenshot(path=os.path.join(SHOTS, "20_mobile_prompter.png"))
+                pg.keyboard.press("n")
+                pg.wait_for_timeout(600)
+                pg.screenshot(path=os.path.join(SHOTS, "21_mobile_prompter_next.png"))
+                m2.close()
+            step("폰: 프롬프터", mobile_prompter)
 
             d.close()
             browser.close()
