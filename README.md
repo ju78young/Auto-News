@@ -52,6 +52,23 @@
 
 ---
 
+## 안드로이드 앱 (APK)
+
+폰·태블릿에서도 같은 화면을 씁니다. `docs/` 웹앱을 WebView 로 감싼 앱입니다.
+
+- **설치**: 릴리즈의 `NewsDesk_Android_v<버전>.apk` → 폰에서 열어 설치(알 수 없는 앱 설치 허용)
+- **쓰는 방법 두 가지**
+  1. **사내망 PC 서버 연결** — 설정 → 휴대폰 설정 → `http://192.168.x.x:8765` 입력 → 실데이터로 사용
+  2. **내장 화면(오프라인)** — 서버가 없어도 기사 작성·큐시트 열람·프롬프터를 폰 안에서 사용
+- **구글 드라이브 백업** — 폰이 사내망 밖일 때 작성 내용을 내 드라이브(앱 전용 공간)에 백업/복원.
+  구글 클라이언트 ID는 PC와 같은 값(데스크톱 앱 유형)을 앱 설정에 붙여 넣으면 됩니다.
+- **자동 업데이트** — 앱 안 [업데이트 확인] → 새 APK 내려받기 → 안드로이드 설치 화면
+- 빌드: `python3 android/build_apk.py --version 1.0.0` (JDK17 + Android SDK 필요)
+  `NEWSDESK_GOOGLE_CLIENT_ID` 환경변수나 `android/oauth.properties` 로 클라이언트 ID를 넣으면
+  앱에 기본값으로 들어갑니다(코드·깃에는 남지 않음).
+
+---
+
 ## 폴더 구조
 
 ```
@@ -72,6 +89,7 @@ news-desk-app/
 │  ├─ build_pc.py            포터블 ZIP 빌드
 │  ├─ build_setup.py         Windows 설치파일(NSIS) 빌드
 │  └─ oauth_client.example.json
+├─ android/                  안드로이드 앱(WebView + 네이티브 OAuth/드라이브/업데이트)
 ├─ tests/                    단위 · API · Playwright 화면 테스트
 └─ data/                     (런타임 생성) 실제 데이터 — 깃에 올리지 않음
 ```
@@ -210,7 +228,7 @@ python3 desktop/build_setup.py --version 1.0.0
 앱 내 업데이트는 `ju78young/Auto-News` 의 **최신 릴리즈**에서 `*Portable*.zip` 을 찾아 `app/` 폴더만 교체합니다.
 (저장소가 비공개면 기자 PC에서 내려받을 수 없으므로 공개 저장소이거나 `NEWSDESK_GITHUB_TOKEN` 이 필요합니다.)
 
-### GitHub Pages (웹 UI 미리보기)
+### GitHub Pages (웹 UI 미리보기) — https://ju78young.github.io/Auto-News/
 `docs/` 는 서버 없이도 열리도록 만들어져 있습니다(브라우저 저장소 데모 모드).
 저장소 **Settings → Pages → Branch: `main` / 폴더 `/docs`** 로 지정하면
 `https://<사용자>.github.io/Auto-News/` 에서 화면을 그대로 볼 수 있습니다.

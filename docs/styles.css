@@ -446,3 +446,12 @@ body[data-logo-tone="light"] #logo-preview .logo-img { filter: brightness(0) opa
 #view-cuesheet.readonly .ctl .iconbtn { display: none; }
 #view-cuesheet.readonly .docker { grid-template-columns: minmax(0, 1fr); }
 #view-cuesheet.readonly .rundown { border-radius: var(--radius); }
+
+/* 아주 좁은 화면(폰 앱) 헤더 정리 */
+.brand-sm { min-width: 0; }
+.brand-sm .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 440px) {
+  #mode-chip { display: none; }
+  .top-right .who { font-size: 12px; }
+  .topbar { gap: 6px; padding-left: 10px; padding-right: 10px; }
+}

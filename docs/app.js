@@ -127,7 +127,8 @@
     const mode = API.mode === 'demo' ? 'demo' : (S.status && S.status.mode) || 'local';
     const chip = $('#login-mode-chip');
     const chip2 = $('#mode-chip');
-    const label = mode === 'drive' ? '구글 동기화' : mode === 'demo' ? '데모(브라우저 저장)' : '사내망 로컬';
+    const isFile = location.protocol === 'file:';
+    const label = mode === 'drive' ? '구글 동기화' : mode === 'demo' ? (isFile ? '내장 모드' : '데모') : '사내망 로컬';
     const cls = mode === 'drive' ? 'mode-drive' : mode === 'demo' ? 'mode-demo' : 'mode-local';
     [chip, chip2].forEach(el => { if (el) { el.textContent = label; el.className = 'chip ' + cls; } });
     const lan = (S.status && S.status.server && S.status.server.lan) || {};
@@ -138,8 +139,9 @@
       const s = (S.status && S.status.sync && S.status.sync.last_sync) || '';
       $('#sync-state').textContent = mode === 'drive' ? ('드라이브 동기화 ' + (s ? hhmm(s) : '대기')) : '';
     }
-    if ($('#lan-primary')) $('#lan-primary').textContent = url || lan.local_url || '-';
-    if ($('#lan-primary-rep')) $('#lan-primary-rep').textContent = url || lan.local_url || '-';
+    const fileMode = location.protocol === 'file:';
+    if ($('#lan-primary')) $('#lan-primary').textContent = fileMode ? '내장 화면(오프라인)' : (url || lan.local_url || '-');
+    if ($('#lan-primary-rep')) $('#lan-primary-rep').textContent = fileMode ? '내장 화면(오프라인)' : (url || lan.local_url || '-');
     if ($('#lan-all')) {
       $('#lan-all').innerHTML = (lan.lan_urls || []).map((u, i) => `<li>${i === 0 ? '▶ ' : '· '}${esc(u)}</li>`).join('');
     }
