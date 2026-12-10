@@ -164,6 +164,13 @@ class LauncherTest(unittest.TestCase):
         self.assertGreaterEqual(height, 640)
         self.assertGreaterEqual(width, 1400)      # 큰 화면에서는 1440 근처의 큰 창
 
+    def test_08b_local_url(self):
+        """창을 열 주소 — 0.0.0.0 은 127.0.0.1, 특정 IP로 묶었으면 그 IP."""
+        self.assertEqual(launcher.local_url("0.0.0.0", 8765), "http://127.0.0.1:8765/")
+        self.assertEqual(launcher.local_url("127.0.0.1", 9000), "http://127.0.0.1:9000/")
+        self.assertEqual(launcher.local_url("192.168.0.12", 8765), "http://192.168.0.12:8765/")
+        self.assertEqual(launcher.local_url("", 8765), "http://127.0.0.1:8765/")
+
     def test_09_app_window_size_fits_screen(self):
         """화면이 작으면 화면 안에 들어오게 줄인다(작은 노트북 1366×768)."""
         width, height = launcher.app_window_size(screen=(1366, 768))

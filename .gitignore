@@ -38,3 +38,6 @@ android/app/build/
 android/build/
 android/local.properties
 android/oauth.properties
+
+# Gradle 이 만드는 이름 없는(?) 캐시 폴더
+?/

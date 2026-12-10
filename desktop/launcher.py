@@ -188,6 +188,16 @@ def open_status_window(url: str, size: tuple[int, int] = STATUS_SIZE) -> bool:
     return open_app_window(url, size=size)
 
 
+def local_url(host: str, port: int) -> str:
+    """이 PC에서 열 주소 — 0.0.0.0(사내망 공개)이면 127.0.0.1, 특정 IP로 묶었으면 그 IP."""
+    h = str(host or "").strip()
+    if h in ("", "0.0.0.0", "::", "[::]"):
+        h = "127.0.0.1"
+    if h.count(":") and not h.startswith("["):
+        h = "[" + h + "]"          # IPv6
+    return f"http://{h}:{port}/"
+
+
 def wait_and_open(port: int, url: str, timeout: float = 20.0) -> None:
     """서버가 응답하기 시작하면 창을 연다(너무 일찍 열어 오류 페이지가 뜨지 않게)."""
     end = time.time() + timeout
@@ -217,21 +227,18 @@ def start_server(args):
 
 
 def run(args) -> int:
-    main_url_of = (lambda p: f"http://127.0.0.1:{p}/status.html") if args.status \
-        else (lambda p: f"http://127.0.0.1:{p}/")
-
     port = find_running(args.port)
     if port:
         print(f"[실행기] 이미 실행 중입니다(포트 {port}) — 창만 다시 엽니다.", flush=True)
         if not args.no_window:
-            open_app_window(main_url_of(port))
+            open_app_window(local_url("127.0.0.1", port) + ("status.html" if args.status else ""))
         return 0
 
     app, httpd, thread, port = start_server(args)
-    url = main_url_of(port)
+    url = local_url(app.host, port) + ("status.html" if args.status else "")
     print(f"[실행기] 서버 시작: http://127.0.0.1:{port} (host={app.host}) → 창 열기: {url}", flush=True)
     # 설정 화면의 [전용 창으로 열기]가 실행기와 같은 프로세스에서 창을 열 수 있게 연결한다.
-    app.open_window = lambda: open_app_window(main_url_of(app.port))
+    app.open_window = lambda: open_app_window(local_url(app.host, app.port))
     if not args.no_window:
         threading.Thread(target=wait_and_open, args=(port, url), name="newsdesk-window",
                          daemon=True).start()
