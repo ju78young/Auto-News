@@ -198,14 +198,25 @@ def local_url(host: str, port: int) -> str:
     return f"http://{h}:{port}/"
 
 
-def wait_and_open(port: int, url: str, timeout: float = 20.0) -> None:
+def url_alive(base_url: str, timeout: float = 1.2) -> bool:
+    """이 주소에 뉴스 데스크 서버가 살아 있는지(base_url 은 '/'(으)로 끝난다)."""
+    try:
+        with urllib.request.urlopen(base_url + "api/health", timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        return data.get("app") == "NewsDesk"
+    except Exception:
+        return False
+
+
+def wait_and_open(base_url: str, url: str, size: tuple[int, int] | None = None,
+                  timeout: float = 20.0) -> None:
     """서버가 응답하기 시작하면 창을 연다(너무 일찍 열어 오류 페이지가 뜨지 않게)."""
     end = time.time() + timeout
     while time.time() < end:
-        if server_alive(port, timeout=0.6):
+        if url_alive(base_url, timeout=0.6):
             break
         time.sleep(0.2)
-    open_app_window(url)
+    open_app_window(url, size=size)
 
 
 def start_server(args):
@@ -227,21 +238,26 @@ def start_server(args):
 
 
 def run(args) -> int:
+    def open_window_for(host: str, port: int) -> bool:
+        url = local_url(host, port) + ("status.html" if args.status else "")
+        return open_app_window(url, size=STATUS_SIZE if args.status else None)
+
     port = find_running(args.port)
     if port:
         print(f"[실행기] 이미 실행 중입니다(포트 {port}) — 창만 다시 엽니다.", flush=True)
         if not args.no_window:
-            open_app_window(local_url("127.0.0.1", port) + ("status.html" if args.status else ""))
+            open_window_for("127.0.0.1", port)
         return 0
 
     app, httpd, thread, port = start_server(args)
     url = local_url(app.host, port) + ("status.html" if args.status else "")
     print(f"[실행기] 서버 시작: http://127.0.0.1:{port} (host={app.host}) → 창 열기: {url}", flush=True)
     # 설정 화면의 [전용 창으로 열기]가 실행기와 같은 프로세스에서 창을 열 수 있게 연결한다.
-    app.open_window = lambda: open_app_window(local_url(app.host, app.port))
+    app.open_window = lambda: open_window_for(app.host, app.port)
     if not args.no_window:
-        threading.Thread(target=wait_and_open, args=(port, url), name="newsdesk-window",
-                         daemon=True).start()
+        threading.Thread(target=wait_and_open, args=(local_url(app.host, port), url),
+                         kwargs={"size": STATUS_SIZE if args.status else None},
+                         name="newsdesk-window", daemon=True).start()
     try:
         # 서버가 살아 있는 동안 계속 실행. [서버 완전 종료] 버튼이 오면 shutdown_requested 가 선다.
         while not app.shutdown_requested.wait(1.0):
