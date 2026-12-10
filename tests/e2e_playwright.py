@@ -413,45 +413,45 @@ def main():
                 pg.set_viewport_size({"width": 1440, "height": 900})
                 pg.goto(base + "/prompter.html?date=" + today_str() + "&news=news2", wait_until="networkidle")
                 expect(pg.locator(".item").first).to_be_visible()
-                idx = lambda: pg.evaluate("Number(document.body.dataset.activeIndex || -1)")
                 pg.evaluate("window.scrollTo(0, 0)")
-                pg.wait_for_timeout(600)
+                pg.wait_for_timeout(700)
+                idx = lambda: pg.evaluate("Number(document.body.dataset.activeIndex || -1)")
+                def wait_idx(target, timeout=2500):
+                    end = time.time() + timeout
+                    while time.time() < end:
+                        if idx() == target:
+                            return True
+                        pg.wait_for_timeout(100)
+                    return False
                 start = idx()
                 assert start >= 0, "현재 꼭지 표시를 읽지 못했습니다"
-                # 넘패드 6 = 다음 기사, 넘패드 4 = 이전 기사 (숫자 6/4 도 함께)
+                # 넘패드 6 = 다음 기사, 넘패드 4 = 이전 기사 (숫자 6 도 함께)
                 pg.keyboard.press("Numpad6")
-                pg.wait_for_timeout(600)
-                after_next = idx()
-                assert after_next == start + 1, ("numpad6", start, after_next)
+                assert wait_idx(start + 1), ("numpad6", start, idx())
                 pg.keyboard.press("Numpad4")
-                pg.wait_for_timeout(600)
-                assert idx() == start, ("numpad4", idx())
+                assert wait_idx(start), ("numpad4", idx())
                 pg.keyboard.press("Digit6")
-                pg.wait_for_timeout(600)
-                assert idx() == start + 1, ("digit6", idx())
-                # 넘패드 0 / 5 = 재생·일시정지
+                assert wait_idx(start + 1), ("digit6", idx())
+                # 넘패드 5 / 0 = 재생·일시정지
                 pg.keyboard.press("Numpad5")
-                pg.wait_for_timeout(300)
                 expect(pg.locator("#pplay")).to_have_text("❚❚")
                 pg.keyboard.press("Numpad0")
-                pg.wait_for_timeout(300)
                 expect(pg.locator("#pplay")).to_have_text("▶")
-                # 단축키 변경 — [키 지정] 뒤 F8 을 누르면 '다음 기사'가 F8 로 동작한다
+                # 단축키 변경 — [키 지정] 뒤 넘패드9 를 누르면 '다음 기사'가 그 키로 동작한다
                 pg.click("#pkeys")
                 expect(pg.locator("#keysheet")).to_be_visible()
                 pg.screenshot(path=os.path.join(SHOTS, "17_prompter_keys.png"))
                 pg.locator('#ks-list [data-bind="next"]').click()
-                pg.keyboard.press("F8")
+                pg.keyboard.press("Numpad9")
                 pg.wait_for_timeout(400)
                 stored = pg.evaluate("localStorage.getItem('nd.p.keys')") or ""
-                assert "F8" in stored, stored
-                expect(pg.locator('#ks-list [data-act="next"]')).to_contain_text("F8")
+                assert "Numpad9" in stored, stored
+                expect(pg.locator('#ks-list [data-act="next"]')).to_contain_text("넘패드9")
                 pg.click("#ks-close")
                 expect(pg.locator("#keysheet")).to_be_hidden()
                 before = idx()
-                pg.keyboard.press("F8")
-                pg.wait_for_timeout(600)
-                assert idx() == before + 1, ("F8", before, idx())
+                pg.keyboard.press("Numpad9")
+                assert wait_idx(before + 1), ("custom key", before, idx())
                 # 기본값 복원
                 pg.click("#pkeys")
                 pg.click("#ks-reset")
