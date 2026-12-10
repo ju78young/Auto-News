@@ -200,6 +200,21 @@ class LauncherTest(unittest.TestCase):
         with urllib.request.urlopen(self.base + "/api/health", timeout=5) as r:
             self.assertEqual(json.loads(r.read().decode("utf-8"))["app"], "NewsDesk")
 
+    def test_12_already_running_opens_main_screen(self):
+        """이미 실행 중이면 중복 서버 없이 본 화면(/) 창만 다시 연다."""
+        opened = []
+        args = launcher.build_parser().parse_args(["--port", str(self.port), "--no-status-window"])
+        args.no_window = False          # 창은 열도록(열기는 가로챈다)
+        orig_find, orig_open = launcher.find_running, launcher.open_app_window
+        launcher.find_running = lambda port, span=12: self.port
+        launcher.open_app_window = lambda url, **kw: opened.append(url) or True
+        try:
+            rc = launcher.run(args)
+        finally:
+            launcher.find_running, launcher.open_app_window = orig_find, orig_open
+        self.assertEqual(rc, 0)
+        self.assertEqual(opened, [f"http://127.0.0.1:{self.port}/"])   # 상태 창이 아니라 본 화면
+
     def test_99_shutdown_stops_server(self):
         """/api/shutdown 은 서버를 정상 종료한다(창 닫기와 다르다)."""
         req = urllib.request.Request(self.base + "/api/shutdown", data=b"{}", method="POST",

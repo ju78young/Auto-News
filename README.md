@@ -320,7 +320,7 @@ python3 desktop/server.py --port 8765 --no-browser
 ```bash
 python3 tests/test_units.py      # 저장소·권한·시간계산·내보내기·드라이브·Supabase 동기화·업데이트 (39개)
 python3 tests/test_api.py        # 실제 서버 API 통합 + Supabase 연동 (11개)
-python3 tests/test_launcher.py   # 실행기·전용 창·서버 종료 (12개)
+python3 tests/test_launcher.py   # 실행기·전용 창·서버 종료 (13개)
 python3 tests/e2e_playwright.py  # 폰 390×844 / PC 1440×900 화면 27단계 (Playwright)
 python3 tests/e2e_cloud.py       # Supabase 클라우드 모드 13단계 (모의 PostgREST + Playwright)
 ```
