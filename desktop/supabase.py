@@ -31,8 +31,8 @@ from datetime import datetime, timedelta, timezone
 from drive import parse_time
 
 KST = timezone(timedelta(hours=9))
-TABLES = ("nd_articles", "nd_cuesheets", "nd_notices", "nd_meta")
-META_KEYS = ("users", "programs", "branding", "admin", "settings")
+TABLES = ("nd_articles", "nd_cuesheets", "nd_notices", "nd_meta", "nd_plans")
+META_KEYS = ("users", "programs", "branding", "admin", "settings", "locks")
 PAGE_SIZE = 1000
 
 
@@ -283,6 +283,23 @@ class SupabaseSync:
         }
 
     @staticmethod
+    def plan_row(doc: dict) -> dict:
+        return {
+            "id": doc.get("date") or doc.get("id"),
+            "news_date": doc.get("date"),
+            "updated_at": doc.get("updated_at") or _now_iso(),
+            "data": doc,
+        }
+
+    @staticmethod
+    def plan_from_row(row: dict) -> dict:
+        doc = row.get("data")
+        if isinstance(doc, dict) and doc.get("date"):
+            return doc
+        return {"id": row.get("id"), "date": str(row.get("news_date") or row.get("id") or ""),
+                "issues": [], "dispatch": [], "updated_at": row.get("updated_at"), "rev": 1}
+
+    @staticmethod
     def article_from_row(row: dict) -> dict:
         doc = row.get("data")
         if isinstance(doc, dict) and doc.get("id"):
@@ -440,6 +457,7 @@ class SupabaseSync:
             "branding": self._meta_branding(),
             "admin": self._meta_admin(),
             "settings": self._meta_settings(),
+            "locks": self._meta_locks(),
         }
         pushes = []
         for name, local_doc in builds.items():
@@ -518,6 +536,20 @@ class SupabaseSync:
         return {"channel_title": s.get("channel_title", ""), "read_cps": s.get("read_cps", 5),
                 "updated_at": stamp}
 
+    def _meta_locks(self) -> dict | None:
+        """기사 편집 잠금(가벼운 공유 문서) — 다른 기기에서도 '누가 편집 중'인지 보인다."""
+        text = self.store.read_sync_file("locks.json")
+        if not text:
+            return None
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError:
+            return None
+        if not isinstance(data, dict) or not data.get("locks"):
+            return None
+        return {"rev": data.get("rev", 1), "updated_at": data.get("updated_at") or _now_iso(),
+                "locks": data.get("locks", {})}
+
     def _apply_meta(self, name: str, data: dict) -> None:
         if not data:
             return
@@ -541,6 +573,10 @@ class SupabaseSync:
                     self.store.settings["admin"] = {"hash": data["hash"], "salt": data["salt"],
                                                    "updated_at": data.get("updated_at") or _now_iso()}
                     self.store._save_settings()
+        elif name == "locks":
+            payload = {"rev": int(data.get("rev", 1) or 1), "updated_at": data.get("updated_at") or _now_iso(),
+                       "locks": data.get("locks") or {}}
+            self.store.write_sync_file("locks.json", _dump(payload))
         elif name == "settings":
             with self.store.lock:
                 if data.get("channel_title"):
@@ -570,6 +606,12 @@ class SupabaseSync:
                                 self.notice_from_row, result, soft_delete=True)
                 self._sync_rows("nd_cuesheets", "cuesheets/cue_", self.cuesheet_row,
                                 self.cuesheet_from_row, result, soft_delete=False)
+                try:
+                    self._sync_rows("nd_plans", "planning/pla_", self.plan_row,
+                                    self.plan_from_row, result, soft_delete=False)
+                except SupabaseError as exc:
+                    # nd_plans 표가 아직 없어도(구 스키마) 나머지 동기화는 계속한다
+                    result["errors"].append(f"nd_plans: {exc.message} (SQL Editor에서 supabase_schema.sql 을 다시 실행하세요)")
                 self._sync_meta(result)
             except SupabaseError as exc:
                 result["ok"] = False

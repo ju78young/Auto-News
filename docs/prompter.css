@@ -190,3 +190,22 @@ body.mirror .jump, body.mirror .pcontrols, body.mirror .ptop { direction: rtl; }
 /* .hidden 은 이 화면에서도 반드시 감춘다(단축키 패널) */
 .keysheet.hidden { display: none !important; }
 .hidden { display: none !important; }
+
+/* v1.2.0 — 자막/수퍼(CC) 미리보기 */
+.item .cc { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 4px; }
+.item .cc span {
+  font-size: 15px; font-weight: 700; letter-spacing: -.01em; color: #9fd0ff;
+  border: 1px solid rgba(120, 180, 255, .35); border-radius: 6px; padding: 2px 8px;
+  background: rgba(30, 90, 160, .18);
+}
+body.light .item .cc span { color: #1f4f8a; border-color: #b8d3f2; background: #eaf3ff; }
+
+/* v1.2.0 — 진행자·비기사 종류 배지 (프롬프터에서도 한눈에) */
+.item .readchip, .item .kindchip {
+  font-size: 13px; font-weight: 800; padding: 2px 8px; border-radius: 6px; border: 1px solid transparent;
+}
+.item .readchip.r-male { background: #173a6b; color: #cfe1ff; border-color: #2b5390; }
+.item .readchip.r-female { background: #5c1f3d; color: #ffd3e6; border-color: #8a3560; }
+.item .readchip.r-both { background: #362a63; color: #ddd2ff; border-color: #5a4a92; }
+.item .readchip.r-vcr { background: #e9edf3; color: #17202c; border-color: #e9edf3; }
+.item .kindchip { background: rgba(120, 180, 255, .14); color: #9fd0ff; border-color: rgba(120, 180, 255, .35); }

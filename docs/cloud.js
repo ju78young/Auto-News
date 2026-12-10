@@ -12,7 +12,7 @@
 
   const CFG_KEY = 'nd.cloud';           // { url, key }
   const CACHE_KEY = 'nd.cloud.cache';   // 마지막으로 받은 데이터(오프라인 대비)
-  const VERSION = '1.1.1';
+  const VERSION = '1.2.0';
   const PBKDF2_ITER = 120000;
   const DEFAULT_POLL_SEC = 12;
 
@@ -288,7 +288,7 @@
         { id: 'news3', name: '뉴스라인', order: 3, active: true },
         { id: 'news4', name: '프라임뉴스', order: 4, active: true },
       ],
-      articles: [], cuesheets: [], notices: [],
+      articles: [], cuesheets: [], notices: [], plans: [], locks: {},
       branding: { logo_data: '', logo_name: '', updated_at: null, rev: 0 },
       settings: {
         channel_title: '뉴스 데스크', read_cps: 5, export_dir_set: false, auto_export: true,
@@ -317,6 +317,11 @@
     return {
       id: c.date + '_' + c.news_id, news_id: c.news_id || '', news_date: c.date,
       locked: !!c.locked, updated_at: c.updated_at || nowISO(), data: c,
+    };
+  }
+  function planRow(p) {
+    return {
+      id: p.date, news_date: p.date, updated_at: p.updated_at || nowISO(), data: p,
     };
   }
 
@@ -416,6 +421,24 @@
       return changed;
     }
 
+    function mergePlans(rows) {
+      let changed = 0;
+      if (!Array.isArray(db.plans)) db.plans = [];
+      rows.forEach(row => {
+        const doc = (row.data && row.data.date) ? row.data : null;
+        if (!doc) return;
+        const key = 'p:' + doc.date;
+        const idx = db.plans.findIndex(p => p.date === doc.date);
+        if (idx < 0) { db.plans.push(doc); synced[key] = doc.updated_at || row.updated_at; changed++; }
+        else {
+          const l = ts(db.plans[idx].updated_at), r = ts(row.updated_at);
+          if (l < r) { db.plans[idx] = doc; synced[key] = doc.updated_at || row.updated_at; changed++; }
+          else if (l === r) synced[key] = doc.updated_at || row.updated_at;
+        }
+      });
+      return changed;
+    }
+
     function mergeMeta(rows) {
       let changed = 0;
       rows.forEach(row => {
@@ -452,6 +475,13 @@
             metaStamp.admin = remoteTs;
             synced['m:admin'] = sigMeta('admin', { hash: data.hash, salt: data.salt });
           }
+        } else if (key === 'locks') {
+          if (ts(remoteTs) >= ts(metaStamp.locks)) {
+            const locks = data.locks || {};
+            if (JSON.stringify(locks) !== JSON.stringify(db.locks || {})) { db.locks = locks; changed++; }
+            metaStamp.locks = remoteTs;
+            synced['m:locks'] = sigMeta('locks', locks);
+          }
         } else if (key === 'settings') {
           if (ts(remoteTs) >= ts(metaStamp.settings)) {
             const t = data.channel_title || db.settings.channel_title;
@@ -487,6 +517,14 @@
         changed += mergeMeta(mRows || []);
         const cRows = await rest.selectAll('nd_cuesheets', {});   // 큐시트는 지워진 것도 알아야 해서 전체
         changed += mergeCuesheets(cRows || []);
+        try {
+          const pRows = await rest.selectAll('nd_plans', full ? {} : deltaSince('plans'));
+          pulledAt.plans = nowISO();
+          changed += mergePlans(pRows || []);
+        } catch (e) {
+          // nd_plans 표가 아직 없어도(구 스키마) 다른 데이터 동기화는 계속된다
+          console.warn('[cloud] nd_plans:', e.message);
+        }
         last.errors = [];
       } catch (e) {
         last.errors = [e.message || String(e)];
@@ -518,6 +556,9 @@
       }
       out.settings = { channel_title: db.settings.channel_title || '', read_cps: db.settings.read_cps || 5,
                        updated_at: metaStamp.settings || nowISO() };
+      if ((db.locks && Object.keys(db.locks).length) || synced['m:locks']) {
+        out.locks = { rev: 1, updated_at: metaStamp.locks || nowISO(), locks: db.locks || {} };
+      }
       return out;
     }
 
@@ -555,6 +596,20 @@
           await rest.upsert('nd_cuesheets', cRows);
           cRows.forEach(r => { synced['c:' + r.id] = r.updated_at; });
           pushed += cRows.length;
+        }
+        const pRows = [];
+        (db.plans || []).forEach(p => {
+          const key = 'p:' + p.date;
+          if (ts(p.updated_at || '') > ts(synced[key])) pRows.push(planRow(p));
+        });
+        if (pRows.length) {
+          try {
+            await rest.upsert('nd_plans', pRows);
+            pRows.forEach(r => { synced['p:' + r.id] = r.updated_at; });
+            pushed += pRows.length;
+          } catch (e) {
+            errors.push('기획 보드 올리기: ' + e.message);
+          }
         }
 
         // 이 기기에서 지운 것

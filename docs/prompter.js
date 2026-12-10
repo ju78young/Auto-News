@@ -340,6 +340,7 @@
   function render() {
     const items = script.items || [];
     if (!items.length) return renderEmpty();
+    const READ = { male: '남자 앵커', female: '여자 앵커', both: '남+여 투샷', vcr: 'VCR 완제품' };
     $('#jump').innerHTML = items.map((it, i) => `
       <button type="button" data-idx="${i}" class="${it.status === 'ON AIR' ? 'onair' : ''}">
         <b>${String(it.order).padStart(2, '0')}</b> ${esc(it.title)}
@@ -352,12 +353,15 @@
         <div class="ihead">
           <span class="onum">${String(it.order).padStart(2, '0')}</span>
           <span class="badge ${esc(it.badge || '–')}">${esc(it.badge || '–')}</span>
+          ${it.read ? `<span class="readchip r-${esc(it.read)}">${READ[it.read] || ''}</span>` : ''}
+          ${it.custom ? `<span class="kindchip">${esc(it.type || '비기사')}</span>` : ''}
           <span class="ititle">${esc(it.title)}</span>
           ${it.breaking ? '<span class="brk">속보</span>' : ''}
           <span class="idur">${esc(it.duration_text)} · ${esc(it.start_text)}</span>
           <span class="ist">${esc(it.status)}</span>
         </div>
         ${it.clip_id ? `<div class="clip">클립 ${esc(it.clip_id)}</div>` : ''}
+        ${(it.subtitles || []).length ? `<div class="cc">${it.subtitles.map(s => `<span>${esc(s)}</span>`).join('')}</div>` : ''}
         ${it.anchor ? `<div class="anchor"><span class="tag">앵커</span>${paragraphs(it.anchor)}</div>` : ''}
         ${paras ? `<div class="body">${paras}</div>` : ''}
         ${it.note ? `<div class="note">${esc(it.note)}</div>` : ''}

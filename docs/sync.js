@@ -79,6 +79,8 @@
     async reviewArticle(id, decision, note) {
       return (await this._json('/api/articles/' + id + '/review', 'POST', { decision, note })).article;
     },
+    async lockArticle(id) { return (await this._json('/api/articles/' + id + '/lock', 'POST', {})).lock; },
+    async unlockArticle(id) { return this._json('/api/articles/' + id + '/unlock', 'POST', {}); },
 
     /* 뉴스 프로그램 */
     async listPrograms() { return (await this._json('/api/programs', 'GET')).programs; },
@@ -111,10 +113,26 @@
     async toggleCueBreaking(date, news, itemId) {
       return (await this._json(`/api/cuesheets/${date}/${news}/items/${itemId}/breaking`, 'POST', {})).cuesheet;
     },
+    async setCueRead(date, news, itemId, read) {
+      return (await this._json(`/api/cuesheets/${date}/${news}/items/${itemId}/read`, 'POST', { read })).cuesheet;
+    },
+    async cuePresets() { return this._json('/api/cue-presets', 'GET'); },
     async confirmCue(date, news) { return (await this._json(`/api/cuesheets/${date}/${news}/confirm`, 'POST', {})).cuesheet; },
     async unlockCue(date, news) { return (await this._json(`/api/cuesheets/${date}/${news}/unlock`, 'POST', {})).cuesheet; },
+    async completeCue(date, news) { return (await this._json(`/api/cuesheets/${date}/${news}/complete`, 'POST', {})).cuesheet; },
+    async cancelCompleteCue(date, news) { return (await this._json(`/api/cuesheets/${date}/${news}/complete-cancel`, 'POST', {})).cuesheet; },
     async cueScript(date, news) { return (await this._json(`/api/cuesheets/${date}/${news}/script`, 'GET')).script; },
     async exportToFolder(date, news, formats) { return this._json(`/api/cuesheets/${date}/${news}/export`, 'POST', { formats }); },
+
+    /* 기획 보드·취재 배차 */
+    async getPlan(date) { return (await this._json('/api/planning/' + date, 'GET')).plan; },
+    async addPlanIssue(date, data) { return (await this._json('/api/planning/' + date + '/issues', 'POST', data)).plan; },
+    async updatePlanIssue(date, id, patch) { return (await this._json('/api/planning/' + date + '/issues/' + id, 'PATCH', patch)).plan; },
+    async deletePlanIssue(date, id) { return (await this._json('/api/planning/' + date + '/issues/' + id, 'DELETE')).plan; },
+    async planIssueToArticle(date, id) { return this._json('/api/planning/' + date + '/issues/' + id + '/article', 'POST', {}); },
+    async addDispatch(date, data) { return (await this._json('/api/planning/' + date + '/dispatch', 'POST', data)).plan; },
+    async updateDispatch(date, id, patch) { return (await this._json('/api/planning/' + date + '/dispatch/' + id, 'PATCH', patch)).plan; },
+    async deleteDispatch(date, id) { return (await this._json('/api/planning/' + date + '/dispatch/' + id, 'DELETE')).plan; },
     async exportDownload(date, news, fmt) {
       const res = await fetch(`/api/cuesheets/${date}/${news}/export?format=${fmt}`,
         { headers: token ? { Authorization: 'Bearer ' + token } : {} });
@@ -195,7 +213,18 @@
     const uid = (p) => p + Math.random().toString(36).slice(2, 8);
     const BADGE = { '리포트': 'R', '단신': 'S', '대담': 'T', '스팟': 'SB', '인터뷰': 'I', '영상': 'V', '기타': '–' };
     const ITEM_STATUS = ['대기', '준비', 'ON AIR', '완료', 'SKIP'];
-    const STATUS_LABEL = { draft: '작성중', submitted: '송고', approved: '승인', rejected: '반려' };
+    const CUSTOM_TYPES = ['전타이틀', '후타이틀', '광고', 'CM', '오늘의 영상', '주요 단신', '단신', '타이틀', '기타'];
+    const READ_LABELS = { '': '없음', male: '남자 앵커', female: '여자 앵커', both: '남+여 투샷', vcr: '완제품 VCR' };
+    const READ_SHORT = { '': '', male: '남', female: '여', both: '투샷', vcr: 'VCR' };
+    const PRESETS = [
+      { type: '전타이틀', label: '전타이틀', duration_sec: 5 },
+      { type: '후타이틀', label: '후타이틀', duration_sec: 5 },
+      { type: '광고', label: '광고(CM)', duration_sec: 15 },
+      { type: '오늘의 영상', label: '오늘의 영상', duration_sec: 30 },
+      { type: '주요 단신', label: '주요 단신', duration_sec: 30 },
+    ];
+    const LOCK_TTL_MS = 180000;
+    const STATUS_LABEL = { draft: '작성중', submitted: '데스킹 요청', approved: '승인 완료', rejected: '반려' };
     const PROGRAMS = [
       { id: 'news1', name: '모닝와이드', order: 1, active: true },
       { id: 'news2', name: '뉴스투데이', order: 2, active: true },
@@ -273,14 +302,45 @@
       if (opts.onSave) { try { opts.onSave(d); } catch (e) { console.warn(e); } }
     }
 
+    function cleanSubtitles(raw) {
+      let lines = [];
+      if (typeof raw === 'string') lines = raw.split(/\r?\n/);
+      else if (Array.isArray(raw)) lines = raw.map(String);
+      return lines.map(x => String(x || '').trim().slice(0, 120)).filter(Boolean).slice(0, 30);
+    }
+    function cleanEmbargo(raw) {
+      return String(raw || '').trim().replace('T', ' ').slice(0, 16);
+    }
+    function lockOf(d, id) {
+      const l = (d.locks || {})[id];
+      if (!l || !l.user_id) return null;
+      const at = Date.parse(l.at || '');
+      if (!isNaN(at) && Date.now() - at > LOCK_TTL_MS) return null;
+      return { user_id: l.user_id, name: l.name || '', at: l.at, mine: !!(d.session && l.user_id === d.session.id) };
+    }
+
     function normalizeCue(doc) {
-      let total = 0;
+      let total = 0, used = 0;
       doc.items = (doc.items || []).map((it, i) => {
-        const o = { ...it, order: i + 1, badge: BADGE[it.type] || '–', start_offset: total };
-        o.start_text = mmss(total); o.duration_text = mmss(it.duration_sec); total += it.duration_sec || 0;
+        const custom = !it.article_id;
+        const o = { ...it, order: i + 1, article_id: it.article_id || '', custom,
+          badge: custom ? '–' : (BADGE[it.type] || '–'),
+          read: Object.prototype.hasOwnProperty.call(READ_LABELS, it.read) ? it.read : '',
+          subtitles: custom ? [] : cleanSubtitles(it.subtitles),
+          embargo_at: it.embargo_at || '', clip_id: it.clip_id || '', note: it.note || '',
+          duration_sec: Number(it.duration_sec) || 0, start_offset: total };
+        o.subtitle_count = o.subtitles.length;
+        o.read_label = READ_LABELS[o.read]; o.read_short = READ_SHORT[o.read];
+        o.start_text = mmss(total); o.duration_text = mmss(o.duration_sec); total += o.duration_sec;
+        if (o.status !== 'SKIP') used += o.duration_sec;
         return o;
       });
       doc.total_duration_sec = total; doc.total_duration_text = mmss(total);
+      doc.used_duration_sec = used; doc.used_duration_text = mmss(used);
+      doc.article_count = doc.items.filter(i => !i.custom).length;
+      doc.custom_count = doc.items.filter(i => i.custom).length;
+      doc.subtitle_count = doc.items.reduce((s, i) => s + (i.subtitle_count || 0), 0);
+      doc.finalized = !!doc.finalized; doc.finalized_at = doc.finalized_at || ''; doc.finalized_by = doc.finalized_by || '';
       doc.target_sec = doc.target_sec || 0; doc.target_text = mmss(doc.target_sec);
       if (doc.target_sec) {
         const diff = doc.target_sec - total;
@@ -289,13 +349,15 @@
       } else { doc.diff_sec = null; doc.diff_text = ''; doc.diff_state = 'none'; }
       return doc;
     }
-    function summary(a) {
+    function summary(a, lock) {
       return {
         id: a.id, title: a.title, type: a.type, badge: BADGE[a.type] || '–', author: a.author,
         author_id: a.author_id, air_date: a.air_date, duration_sec: a.duration_sec,
         duration_text: mmss(a.duration_sec), keywords: a.keywords || [], updated_at: a.updated_at,
         created_at: a.created_at, rev: a.rev, status: a.status, status_label: STATUS_LABEL[a.status] || a.status,
         breaking: !!a.breaking, clip_id: a.clip_id || '', excerpt: (a.body || '').slice(0, 90),
+        subtitle_count: (a.subtitles || []).length, embargo_at: a.embargo_at || '', plan_ref: a.plan_ref || '',
+        lock: lock || undefined,
       };
     }
     function dur(anchor, body, cps) {
@@ -312,7 +374,7 @@
         const d = db();
         const extra = opts.statusExtra ? (opts.statusExtra(d) || {}) : {};
         return {
-          app: 'NewsDesk', version: opts.version || '1.1.1', mode: api.mode, first_run: false,
+          app: 'NewsDesk', version: opts.version || '1.2.0', mode: api.mode, first_run: false,
           server: { host: '0.0.0.0', port: 0, lan: { local_url: location.href, lan_urls: [], primary_lan_url: null } },
           settings: d.settings, drive: d.settings.drive, sync: { last_sync: null },
           stats: { articles: d.articles.length, cuesheets: d.cuesheets.length, notices: d.notices.length, users: d.users.length },
@@ -405,13 +467,36 @@
             return toks.every(t => hay.includes(t));
           });
         }
-        return list.sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || '')).map(summary);
+        return list.sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || '')).map(a => summary(a, lockOf(d, a.id)));
       },
-      async getArticle(id) { const d = db(); const a = d.articles.find(x => x.id === id); if (!a) throw new ApiError('기사를 찾을 수 없습니다.', 404); return a; },
+      async getArticle(id) {
+        const d = db(); const a = d.articles.find(x => x.id === id);
+        if (!a) throw new ApiError('기사를 찾을 수 없습니다.', 404);
+        return { ...a, lock: lockOf(d, id) };
+      },
+      async lockArticle(id) {
+        const d = db(); const a = d.articles.find(x => x.id === id);
+        if (!a) throw new ApiError('기사를 찾을 수 없습니다.', 404);
+        const cur = lockOf(d, id);
+        if (cur && !cur.mine) {
+          throw new ApiError(`🔒 ${cur.name} 편집 중입니다. 잠금이 풀린 뒤 다시 시도하세요.`, 409, 'locked_by_other');
+        }
+        d.locks = d.locks || {};
+        d.locks[id] = { user_id: d.session.id, name: d.session.name, at: nowISO() };
+        save(d); return { ...d.locks[id], mine: true };
+      },
+      async unlockArticle(id) {
+        const d = db(); const cur = lockOf(d, id);
+        if (!cur) return { ok: true };
+        if (d.session.role !== 'admin' && !cur.mine) throw new ApiError('다른 사람이 잡은 편집 잠금은 데스크만 해제할 수 있습니다.', 403);
+        delete d.locks[id]; save(d); return { ok: true };
+      },
       async createArticle(data) {
         const d = db(); const a = {
           ...data, id: uid(''), author: d.session.name, author_id: d.session.id,
           status: 'draft', review_note: '', created_at: nowISO(), updated_at: nowISO(), rev: 1,
+          subtitles: cleanSubtitles(data.subtitles), embargo_at: cleanEmbargo(data.embargo_at || data.embargo),
+          memo: data.memo || '', plan_ref: data.plan_ref || '',
           duration_sec: data.duration_manual ? data.duration_sec : dur(data.anchor, data.body, d.settings.read_cps),
           badge: BADGE[data.type] || '–',
         };
@@ -421,9 +506,15 @@
         const d = db(); const a = d.articles.find(x => x.id === id);
         if (!a) throw new ApiError('기사를 찾을 수 없습니다.', 404);
         if (d.session.role !== 'admin' && a.author_id !== d.session.id) throw new ApiError('다른 기자의 기사는 수정할 수 없습니다.', 403);
+        const cur = lockOf(d, id);
+        if (cur && !cur.mine) {
+          throw new ApiError(`🔒 ${cur.name} 편집 중입니다. 잠금이 풀린 뒤 다시 시도하세요.`, 409, 'locked_by_other');
+        }
         Object.assign(a, data);
+        a.subtitles = cleanSubtitles(a.subtitles);
+        a.embargo_at = cleanEmbargo(a.embargo_at || a.embargo);
         if (d.session.role !== 'admin' && ['approved', 'submitted', 'rejected'].includes(a.status)) { a.status = 'draft'; a.review_note = ''; }
-        a.duration_sec = data.duration_manual ? data.duration_sec : dur(a.anchor, a.body, d.settings.read_cps);
+        a.duration_sec = a.duration_manual ? a.duration_sec : dur(a.anchor, a.body, d.settings.read_cps);
         a.updated_at = nowISO(); a.rev++;
         save(d); return a;
       },
@@ -437,13 +528,18 @@
       async submitArticle(id) {
         const d = db(); const a = d.articles.find(x => x.id === id);
         if (!a) throw new ApiError('기사를 찾을 수 없습니다.', 404);
-        a.status = 'submitted'; a.updated_at = nowISO(); a.rev++; save(d); return a;
+        a.status = 'submitted'; a.updated_at = nowISO(); a.rev++;
+        if (d.locks) delete d.locks[id];
+        save(d); return a;
       },
       async reviewArticle(id, decision, note) {
         mustAdmin(); const d = db(); const a = d.articles.find(x => x.id === id);
         if (!a) throw new ApiError('기사를 찾을 수 없습니다.', 404);
         a.status = decision === 'approve' ? 'approved' : 'rejected';
-        a.review_note = note || ''; a.updated_at = nowISO(); a.rev++; save(d); return a;
+        a.review_note = note || ''; a.reviewed_by = d.session.name; a.reviewed_at = nowISO();
+        a.updated_at = nowISO(); a.rev++;
+        if (d.locks) delete d.locks[id];
+        save(d); return a;
       },
 
       async listCuesheets(date) {
@@ -452,7 +548,8 @@
           .sort((a, b) => (b.date + b.news_id).localeCompare(a.date + a.news_id))
           .map(c => { normalizeCue(c); return { date: c.date, news_id: c.news_id, news_name: c.news_name, title: c.title,
             status: c.status, locked: c.locked, count: c.items.length, total_duration_sec: c.total_duration_sec,
-            total_duration_text: c.total_duration_text, target_sec: c.target_sec, updated_at: c.updated_at }; });
+            total_duration_text: c.total_duration_text, finalized: !!c.finalized, subtitle_count: c.subtitle_count,
+            target_sec: c.target_sec, updated_at: c.updated_at }; });
       },
       async getCuesheet(date, news) {
         const d = db(); const c = d.cuesheets.find(x => x.date === date && x.news_id === news);
@@ -477,11 +574,25 @@
         if (patch.target_sec !== undefined) c.target_sec = Number(patch.target_sec) || 0;
         if (patch.items) {
           c.items = patch.items.map(raw => {
-            const a = d.articles.find(x => x.id === raw.article_id); if (!a) return null;
+            const a = d.articles.find(x => x.id === raw.article_id);
             const base = (c.items || []).find(i => i.id === raw.id) || {};
+            if (!a) {
+              // 기사가 없는 항목은 비기사 아이템(타이틀·CM·단신)일 때만 남긴다
+              if (!raw.article_id && String(raw.title || '').trim()) {
+                const type = CUSTOM_TYPES.includes(raw.type) ? raw.type : (base.type || '타이틀');
+                return { id: base.id || uid('it_'), article_id: '', title: String(raw.title).slice(0, 120), type,
+                         author: raw.author || base.author || '', duration_sec: Number(raw.duration_sec || base.duration_sec || 0),
+                         status: ITEM_STATUS.includes(raw.status) ? raw.status : (base.status || '대기'),
+                         breaking: raw.breaking !== undefined ? !!raw.breaking : !!base.breaking, note: raw.note || base.note || '',
+                         read: READ_LABELS.hasOwnProperty(raw.read) ? raw.read : (base.read || '') };
+              }
+              return null;
+            }
             return { id: base.id || uid('it_'), article_id: a.id, title: a.title, type: a.type, author: a.author,
                      duration_sec: a.duration_sec, status: ITEM_STATUS.includes(raw.status) ? raw.status : '대기',
-                     breaking: raw.breaking !== undefined ? !!raw.breaking : !!base.breaking, note: raw.note || '' };
+                     breaking: raw.breaking !== undefined ? !!raw.breaking : !!base.breaking, note: raw.note || '',
+                     subtitles: cleanSubtitles(a.subtitles), embargo_at: a.embargo_at || '', clip_id: a.clip_id || '',
+                     read: READ_LABELS.hasOwnProperty(raw.read) ? raw.read : (base.read || '') };
           }).filter(Boolean);
         }
         c.status = 'draft'; c.locked = false; c.updated_at = nowISO(); c.rev++;
@@ -493,7 +604,8 @@
         if (c.items.some(i => i.article_id === articleId)) throw new ApiError('이미 담긴 기사입니다.', 409);
         const a = d.articles.find(x => x.id === articleId);
         c.items.push({ id: uid('it_'), article_id: a.id, title: a.title, type: a.type, author: a.author,
-                       duration_sec: a.duration_sec, status: '대기', breaking: !!a.breaking, note: '' });
+                       duration_sec: a.duration_sec, status: '대기', breaking: !!a.breaking, note: '',
+                       subtitles: cleanSubtitles(a.subtitles), embargo_at: a.embargo_at || '', clip_id: a.clip_id || '' });
         c.updated_at = nowISO(); c.rev++; save(d); return normalizeCue(c);
       },
       async removeCueItem(date, news, itemId) {
@@ -513,6 +625,16 @@
         const it = c.items.find(x => x.id === itemId); if (it) it.status = status;
         c.updated_at = nowISO(); c.rev++; save(d); return normalizeCue(c);
       },
+      async setCueRead(date, news, itemId, read) {
+        mustAdmin(); const d = db(); const c = await this._cue(date, news, true);
+        const it = c.items.find(x => x.id === itemId);
+        if (it) it.read = READ_LABELS.hasOwnProperty(read) ? read : '';
+        c.updated_at = nowISO(); c.rev++; save(d); return normalizeCue(c);
+      },
+      async cuePresets() {
+        return { presets: PRESETS,
+                 read: Object.keys(READ_LABELS).map(k => ({ value: k, label: READ_LABELS[k], short: READ_SHORT[k] })) };
+      },
       async toggleCueBreaking(date, news, itemId) {
         mustAdmin(); const d = db(); const c = await this._cue(date, news, true);
         const it = c.items.find(x => x.id === itemId); if (it) it.breaking = !it.breaking;
@@ -527,6 +649,17 @@
         mustAdmin(); const d = db(); const c = await this._cue(date, news, true);
         c.status = 'draft'; c.locked = false; c.updated_at = nowISO(); c.rev++; save(d); return normalizeCue(c);
       },
+      async completeCue(date, news) {
+        mustAdmin(); const d = db(); const c = await this._cue(date, news, true);
+        if (!c.items.length) throw new ApiError('빈 큐시트는 방송 완료로 확정할 수 없습니다.', 422);
+        c.finalized = true; c.finalized_at = nowISO(); c.finalized_by = d.session.name;
+        c.updated_at = nowISO(); c.rev++; save(d); return normalizeCue(c);
+      },
+      async cancelCompleteCue(date, news) {
+        mustAdmin(); const d = db(); const c = await this._cue(date, news, true);
+        c.finalized = false; c.finalized_at = ''; c.finalized_by = '';
+        c.updated_at = nowISO(); c.rev++; save(d); return normalizeCue(c);
+      },
       async deleteCuesheet(date, news) {
         mustAdmin(); const d = db(); const c = await this._cue(date, news, false);
         if (c.locked) throw new ApiError('확정된 큐시트는 삭제할 수 없습니다.', 409);
@@ -536,14 +669,21 @@
         const d = db(); const c = await this._cue(date, news, false); normalizeCue(c);
         const items = c.items.map(it => {
           const a = d.articles.find(x => x.id === it.article_id) || {};
-          return { ...it, title: a.title || it.title, badge: BADGE[a.type] || '–', author: a.author || it.author,
-                   clip_id: a.clip_id || '', anchor: a.anchor || '', body: a.body || '',
+          return { ...it, title: a.title || it.title, badge: it.custom ? '–' : (BADGE[a.type] || '–'),
+                   author: a.author || it.author,
+                   clip_id: a.clip_id || it.clip_id || '', anchor: a.anchor || '', body: a.body || '',
+                   subtitles: it.custom ? [] : cleanSubtitles(a.subtitles || it.subtitles),
+                   embargo_at: a.embargo_at || it.embargo_at || '',
+                   read: it.read || '', read_label: READ_LABELS[it.read || ''], read_short: READ_SHORT[it.read || ''],
                    duration_text: mmss(it.duration_sec), start_text: mmss(it.start_offset),
                    breaking: !!it.breaking };
         });
         return { date: c.date, news_id: c.news_id, news_name: c.news_name, title: c.title,
                  status: c.status, locked: c.locked, channel: d.settings.channel_title,
                  total_duration_sec: c.total_duration_sec, total_duration_text: c.total_duration_text,
+                 used_duration_sec: c.used_duration_sec, used_duration_text: c.used_duration_text,
+                 article_count: c.article_count, custom_count: c.custom_count, subtitle_count: c.subtitle_count,
+                 finalized: !!c.finalized, finalized_at: c.finalized_at || '', finalized_by: c.finalized_by || '',
                  target_sec: c.target_sec, target_text: c.target_text, diff_sec: c.diff_sec,
                  diff_text: c.diff_text, diff_state: c.diff_state, items, updated_at: c.updated_at };
       },
@@ -553,15 +693,97 @@
         const doc = { channel: script.channel, date: script.date, news_id: script.news_id, news_name: script.news_name,
                       title: script.title, status: script.status, locked: script.locked,
                       air_time: script.air_time || '', board: script.board || 90,
+                      finalized: script.finalized, sony_body: true,
                       total_duration_sec: script.total_duration_sec, generated_at: nowISO(), items: script.items };
         const text = renderExport(doc, fmt);
-        let name = `cuesheet_${date}_${news}.${fmt}`;
+        let name = `cuesheet_${date}_${news}.${fmt === 'maxnine' || fmt === 'sony' ? 'xml' : fmt}`;
         if (fmt === 'maxnine') {
           const d8 = String(date || '').replace(/-/g, '');
           const air = String(doc.air_time || '').replace(/\D/g, '').padEnd(4, '0').slice(0, 4);
           name = `${doc.news_name || '뉴스'}_${d8}_${air}_90.xml`;
+        } else if (fmt === 'sony') {
+          name = `${String(date || '').replace(/-/g, '')}_${doc.news_name || '뉴스'}_cuesheet.xml`;
         }
         downloadBlob(new Blob([text], { type: mimeFor(fmt) }), name, mimeFor(fmt));
+      },
+
+      /* ── 기획 보드·취재 배차 ── */
+      async _plan(date, create) {
+        const d = db(); d.plans = d.plans || [];
+        let p = d.plans.find(x => x.date === date);
+        if (!p && create) {
+          p = { id: date, date, issues: [], dispatch: [], note: '', created_at: nowISO(), updated_at: nowISO(), rev: 1 };
+          d.plans.push(p);
+        }
+        if (!p) throw new ApiError('해당 날짜의 기획 보드가 없습니다.', 404);
+        return p;
+      },
+      _planNorm(p) {
+        p.issues = (p.issues || []).slice().sort((a, b) => (a.created_at || '').localeCompare(b.created_at || ''))
+          .map((it, i) => ({ ...it, order: i + 1, priority: it.priority || '보통', status: it.status || '아이디어' }));
+        p.dispatch = (p.dispatch || []).slice().sort((a, b) => (a.time || '99:99').localeCompare(b.time || '99:99'))
+          .map((it, i) => ({ ...it, order: i + 1, status: it.status || '예정' }));
+        p.issue_count = p.issues.length; p.dispatch_count = p.dispatch.length;
+        p.planned_count = p.issues.filter(i => i.article_id).length;
+        return p;
+      },
+      async getPlan(date) {
+        const d = db(); const p = await this._plan(date, false).catch(() => null);
+        if (p) return this._planNorm(p);
+        return this._planNorm({ date, issues: [], dispatch: [], note: '', updated_at: nowISO(), rev: 0 });
+      },
+      async addPlanIssue(date, data) {
+        const d = db(); const p = await this._plan(date, true);
+        if (!String(data.title || '').trim()) throw new ApiError('기획 아이템 제목을 입력해 주세요.', 422);
+        p.issues.push({ id: uid('is_'), title: String(data.title).trim().slice(0, 160), note: data.note || '',
+          reporter: (data.reporter || d.session.name || '').slice(0, 40), priority: data.priority || '보통',
+          status: data.status || '아이디어', article_id: '', author_id: d.session.id,
+          created_at: nowISO(), updated_at: nowISO() });
+        p.updated_at = nowISO(); p.rev = (p.rev || 0) + 1; save(d); return this._planNorm(p);
+      },
+      async updatePlanIssue(date, id, patch) {
+        const d = db(); const p = await this._plan(date, true);
+        const it = p.issues.find(x => x.id === id);
+        if (!it) throw new ApiError('기획 아이템을 찾을 수 없습니다.', 404);
+        if (d.session.role !== 'admin' && it.author_id !== d.session.id) throw new ApiError('본인이 올린 기획 아이템만 고칠 수 있습니다.', 403);
+        ['title', 'note', 'reporter', 'priority', 'status'].forEach(k => { if (patch[k] !== undefined) it[k] = patch[k]; });
+        it.updated_at = nowISO(); p.updated_at = nowISO(); p.rev++; save(d); return this._planNorm(p);
+      },
+      async deletePlanIssue(date, id) {
+        const d = db(); const p = await this._plan(date, true);
+        const it = p.issues.find(x => x.id === id);
+        if (!it) throw new ApiError('기획 아이템을 찾을 수 없습니다.', 404);
+        if (d.session.role !== 'admin' && it.author_id !== d.session.id) throw new ApiError('본인이 올린 기획 아이템만 지울 수 있습니다.', 403);
+        p.issues = p.issues.filter(x => x.id !== id); p.updated_at = nowISO(); p.rev++; save(d); return this._planNorm(p);
+      },
+      async planIssueToArticle(date, id) {
+        const p = await this._plan(date, true);
+        const it = p.issues.find(x => x.id === id);
+        if (!it) throw new ApiError('기획 아이템을 찾을 수 없습니다.', 404);
+        if (it.article_id) throw new ApiError('이미 기사로 전환한 아이템입니다.', 409);
+        const a = await this.createArticle({ title: it.title, type: '리포트', air_date: date, keywords: ['기획'],
+                                             memo: it.note || '', anchor: '', body: '' });
+        it.article_id = a.id; it.status = '기사화'; it.updated_at = nowISO();
+        const d = db(); p.updated_at = nowISO(); p.rev++; save(d);
+        return { article: a, plan: this._planNorm(p) };
+      },
+      async addDispatch(date, data) {
+        mustAdmin(); const d = db(); const p = await this._plan(date, true);
+        p.dispatch.push({ id: uid('dp_'), time: data.time || '', reporter: data.reporter || '',
+          vehicle: data.vehicle || '', destination: data.destination || '', purpose: data.purpose || '',
+          status: data.status || '예정', note: data.note || '' });
+        p.updated_at = nowISO(); p.rev++; save(d); return this._planNorm(p);
+      },
+      async updateDispatch(date, id, patch) {
+        mustAdmin(); const d = db(); const p = await this._plan(date, true);
+        const it = p.dispatch.find(x => x.id === id);
+        if (!it) throw new ApiError('배차 항목을 찾을 수 없습니다.', 404);
+        ['time', 'reporter', 'vehicle', 'destination', 'purpose', 'status', 'note'].forEach(k => { if (patch[k] !== undefined) it[k] = patch[k]; });
+        p.updated_at = nowISO(); p.rev++; save(d); return this._planNorm(p);
+      },
+      async deleteDispatch(date, id) {
+        mustAdmin(); const d = db(); const p = await this._plan(date, true);
+        p.dispatch = p.dispatch.filter(x => x.id !== id); p.updated_at = nowISO(); p.rev++; save(d); return this._planNorm(p);
       },
 
       async listNotices() {
@@ -626,7 +848,7 @@
       async driveConnect() { throw new ApiError('데모 모드에서는 구글 연결을 쓸 수 없습니다. PC 서버에서 연결하세요.', 400); },
       async driveSync() { throw new ApiError('데모 모드에서는 동기화할 드라이브가 없습니다.', 400); },
       async driveDisconnect() { throw new ApiError('데모 모드입니다.', 400); },
-      async checkUpdate() { return { current: opts.version || '1.1.1', latest: opts.version || '1.1.1', update_available: false, demo: true }; },
+      async checkUpdate() { return { current: opts.version || '1.2.0', latest: opts.version || '1.2.0', update_available: false, demo: true }; },
       async applyUpdate() { throw new ApiError('데모 모드에서는 업데이트할 수 없습니다.', 400); },
     };
     return api;
@@ -645,7 +867,7 @@
     localStorage.removeItem(TOKEN_KEY); localStorage.removeItem(USER_KEY);
   }
   function mmss(s) { s = Math.max(0, Math.floor(s || 0)); return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0'); }
-  function mimeFor(fmt) { return { json: 'application/json', csv: 'text/csv', xml: 'application/xml', txt: 'text/plain' }[fmt] || 'application/octet-stream'; }
+  function mimeFor(fmt) { return { json: 'application/json', csv: 'text/csv', xml: 'application/xml', sony: 'application/xml', txt: 'text/plain' }[fmt] || 'application/octet-stream'; }
   function downloadBlob(blob, filename) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -655,14 +877,54 @@
   function esc(t) { return String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
   function cdata(t) { return '<![CDATA[' + String(t || '').replace(/]]>/g, ']]]]><![CDATA[>') + ']]>'; }
   function renderExport(doc, fmt) {
+    const rd = it => ({ male: '남자앵커', female: '여자앵커', both: '투샷', vcr: 'VCR' }[it.read] || '');
     if (fmt === 'json') return JSON.stringify({ format: 'newsdesk-cuesheet/1.0', ...doc }, null, 2) + '\n';
     if (fmt === 'csv') {
-      const head = ['뉴스', '순번', '시작', '구분', '제목', '작성자', '길이(초)', '길이', '상태', '비고', '앵커멘트', '본문'];
+      const head = ['뉴스', '순번', '시작', '구분', '제목', '작성자', '길이(초)', '길이', '상태', '비고', '앵커멘트', '본문', '자막', '진행'];
       const cell = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
       const lines = [head.map(cell).join(',')];
       doc.items.forEach(it => lines.push([doc.news_name || '', it.order, mmss(it.start_offset), it.type, it.title,
-        it.author, it.duration_sec, mmss(it.duration_sec), it.status, it.note || '', it.anchor || '', it.body || ''].map(cell).join(',')));
+        it.author, it.duration_sec, mmss(it.duration_sec), it.status, it.note || '', it.anchor || '', it.body || '',
+        (it.subtitles || []).join(' | '), rd(it)].map(cell).join(',')));
       return '\ufeff' + lines.join('\r\n') + '\r\n';
+    }
+    if (fmt === 'sony') {
+      // 소니 큐시트 XML — 기존 news_cue_sony.pbl 규격(탭 구분·BOM·줄바꿈 없음)
+      const a = t => String(t == null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const cd = t => String(t == null ? '' : t).replace(/]]>/g, ']] >');
+      const p2 = n => String(Math.max(0, Math.trunc(n || 0))).padStart(2, '0');
+      const ms = sec => p2(Math.trunc(Math.max(0, sec || 0) / 60)) + ':' + p2(Math.max(0, sec || 0) % 60);
+      const now = new Date();
+      const stamp = String(now.getFullYear()) + p2(now.getMonth() + 1) + p2(now.getDate())
+        + p2(now.getHours()) + p2(now.getMinutes()) + p2(now.getSeconds());
+      const date8 = String(doc.date || '');
+      const out = ['<?xml version="1.0" encoding="utf-8"?>', '\t<news>', '\t<updatetime>' + stamp + '</updatetime>'];
+      let offset = 0;
+      (doc.items || []).forEach((it, idx) => {
+        const dur = Math.max(0, Math.trunc(it.duration_sec || 0)); offset += dur;
+        const title = String(it.title || '');
+        const artId = String(it.article_id || '');
+        const newsId = artId || title;
+        const body = doc.sony_body ? ((it.anchor || '') + ((it.anchor && it.body) ? '\n' : '') + (it.body || '')) : '';
+        out.push('\t<item>');
+        out.push('<row>' + (idx + 1) + '</row> ');
+        out.push('<title><![CDATA[' + cd(title) + ']]></title> ');
+        out.push('\t<date>' + a(artId ? date8 + ' 00:00:00' : '') + '</date>');
+        out.push('\t<news_id>' + a(newsId) + '</news_id>');
+        out.push('\t<reporter>' + a(it.author || '') + '</reporter>');
+        out.push('\t<start_time>' + ms(dur) + '</start_time>');
+        out.push('\t<end_time>' + ms(offset) + '</end_time>');
+        out.push('\t<news_gubun>' + (artId ? (({ '리포트': 1, '스팟': 1 })[it.type] || 0) : 3) + '</news_gubun>');
+        out.push('\t<prompt>' + (it.anchor ? '1' : '0') + '</prompt>');
+        out.push('\t<sscount>' + ((it.subtitles || []).length) + '</sscount>');
+        out.push('\t<video1>' + a(it.clip_id || '') + '</video1>\t<video2></video2>\t<video3></video3>');
+        out.push('\t<audio1></audio1>\t<audio2></audio2>\t<audio3></audio3>');
+        out.push('\t<comment>' + a((rd(it) ? '[' + rd(it) + '] ' : '') + (it.note || '')) + '</comment>');
+        out.push('<body><![CDATA[' + cd(body) + '  ' + ']]></body>');
+        out.push('</item>');
+      });
+      out.push('</news> ');
+      return '\ufeff' + out.join('');
     }
     if (fmt === 'xml') {
       const a = t => String(t == null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -731,7 +993,8 @@
         out.push('    <DVE>0</DVE>\r\n');
         out.push(tag('    ', 'SUPER', ''));
         out.push(tag('    ', 'EXT1', it.author || ''));
-        for (let k = 2; k <= 5; k++) out.push(tag('    ', 'EXT' + k, ''));
+        out.push(tag('    ', 'EXT2', rd(it)));
+        for (let k = 3; k <= 5; k++) out.push(tag('    ', 'EXT' + k, ''));
         const clipId = String(it.clip_id || '').trim();
         if (!clipId) {
           out.push('    <CLIPS />\r\n');
@@ -755,7 +1018,7 @@
       `# 생성: ${doc.generated_at}`, '# 순번\t시작\t구분\t제목\t작성자\t길이(초)\t길이\t상태\t비고'];
     doc.items.forEach(it => lines.push([String(it.order).padStart(3, '0'), mmss(it.start_offset), it.type,
       String(it.title || '').replace(/\t/g, ' '), it.author, it.duration_sec, mmss(it.duration_sec), it.status,
-      String(it.note || '').replace(/\t/g, ' ')].join('\t')));
+      String(it.note || '').replace(/\t/g, ' '), rd(it)].join('\t')));
     return lines.join('\r\n') + '\r\n';
   }
 

@@ -1,7 +1,22 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="뉴스 데스크">
-  <rect width="64" height="64" rx="14" fill="#0f1b2d"/>
-  <rect x="12" y="38" width="8" height="14" rx="2" fill="#66b2ff"/>
-  <rect x="24" y="30" width="8" height="22" rx="2" fill="#9fc7ff"/>
-  <rect x="36" y="22" width="8" height="30" rx="2" fill="#ffd27a"/>
-  <rect x="48" y="14" width="6" height="38" rx="2" fill="#ffffff" opacity=".85"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="뉴스 데스크">
+  <defs>
+    <linearGradient id="ndbg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#162A44"/>
+      <stop offset="0.55" stop-color="#0F1E33"/>
+      <stop offset="1" stop-color="#0A1524"/>
+    </linearGradient>
+    <linearGradient id="ndmark" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#D6E0EE"/>
+    </linearGradient>
+    <linearGradient id="ndline" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#4C8DF6"/>
+      <stop offset="1" stop-color="#79B4FF"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="116" fill="url(#ndbg)"/>
+  <rect x="34" y="34" width="444" height="444" rx="94" fill="none" stroke="#FFFFFF" stroke-opacity="0.07" stroke-width="2"/>
+  <path d="M150 160 H196 L316 288 V160 H362 V352 H316 L196 224 V352 H150 Z" fill="url(#ndmark)"/>
+  <circle cx="388" cy="124" r="25" fill="#E23B4E"/>
+  <rect x="150" y="388" width="212" height="11" rx="5.5" fill="url(#ndline)"/>
 </svg>

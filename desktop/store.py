@@ -34,10 +34,32 @@ KST = timezone(timedelta(hours=9))
 ARTICLE_TYPES = ["리포트", "단신", "대담", "스팟", "인터뷰", "영상", "기타"]
 TYPE_BADGE = {"리포트": "R", "단신": "S", "대담": "T", "스팟": "SB", "인터뷰": "I", "영상": "V", "기타": "–"}
 
-# 기사 상태 흐름: 작성중 → 송고 → 데스크 승인/반려
-ARTICLE_STATUS = {"draft": "작성중", "submitted": "송고", "approved": "승인", "rejected": "반려"}
+# 기사 상태 흐름: 작성중 → 데스킹 요청 → 승인 완료/반려
+ARTICLE_STATUS = {"draft": "작성중", "submitted": "데스킹 요청", "approved": "승인 완료", "rejected": "반려"}
 # 큐시트 항목 상태
 ITEM_STATUS = ["대기", "준비", "ON AIR", "완료", "SKIP"]
+# 비기사 아이템(타이틀·CM·단신 등) 구분
+CUSTOM_ITEM_TYPES = ["전타이틀", "후타이틀", "광고", "CM", "오늘의 영상", "주요 단신",
+                     "단신", "타이틀", "기타"]
+# 원클릭 추가 프리셋 — 이름, 기본 길이(초), 아이콘 키
+CUSTOM_PRESETS = [
+    {"type": "전타이틀", "label": "전타이틀", "duration_sec": 5, "icon": "title-in"},
+    {"type": "후타이틀", "label": "후타이틀", "duration_sec": 5, "icon": "title-out"},
+    {"type": "광고", "label": "광고(CM)", "duration_sec": 15, "icon": "ad"},
+    {"type": "오늘의 영상", "label": "오늘의 영상", "duration_sec": 30, "icon": "video-today"},
+    {"type": "주요 단신", "label": "주요 단신", "duration_sec": 30, "icon": "brief"},
+]
+# 진행/읽기 아이콘 — 누가 읽는지(남자·여자 앵커, 투샷, 완제품 VCR, 없음)
+READ_OPTIONS = ["", "male", "female", "both", "vcr"]
+READ_LABELS = {"": "없음", "male": "남자 앵커", "female": "여자 앵커",
+               "both": "남+여 투샷", "vcr": "완제품 VCR"}
+READ_SHORT = {"": "", "male": "남", "female": "여", "both": "투샷", "vcr": "VCR"}
+# 기사 편집 잠금 유지 시간(초) — 화면이 60초마다 다시 잡는다
+LOCK_TTL_SEC = 180
+# 기획 보드 상태
+PLAN_STATUS = ["아이디어", "취재중", "기사화", "보류"]
+PLAN_PRIORITY = ["보통", "중요", "긴급"]
+DISPATCH_STATUS = ["예정", "진행", "완료", "취소"]
 
 # 큐시트 제작진 칸(작성자·아나운서·기술감독·뉴스PD) — 큐시트 JSON 의 "staff"
 STAFF_FIELDS = ("writer", "anchor", "td", "pd")
@@ -51,7 +73,8 @@ DEFAULT_SETTINGS = {
     "updated_at": "",          # 공유 설정(채널 이름·읽기 속도)이 마지막으로 바뀐 시각 — 클라우드 동기화 기준
     "export_dir": "",
     "auto_export": True,
-    "export_formats": ["json", "csv", "xml", "txt", "maxnine"],
+    "export_formats": ["json", "csv", "xml", "txt", "maxnine", "sony"],
+    "sony_body": True,        # 소니 큐시트 XML 의 <body> 에 앵커·본문을 넣을지(원문 규격은 공백)
     "bind_host": "0.0.0.0",
     "port": 8765,
     "admin": None,          # {"hash":..., "salt":..., "updated_at":...}
@@ -195,6 +218,41 @@ def id_from_time(prefix: str) -> str:
     return prefix + datetime.now(KST).strftime("%Y%m%d%H%M%S") + "-" + secrets.token_hex(3)
 
 
+def _clean_subtitles(raw) -> list[str]:
+    """자막/수퍼 — 줄 목록 또는 줄바꿈 문자열. 빈 줄은 버리고 30줄·120자로 자른다."""
+    if isinstance(raw, str):
+        lines = raw.splitlines()
+    elif isinstance(raw, (list, tuple)):
+        lines = [str(x) for x in raw]
+    else:
+        return []
+    out = []
+    for line in lines:
+        text = str(line or "").strip()[:120]
+        if text:
+            out.append(text)
+        if len(out) >= 30:
+            break
+    return out
+
+
+def _clean_embargo(raw) -> str:
+    """보도유예(엠바고) 시각 — 'YYYY-MM-DD HH:MM' / ISO / datetime-local 을 하나로 맞춘다."""
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    norm = text.replace("T", " ").replace("/", "-")[:16]
+    for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S", "%m-%d %H:%M"):
+        try:
+            dt = datetime.strptime(norm if fmt != "%m-%d %H:%M" else norm[:11], fmt)
+        except ValueError:
+            continue
+        if fmt == "%m-%d %H:%M":
+            dt = dt.replace(year=datetime.now(KST).year)
+        return dt.strftime("%Y-%m-%d %H:%M")
+    raise ValidationError("보도유예 시각은 '2026-12-11 18:00' 형식으로 입력해 주세요.")
+
+
 # ---------------------------------------------------------------- 저장소
 class Store:
     def __init__(self, data_dir: str):
@@ -208,9 +266,12 @@ class Store:
         self.branding_path = os.path.join(self.data_dir, "branding.json")
         self.programs_path = os.path.join(self.data_dir, "programs.json")
         self.sync_path = os.path.join(self.data_dir, "_sync.json")
+        self.locks_path = os.path.join(self.data_dir, "locks.json")
+        self.planning_dir = os.path.join(self.data_dir, "planning")
         self.lock = threading.RLock()
         self.on_change = None          # (key: str) -> None   (드라이브 동기화 예약용)
-        for d in (self.data_dir, self.articles_dir, self.cuesheets_dir, self.notices_dir):
+        for d in (self.data_dir, self.articles_dir, self.cuesheets_dir, self.notices_dir,
+                  self.planning_dir):
             os.makedirs(d, exist_ok=True)
         self._settings = self._load_settings()
         self._ensure_users_file()
@@ -261,6 +322,7 @@ class Store:
             "export_dir_set": bool(s.get("export_dir")),
             "auto_export": bool(s.get("auto_export")),
             "export_formats": list(s.get("export_formats") or []),
+            "sony_body": bool(s.get("sony_body", True)),
             "admin_configured": bool(s.get("admin")),
             "demo_mode": bool(s.get("demo_mode")),
             "sync_mode": s.get("sync_mode") or "",
@@ -293,6 +355,8 @@ class Store:
             if "export_formats" in patch:
                 fmts = [f for f in patch["export_formats"] if f in exporters.FORMATS]
                 self._settings["export_formats"] = fmts or ["json"]
+            if "sony_body" in patch:
+                self._settings["sony_body"] = bool(patch["sony_body"])
             if "drive" in patch and isinstance(patch["drive"], dict):
                 for k, v in patch["drive"].items():
                     if k in self._settings["drive"]:
@@ -523,14 +587,81 @@ class Store:
         except StoreError:
             return None
 
+    # ------------------------------------------------------------ 편집 잠금
+    def _load_locks(self) -> dict:
+        data = _read_json(self.locks_path, {})
+        if not isinstance(data, dict) or not isinstance(data.get("locks"), dict):
+            data = {"rev": 1, "updated_at": now_iso(), "locks": {}}
+        return data
+
+    def _fresh_lock(self, entry: dict | None) -> dict | None:
+        """만료(기본 180초)된 잠금은 없는 것으로 본다."""
+        if not isinstance(entry, dict) or not entry.get("user_id"):
+            return None
+        try:
+            at = datetime.fromisoformat(str(entry.get("at") or ""))
+        except ValueError:
+            return None
+        if (datetime.now(KST) - at).total_seconds() > LOCK_TTL_SEC:
+            return None
+        return entry
+
+    def lock_info(self, article_id: str) -> dict | None:
+        return self._fresh_lock(self._load_locks()["locks"].get(article_id))
+
+    def lock_article(self, article_id: str, actor: dict) -> dict:
+        """기사 편집 잠금 — 다른 사람이 잠갔으면 409(누가 편집 중인지 알려 준다)."""
+        with self.lock:
+            self.get_article(article_id)
+            data = self._load_locks()
+            entry = self._fresh_lock(data["locks"].get(article_id))
+            if entry and entry.get("user_id") != actor.get("id"):
+                raise Conflict(f"🔒 {entry.get('name')} 편집 중입니다. 잠금이 풀린 뒤 다시 시도하세요.",
+                               code="locked_by_other")
+            data["locks"][article_id] = {"user_id": actor.get("id", ""), "name": actor.get("name", ""),
+                                         "role": actor.get("role", ""), "at": now_iso()}
+            data["rev"] = int(data.get("rev", 1)) + 1
+            data["updated_at"] = now_iso()
+            _atomic_write(self.locks_path, _dump(data))
+            self._changed("locks.json")
+            return data["locks"][article_id]
+
+    def unlock_article(self, article_id: str, actor: dict) -> None:
+        """잠금 해제 — 잠근 본인 또는 관리자만. 없는 잠금은 조용히 통과."""
+        with self.lock:
+            data = self._load_locks()
+            entry = data["locks"].get(article_id)
+            if not entry:
+                return
+            if actor.get("role") != "admin" and entry.get("user_id") != actor.get("id"):
+                raise PermissionDenied("다른 사람이 잡은 편집 잠금은 데스크만 해제할 수 있습니다.")
+            data["locks"].pop(article_id, None)
+            data["rev"] = int(data.get("rev", 1)) + 1
+            data["updated_at"] = now_iso()
+            _atomic_write(self.locks_path, _dump(data))
+            self._changed("locks.json")
+
+    def _lock_for(self, article_id: str, actor: dict | None = None) -> dict | None:
+        info = self.lock_info(article_id)
+        if not info:
+            return None
+        out = {k: info.get(k) for k in ("user_id", "name", "at")}
+        out["mine"] = bool(actor and info.get("user_id") == actor.get("id"))
+        return out
+
+    def get_article_public(self, article_id: str, actor: dict | None = None) -> dict:
+        doc = self.get_article(article_id)
+        return {**doc, "lock": self._lock_for(article_id, actor)}
+
     def list_articles(self, q: str = "", author: str = "", date: str = "", type_: str = "",
-                      status: str = "", limit: int = 300) -> list[dict]:
+                      status: str = "", limit: int = 300, actor: dict | None = None) -> list[dict]:
         q = (q or "").strip().lower()
         author = (author or "").strip()
         date = (date or "").strip()
         type_ = (type_ or "").strip()
         status = (status or "").strip()
         items = []
+        locks = {aid: self._fresh_lock(e) for aid, e in self._load_locks()["locks"].items()}
         for doc in self._iter_articles():
             if author and author not in (doc.get("author") or ""):
                 continue
@@ -548,12 +679,18 @@ class Store:
                 ]).lower()
                 if not all(tok in hay for tok in q.split()):
                     continue
-            items.append(self._article_summary(doc))
+            summary = self._article_summary(doc, actor)
+            lock = locks.get(doc["id"])
+            if lock:
+                summary["lock"] = {"user_id": lock.get("user_id"), "name": lock.get("name"),
+                                   "at": lock.get("at"),
+                                   "mine": bool(actor and lock.get("user_id") == actor.get("id"))}
+            items.append(summary)
         items.sort(key=lambda d: d.get("updated_at") or "", reverse=True)
         return items[:limit]
 
     @staticmethod
-    def _article_summary(doc: dict) -> dict:
+    def _article_summary(doc: dict, actor: dict | None = None) -> dict:
         status = doc.get("status", "draft")
         return {
             "id": doc["id"], "title": doc.get("title", ""), "type": doc.get("type", ""),
@@ -565,6 +702,9 @@ class Store:
             "created_at": doc.get("created_at"), "rev": doc.get("rev", 1),
             "status": status, "status_label": ARTICLE_STATUS.get(status, status),
             "breaking": bool(doc.get("breaking")), "clip_id": doc.get("clip_id", ""),
+            "embargo_at": doc.get("embargo_at", ""),
+            "subtitle_count": len(doc.get("subtitles") or []),
+            "plan_ref": doc.get("plan_ref", ""),
             "excerpt": (doc.get("body") or "").strip().replace("\n", " ")[:90],
         }
 
@@ -596,11 +736,15 @@ class Store:
         else:
             duration = calc_duration_sec(anchor, body, self.read_cps)
         clip_id = str(payload.get("clip_id") or "").strip()[:80]
+        subtitles = _clean_subtitles(payload.get("subtitles", payload.get("subtitle_text")))
+        embargo = _clean_embargo(payload.get("embargo_at", payload.get("embargo")))
+        memo = str(payload.get("memo") or "").strip()[:500]
         return {
             "title": title, "type": type_, "anchor": anchor, "body": body,
             "keywords": keywords, "air_date": air_date, "clip_id": clip_id,
             "breaking": bool(payload.get("breaking")),
             "duration_sec": duration, "duration_manual": bool(manual),
+            "subtitles": subtitles, "embargo_at": embargo, "memo": memo,
         }
 
     def create_article(self, payload: dict, actor: dict) -> dict:
@@ -614,6 +758,7 @@ class Store:
                 **data,
                 "status": "draft",
                 "review_note": "",
+                "plan_ref": str(payload.get("plan_ref") or "")[:40],
                 "author": actor["name"],
                 "author_id": actor["id"],
                 "created_at": now_iso(),
@@ -633,6 +778,10 @@ class Store:
             if base_rev is not None and int(base_rev) != int(current.get("rev", 1)):
                 raise Conflict("다른 곳에서 먼저 수정되었습니다. 새로고침 후 다시 시도해 주세요.",
                                code="stale_revision")
+            lock = self.lock_info(article_id)
+            if lock and lock.get("user_id") != actor.get("id"):
+                raise Conflict(f"🔒 {lock.get('name')} 편집 중입니다. 잠금이 풀린 뒤 다시 시도하세요.",
+                               code="locked_by_other")
             data = self._clean_article_payload({**current, **payload})
             status = current.get("status", "draft")
             review_note = current.get("review_note", "")
@@ -681,6 +830,7 @@ class Store:
                 self._remove_item_from_cue(r["date"], r.get("news_id") or self.default_program_id(), article_id, actor)
             os.remove(self._article_path(article_id))
             self._add_tombstone(f"articles/art_{article_id}.json", actor)
+        self._drop_lock(article_id)
 
     def submit_article(self, article_id: str, actor: dict) -> dict:
         """기자 → 데스크로 송고."""
@@ -696,6 +846,7 @@ class Store:
                         "rev": int(doc.get("rev", 1)) + 1})
             _atomic_write(self._article_path(article_id), _dump(doc))
             self._changed(f"articles/art_{article_id}.json")
+        self._drop_lock(article_id)
         return doc
 
     def review_article(self, article_id: str, decision: str, note: str, actor: dict) -> dict:
@@ -715,7 +866,21 @@ class Store:
             })
             _atomic_write(self._article_path(article_id), _dump(doc))
             self._changed(f"articles/art_{article_id}.json")
+        self._drop_lock(article_id)
         return doc
+
+    def _drop_lock(self, article_id: str) -> None:
+        """송고·승인·삭제처럼 편집이 끝나면 잠금을 거둔다(실패해도 본 작업을 막지 않음)."""
+        try:
+            data = self._load_locks()
+            if article_id in data["locks"]:
+                data["locks"].pop(article_id, None)
+                data["rev"] = int(data.get("rev", 1)) + 1
+                data["updated_at"] = now_iso()
+                _atomic_write(self.locks_path, _dump(data))
+                self._changed("locks.json")
+        except Exception:
+            pass
 
     # ------------------------------------------------------------ 뉴스 프로그램
     DEFAULT_PROGRAMS = [
@@ -877,6 +1042,8 @@ class Store:
                 "count": len(doc.get("items", [])),
                 "total_duration_sec": doc.get("total_duration_sec", 0),
                 "total_duration_text": mmss(doc.get("total_duration_sec", 0)),
+                "finalized": bool(doc.get("finalized")),
+                "subtitle_count": doc.get("subtitle_count", 0),
                 "target_sec": doc.get("target_sec", 0), "updated_at": doc.get("updated_at"),
                 "staff": doc.get("staff") or normalize_staff(doc),
             })
@@ -886,14 +1053,25 @@ class Store:
     def _normalize_cue(self, doc: dict) -> dict:
         items = []
         total = 0
+        used = 0
         for idx, it in enumerate(doc.get("items") or []):
             it = dict(it)
             it["id"] = it.get("id") or "it_" + secrets.token_hex(4)
             it["order"] = idx + 1
             it["status"] = it.get("status") if it.get("status") in ITEM_STATUS else "대기"
             it["type"] = it.get("type") or ""
-            it["badge"] = badge_for_type(it.get("type", ""))
+            it["article_id"] = str(it.get("article_id") or "")
+            it["custom"] = not it["article_id"]
+            it["read"] = it.get("read") if it.get("read") in READ_OPTIONS else ""
+            it["read_label"] = READ_LABELS[it["read"]]
+            it["read_short"] = READ_SHORT[it["read"]]
+            it["badge"] = "–" if it["custom"] else badge_for_type(it.get("type", ""))
             it["breaking"] = bool(it.get("breaking"))
+            it["subtitles"] = _clean_subtitles(it.get("subtitles")) if not it["custom"] else []
+            it["subtitle_count"] = len(it["subtitles"])
+            it["embargo_at"] = str(it.get("embargo_at") or "")
+            it["clip_id"] = str(it.get("clip_id") or "")
+            it["note"] = str(it.get("note") or "")[:300]
             try:
                 it["duration_sec"] = int(it.get("duration_sec") or 0)
             except (TypeError, ValueError):
@@ -902,10 +1080,20 @@ class Store:
             it["start_offset"] = total
             it["start_text"] = mmss(total)
             total += it["duration_sec"]
+            if it["status"] != "SKIP":
+                used += it["duration_sec"]
             items.append(it)
         doc["items"] = items
         doc["total_duration_sec"] = total
         doc["total_duration_text"] = mmss(total)
+        doc["used_duration_sec"] = used
+        doc["used_duration_text"] = mmss(used)
+        doc["article_count"] = sum(1 for it in items if not it["custom"])
+        doc["custom_count"] = sum(1 for it in items if it["custom"])
+        doc["subtitle_count"] = sum(it["subtitle_count"] for it in items)
+        doc["finalized"] = bool(doc.get("finalized"))
+        doc["finalized_at"] = str(doc.get("finalized_at") or "")
+        doc["finalized_by"] = str(doc.get("finalized_by") or "")
         try:
             doc["target_sec"] = max(0, int(doc.get("target_sec") or 0))
         except (TypeError, ValueError):
@@ -948,6 +1136,36 @@ class Store:
             "breaking": bool(base.get("breaking") if "breaking" in base else art.get("breaking")),
             "clip_id": art.get("clip_id", ""),
             "note": str(base.get("note", ""))[:300],
+            "subtitles": _clean_subtitles(art.get("subtitles")),
+            "embargo_at": str(art.get("embargo_at") or ""),
+            "read": base.get("read") if base.get("read") in READ_OPTIONS else "",
+        }
+
+    def _cue_custom_item(self, raw: dict, base: dict | None = None) -> dict:
+        """비기사 아이템(타이틀·CM·단신·기타) — 기사 없이 제목·길이만으로 편성한다."""
+        base = base or {}
+        type_ = str(raw.get("type") or base.get("type") or "타이틀").strip()
+        if type_ not in CUSTOM_ITEM_TYPES:
+            type_ = "기타"
+        title = str(raw.get("title") or base.get("title") or "").strip()[:120]
+        if not title:
+            raise ValidationError("비기사 항목은 제목을 입력해 주세요.")
+        try:
+            duration = max(0, int(raw.get("duration_sec") if raw.get("duration_sec") not in (None, "")
+                                else base.get("duration_sec") or 0))
+        except (TypeError, ValueError):
+            duration = 0
+        return {
+            "id": base.get("id") or "it_" + secrets.token_hex(4),
+            "article_id": "", "title": title, "type": type_, "badge": "–",
+            "author": str(raw.get("author") or base.get("author") or "")[:40],
+            "duration_sec": duration,
+            "status": (raw.get("status") if raw.get("status") in ITEM_STATUS else base.get("status")) or "대기",
+            "breaking": bool(raw.get("breaking", base.get("breaking"))),
+            "clip_id": str(raw.get("clip_id") or base.get("clip_id") or "")[:80],
+            "note": str(raw.get("note") or base.get("note") or "")[:300],
+            "subtitles": [], "embargo_at": "",
+            "read": (raw.get("read") if raw.get("read") in READ_OPTIONS else base.get("read")) or "",
         }
 
     def save_cuesheet(self, date: str, news_id: str | None, payload: dict, actor: dict) -> dict:
@@ -970,10 +1188,21 @@ class Store:
                     article_id = str(raw.get("article_id") or "").strip()
                     art = self.find_article_or_none(article_id) if article_id else None
                     if not art:
+                        # 기사가 없는 항목 — 비기사 아이템(타이틀·CM·단신)일 때만 편성한다
+                        if not article_id:
+                            if not str(raw.get("title") or "").strip():
+                                raise ValidationError("비기사 항목은 제목을 입력해 주세요.")
+                            base = old_by_id.get(raw.get("id")) or {}
+                            merged = dict(base)
+                            for k in ("title", "type", "duration_sec", "status", "note",
+                                      "breaking", "author", "clip_id", "read"):
+                                if k in raw:
+                                    merged[k] = raw[k]
+                            items.append(self._cue_custom_item(merged, base))
                         continue  # 이미 지워진 기사는 조용히 제외
                     base = old_by_id.get(raw.get("id")) or old_by_article.get(article_id) or {}
                     merged = dict(base)
-                    for k in ("status", "note", "breaking"):
+                    for k in ("status", "note", "breaking", "read"):
                         if k in raw:
                             merged[k] = raw[k]
                     if raw.get("duration_sec") not in (None, ""):
@@ -1071,6 +1300,22 @@ class Store:
                 raise NotFound("큐시트 항목을 찾을 수 없습니다.")
             return self._write_cue(doc, actor)
 
+    def set_item_read(self, date: str, news_id: str | None, item_id: str, read: str, actor: dict) -> dict:
+        """행별 진행/읽기 아이콘 — 남자·여자 앵커, 투샷, 완제품(VCR), 없음."""
+        if read not in READ_OPTIONS:
+            raise ValidationError("읽기 아이콘은 " + "/".join(k or "없음" for k in READ_OPTIONS) + " 중 하나입니다.")
+        with self.lock:
+            doc = self.get_cuesheet(date, news_id, create=True)
+            self._cue_writable(doc, actor)
+            found = False
+            for it in doc["items"]:
+                if it["id"] == item_id:
+                    it["read"] = read
+                    found = True
+            if not found:
+                raise NotFound("큐시트 항목을 찾을 수 없습니다.")
+            return self._write_cue(doc, actor)
+
     def toggle_item_breaking(self, date: str, news_id: str | None, item_id: str, actor: dict) -> dict:
         with self.lock:
             doc = self.get_cuesheet(date, news_id, create=True)
@@ -1109,6 +1354,27 @@ class Store:
             doc["locked"] = True
             return self._write_cue(doc, actor)
 
+    def complete_cuesheet(self, date: str, news_id: str | None, actor: dict) -> dict:
+        """방송 완료 확정 — 구형 큐시트의 CUM_DELFLAG=5 에 해당한다(편성은 그대로 둔다)."""
+        with self.lock:
+            doc = self.get_cuesheet(date, news_id, create=True)
+            self._require_admin(actor)
+            if not doc["items"]:
+                raise ValidationError("기사가 없는 빈 큐시트는 방송 완료로 확정할 수 없습니다.")
+            doc["finalized"] = True
+            doc["finalized_at"] = now_iso()
+            doc["finalized_by"] = actor.get("name", "")
+            return self._write_cue(doc, actor)
+
+    def cancel_complete_cuesheet(self, date: str, news_id: str | None, actor: dict) -> dict:
+        with self.lock:
+            doc = self.get_cuesheet(date, news_id, create=True)
+            self._require_admin(actor)
+            doc["finalized"] = False
+            doc["finalized_at"] = ""
+            doc["finalized_by"] = ""
+            return self._write_cue(doc, actor)
+
     def unlock_cuesheet(self, date: str, news_id: str | None, actor: dict) -> dict:
         with self.lock:
             doc = self.get_cuesheet(date, news_id, create=True)
@@ -1123,6 +1389,8 @@ class Store:
             self._require_admin(actor)
             if doc.get("locked") or doc.get("status") == "confirmed":
                 raise Locked("확정된 큐시트는 삭제할 수 없습니다. 먼저 잠금을 해제하세요.")
+            if doc.get("finalized"):
+                raise Locked("방송 완료로 확정된 큐시트는 삭제할 수 없습니다. 먼저 [확정 취소]하세요.")
             os.remove(self._cue_path(date, news_id))
             self._add_tombstone(f"cuesheets/cue_{parse_date(date)}_{doc['news_id']}.json", actor)
 
@@ -1137,13 +1405,18 @@ class Store:
                 "order": it["order"], "item_id": it["id"], "article_id": it["article_id"],
                 "title": art.get("title") or it.get("title", ""),
                 "type": art.get("type") or it.get("type", ""),
-                "badge": badge_for_type(art.get("type") or it.get("type", "")),
+                "badge": "–" if it.get("custom") else badge_for_type(art.get("type") or it.get("type", "")),
                 "author": art.get("author") or it.get("author", ""),
                 "duration_sec": it["duration_sec"], "duration_text": mmss(it["duration_sec"]),
                 "start_offset": offset, "start_text": mmss(offset), "status": it["status"],
                 "breaking": bool(it.get("breaking")),
                 "clip_id": art.get("clip_id") or it.get("clip_id", ""),
                 "note": it.get("note", ""),
+                "custom": bool(it.get("custom")),
+                "read": it.get("read", ""), "read_label": it.get("read_label", ""),
+                "read_short": it.get("read_short", ""),
+                "subtitles": it.get("subtitles") or [],
+                "embargo_at": it.get("embargo_at", ""),
                 "anchor": art.get("anchor", ""), "body": art.get("body", ""),
             })
             offset += it["duration_sec"]
@@ -1156,6 +1429,14 @@ class Store:
             "staff": cue.get("staff") or normalize_staff(cue),
             "locked": cue.get("locked"), "channel": self._settings["channel_title"],
             "total_duration_sec": offset, "total_duration_text": mmss(offset),
+            "used_duration_sec": cue.get("used_duration_sec", offset),
+            "used_duration_text": cue.get("used_duration_text", mmss(offset)),
+            "article_count": cue.get("article_count", 0),
+            "custom_count": cue.get("custom_count", 0),
+            "subtitle_count": cue.get("subtitle_count", 0),
+            "finalized": bool(cue.get("finalized")),
+            "finalized_at": cue.get("finalized_at", ""),
+            "finalized_by": cue.get("finalized_by", ""),
             "target_sec": cue.get("target_sec", 0), "target_text": cue.get("target_text", ""),
             "diff_sec": cue.get("diff_sec"), "diff_text": cue.get("diff_text", ""),
             "diff_state": cue.get("diff_state", "none"),
@@ -1175,7 +1456,15 @@ class Store:
             "board": script.get("board", 90),
             "status": script["status"],
             "locked": script["locked"],
+            "finalized": script.get("finalized", False),
+            "finalized_at": script.get("finalized_at", ""),
+            "finalized_by": script.get("finalized_by", ""),
             "total_duration_sec": script["total_duration_sec"],
+            "used_duration_sec": script["used_duration_sec"],
+            "article_count": script["article_count"],
+            "custom_count": script["custom_count"],
+            "subtitle_count": script["subtitle_count"],
+            "sony_body": bool(self._settings.get("sony_body", True)),
             "target_sec": script["target_sec"],
             "diff_sec": script["diff_sec"],
             "generated_at": now_iso(),
@@ -1337,6 +1626,190 @@ class Store:
                 pass
             self._changed("branding.json")
 
+    # ------------------------------------------------------------ 기획 보드·취재 배차
+    def _plan_path(self, date: str) -> str:
+        return os.path.join(self.planning_dir, f"pla_{parse_date(date)}.json")
+
+    def _blank_plan(self, date: str) -> dict:
+        return {"date": date, "issues": [], "dispatch": [], "note": "",
+                "created_at": now_iso(), "updated_at": now_iso(), "updated_by": "", "rev": 1}
+
+    def _normalize_plan(self, doc: dict) -> dict:
+        doc["date"] = parse_date(str(doc.get("date") or ""))
+        doc["id"] = doc["date"]   # 동기화(nd_plans)에서 날짜가 행 ID
+        issues = []
+        for idx, it in enumerate(doc.get("issues") or []):
+            if not isinstance(it, dict):
+                continue
+            issues.append({
+                "id": str(it.get("id") or "is_" + secrets.token_hex(4)),
+                "order": idx + 1,
+                "title": str(it.get("title") or "")[:160],
+                "note": str(it.get("note") or "")[:600],
+                "reporter": str(it.get("reporter") or "")[:40],
+                "priority": it.get("priority") if it.get("priority") in PLAN_PRIORITY else "보통",
+                "status": it.get("status") if it.get("status") in PLAN_STATUS else "아이디어",
+                "article_id": str(it.get("article_id") or ""),
+                "author_id": str(it.get("author_id") or ""),
+                "created_at": it.get("created_at") or now_iso(),
+                "updated_at": it.get("updated_at") or it.get("created_at") or now_iso(),
+            })
+        dispatch = []
+        for idx, it in enumerate(doc.get("dispatch") or []):
+            if not isinstance(it, dict):
+                continue
+            dispatch.append({
+                "id": str(it.get("id") or "dp_" + secrets.token_hex(4)),
+                "order": idx + 1,
+                "time": str(it.get("time") or "")[:5],
+                "reporter": str(it.get("reporter") or "")[:40],
+                "vehicle": str(it.get("vehicle") or "")[:40],
+                "destination": str(it.get("destination") or "")[:120],
+                "purpose": str(it.get("purpose") or "")[:200],
+                "status": it.get("status") if it.get("status") in DISPATCH_STATUS else "예정",
+                "note": str(it.get("note") or "")[:200],
+            })
+        dispatch.sort(key=lambda d: (d["time"] or "99:99", d["order"]))
+        doc["issues"] = issues
+        doc["dispatch"] = dispatch
+        doc["note"] = str(doc.get("note") or "")[:600]
+        doc["issue_count"] = len(issues)
+        doc["dispatch_count"] = len(dispatch)
+        doc["planned_count"] = sum(1 for it in issues if it["article_id"])
+        return doc
+
+    def get_plan(self, date: str, create: bool = True) -> dict:
+        date = parse_date(date)
+        doc = _read_json(self._plan_path(date), None)
+        if isinstance(doc, dict):
+            return self._normalize_plan(doc)
+        if not create:
+            raise NotFound("해당 날짜의 기획 보드가 없습니다.")
+        return self._normalize_plan(self._blank_plan(date))
+
+    def _write_plan(self, doc: dict, actor: dict) -> dict:
+        doc["updated_at"] = now_iso()
+        doc["updated_by"] = actor.get("name", "")
+        doc["rev"] = int(doc.get("rev", 1)) + 1
+        doc = self._normalize_plan(doc)
+        _atomic_write(self._plan_path(doc["date"]), _dump(doc))
+        self._changed(f"planning/pla_{doc['date']}.json")
+        return doc
+
+    def add_issue(self, date: str, payload: dict, actor: dict) -> dict:
+        title = str(payload.get("title") or "").strip()
+        if not title:
+            raise ValidationError("기획 아이템 제목을 입력해 주세요.")
+        with self.lock:
+            doc = self.get_plan(date, create=True)
+            issue = {
+                "id": "is_" + secrets.token_hex(4), "title": title[:160],
+                "note": str(payload.get("note") or ""),
+                "reporter": str(payload.get("reporter") or actor.get("name", ""))[:40],
+                "priority": payload.get("priority") or "보통",
+                "status": payload.get("status") if payload.get("status") in PLAN_STATUS else "아이디어",
+                "article_id": "", "author_id": actor.get("id", ""),
+                "created_at": now_iso(), "updated_at": now_iso(),
+            }
+            doc["issues"].append(issue)
+            return self._write_plan(doc, actor)
+
+    def update_issue(self, date: str, issue_id: str, patch: dict, actor: dict) -> dict:
+        with self.lock:
+            doc = self.get_plan(date, create=True)
+            for it in doc["issues"]:
+                if it["id"] != issue_id:
+                    continue
+                if actor.get("role") != "admin" and it.get("author_id") != actor.get("id"):
+                    raise PermissionDenied("본인이 올린 기획 아이템만 고칠 수 있습니다.")
+                for key, limit in (("title", 160), ("note", 600), ("reporter", 40)):
+                    if key in patch:
+                        it[key] = str(patch.get(key) or "")[:limit]
+                if patch.get("priority") in PLAN_PRIORITY:
+                    it["priority"] = patch["priority"]
+                if patch.get("status") in PLAN_STATUS:
+                    it["status"] = patch["status"]
+                if not it["title"].strip():
+                    raise ValidationError("기획 아이템 제목을 비울 수 없습니다.")
+                it["updated_at"] = now_iso()
+                return self._write_plan(doc, actor)
+            raise NotFound("기획 아이템을 찾을 수 없습니다.")
+
+    def delete_issue(self, date: str, issue_id: str, actor: dict) -> dict:
+        with self.lock:
+            doc = self.get_plan(date, create=True)
+            target = next((it for it in doc["issues"] if it["id"] == issue_id), None)
+            if not target:
+                raise NotFound("기획 아이템을 찾을 수 없습니다.")
+            if actor.get("role") != "admin" and target.get("author_id") != actor.get("id"):
+                raise PermissionDenied("본인이 올린 기획 아이템만 지울 수 있습니다.")
+            doc["issues"] = [it for it in doc["issues"] if it["id"] != issue_id]
+            return self._write_plan(doc, actor)
+
+    def issue_to_article(self, date: str, issue_id: str, actor: dict) -> dict:
+        """기획 카드 → 기사 원클릭 전환. 같은 카드에서 두 번 만들지 않는다."""
+        with self.lock:
+            doc = self.get_plan(date, create=True)
+            issue = next((it for it in doc["issues"] if it["id"] == issue_id), None)
+            if not issue:
+                raise NotFound("기획 아이템을 찾을 수 없습니다.")
+            if issue.get("article_id"):
+                existing = self.find_article_or_none(issue["article_id"])
+                if existing:
+                    raise Conflict("이미 기사로 전환한 아이템입니다.", code="already_converted")
+            article = self.create_article({
+                "title": issue["title"], "type": "리포트", "air_date": doc["date"],
+                "keywords": ["기획"], "memo": issue.get("note") or "",
+                "anchor": "", "body": "",
+            }, actor)
+            issue["article_id"] = article["id"]
+            issue["status"] = "기사화"
+            issue["updated_at"] = now_iso()
+            self._write_plan(doc, actor)
+            return {"article": article, "plan": self.get_plan(date, create=False)}
+
+    def add_dispatch(self, date: str, payload: dict, actor: dict) -> dict:
+        self._require_admin(actor)
+        with self.lock:
+            doc = self.get_plan(date, create=True)
+            doc["dispatch"].append({
+                "id": "dp_" + secrets.token_hex(4),
+                "time": str(payload.get("time") or ""),
+                "reporter": str(payload.get("reporter") or ""),
+                "vehicle": str(payload.get("vehicle") or ""),
+                "destination": str(payload.get("destination") or ""),
+                "purpose": str(payload.get("purpose") or ""),
+                "status": payload.get("status") or "예정",
+                "note": str(payload.get("note") or ""),
+            })
+            return self._write_plan(doc, actor)
+
+    def update_dispatch(self, date: str, dispatch_id: str, patch: dict, actor: dict) -> dict:
+        self._require_admin(actor)
+        with self.lock:
+            doc = self.get_plan(date, create=True)
+            for it in doc["dispatch"]:
+                if it["id"] != dispatch_id:
+                    continue
+                for key, limit in (("time", 5), ("reporter", 40), ("vehicle", 40),
+                                   ("destination", 120), ("purpose", 200), ("note", 200)):
+                    if key in patch:
+                        it[key] = str(patch.get(key) or "")[:limit]
+                if patch.get("status") in DISPATCH_STATUS:
+                    it["status"] = patch["status"]
+                return self._write_plan(doc, actor)
+            raise NotFound("배차 항목을 찾을 수 없습니다.")
+
+    def delete_dispatch(self, date: str, dispatch_id: str, actor: dict) -> dict:
+        self._require_admin(actor)
+        with self.lock:
+            doc = self.get_plan(date, create=True)
+            before = len(doc["dispatch"])
+            doc["dispatch"] = [it for it in doc["dispatch"] if it["id"] != dispatch_id]
+            if len(doc["dispatch"]) == before:
+                raise NotFound("배차 항목을 찾을 수 없습니다.")
+            return self._write_plan(doc, actor)
+
     # ------------------------------------------------------------ 삭제 기록(동기화)
     def _load_tombstones(self) -> dict:
         data = _read_json(self.deleted_path, {})
@@ -1372,10 +1845,11 @@ class Store:
 
     # ------------------------------------------------------------ 동기화용 파일 목록
     def sync_keys(self) -> list[str]:
-        keys = ["users.json", "deleted.json", "branding.json", "programs.json"]
+        keys = ["users.json", "deleted.json", "branding.json", "programs.json", "locks.json"]
         for folder, prefix in ((self.articles_dir, "articles/art_"),
                                (self.cuesheets_dir, "cuesheets/cue_"),
-                               (self.notices_dir, "notices/notice_")):
+                               (self.notices_dir, "notices/notice_"),
+                               (self.planning_dir, "planning/pla_")):
             try:
                 for name in os.listdir(folder):
                     if name.startswith(prefix.split("/")[1]) and name.endswith(".json"):
@@ -1441,5 +1915,6 @@ class Store:
             "articles": len(self._iter_articles()),
             "cuesheets": len(self.list_cuesheets(limit=10000)),
             "notices": len(self._iter_notices()),
+            "plans": len([n for n in os.listdir(self.planning_dir) if n.endswith(".json")]) if os.path.isdir(self.planning_dir) else 0,
             "users": len(self.list_users(include_admin=True)),
         }

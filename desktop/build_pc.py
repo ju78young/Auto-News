@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """포터블 실행 패키지 빌드 (Windows, 설치 불필요).
 
-  python3 desktop/build_pc.py --version 1.1.1
-  python3 desktop/build_pc.py --version 1.1.1 --brand-logo logo.png --personal
+  python3 desktop/build_pc.py --version 1.2.0
+  python3 desktop/build_pc.py --version 1.2.0 --brand-logo logo.png --personal
 
 만들어지는 것:
   dist/NewsDesk_Portable_v<버전>.zip
@@ -169,7 +169,7 @@ def verify_runtime(runtime: str) -> None:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="뉴스 데스크 포터블 패키지 빌드")
-    ap.add_argument("--version", default="1.1.1")
+    ap.add_argument("--version", default="1.2.0")
     ap.add_argument("--out", default=os.path.join(ROOT, "dist"))
     ap.add_argument("--brand-logo", default="")
     ap.add_argument("--brand-label", default="")

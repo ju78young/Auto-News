@@ -79,6 +79,8 @@ def seed(api):
         st, b = api.call("/api/articles", "POST", {
             "title": title, "type": type_, "anchor": anchor, "body": body,
             "keywords": title.split()[0], "clip_id": clip, "air_date": today_str(),
+            "subtitles": (title + "\n부산 지역 소식") if type_ == "리포트" else "",
+            "embargo": (today_str() + " 18:00") if "태풍" in title else "",
         }, tok)
         ids.append(b["article"]["id"])
         if type_ != "스팟":
@@ -217,6 +219,52 @@ def main():
                 dp.screenshot(path=os.path.join(SHOTS, "11_desktop_articles_desk.png"))
             step("PC: 기사 목록·필터", desktop_article_list)
 
+            def desktop_editor_v120():
+                dp.locator(".acard").first.click()
+                expect(dp.locator("#editor")).to_be_visible()
+                expect(dp.locator("#ed-flow")).to_contain_text("데스킹 요청")
+                expect(dp.locator("#ed-subtitles")).to_be_visible()
+                dp.fill("#ed-subtitles", "첫 번째 자막\n두 번째 자막")
+                expect(dp.locator("#ed-subcount")).to_contain_text("2줄")
+                dp.click("#ed-apply-time")
+                dp.wait_for_timeout(300)
+                assert "00:" in dp.locator("#ed-duration").inner_text()
+                dp.screenshot(path=os.path.join(SHOTS, "22_desktop_editor_v120.png"))
+                dp.click("#ed-close")
+                dp.wait_for_timeout(300)
+            step("PC: 기사 편집(자막·예상시간·흐름)", desktop_editor_v120)
+
+            def desktop_planning():
+                dp.click('#mainnav button[data-view="planning"]')
+                expect(dp.locator("#view-planning")).to_be_visible()
+                dp.fill("#plan-title", "연말 소비 트렌드")
+                dp.fill("#plan-reporter", "김기자")
+                dp.select_option("#plan-priority", "중요")
+                dp.fill("#plan-note", "시장 상인 인터뷰")
+                dp.click("#plan-add-form button[type=submit]")
+                dp.wait_for_timeout(600)
+                expect(dp.locator("#plan-board .pcard").first.locator('input[data-pact="title"]')).to_have_value("연말 소비 트렌드")
+                dp.screenshot(path=os.path.join(SHOTS, "23_desktop_planning.png"))
+                # 기사로 전환 → 편집 화면
+                dp.locator("#plan-board .pcard").first.locator('[data-pact="convert"]').click()
+                dp.wait_for_timeout(900)
+                expect(dp.locator("#editor")).to_be_visible()
+                expect(dp.locator("#ed-title")).to_have_value("연말 소비 트렌드")
+                dp.click("#ed-close")
+                dp.wait_for_timeout(400)
+                expect(dp.locator("#plan-board .pcard").first).to_contain_text("기사화")
+                # 취재 배차
+                dp.fill("#dp-time", "09:30")
+                dp.fill("#dp-reporter", "김기자")
+                dp.fill("#dp-vehicle", "1호차")
+                dp.fill("#dp-destination", "부산시청")
+                dp.fill("#dp-purpose", "버스 정책 브리핑")
+                dp.click("#dispatch-add-form button[type=submit]")
+                dp.wait_for_timeout(600)
+                expect(dp.locator("#dispatch-table input[value='부산시청']")).to_have_count(1)
+                dp.screenshot(path=os.path.join(SHOTS, "24_desktop_dispatch.png"), full_page=True)
+            step("PC: 기획 보드·배차·기사 전환", desktop_planning)
+
             def desktop_cuesheet_build():
                 dp.click('#mainnav button[data-view="cuesheet"]')
                 expect(dp.locator("#rundown-list")).to_be_visible()
@@ -256,6 +304,68 @@ def main():
                 # 요약에 누적/목표/여유 표시
                 expect(dp.locator("#cue-summary")).to_contain_text("여유")
             step("PC: 큐시트 편성(담기·이동·ON AIR·속보)", desktop_cuesheet_build)
+
+            def desktop_cue_read_presets():
+                dp.locator("#rundown-list .ritem").first.locator('select[data-act="read"]').select_option("male")
+                dp.wait_for_timeout(600)
+                expect(dp.locator("#rundown-list .ritem").first.locator(".readpick.r-male")).to_be_visible()
+                dp.locator("#rundown-list .ritem").nth(1).locator('select[data-act="read"]').select_option("vcr")
+                dp.wait_for_timeout(600)
+                expect(dp.locator("#rundown-list .ritem").nth(1).locator(".readpick.r-vcr")).to_be_visible()
+                # 비기사 프리셋 — 전타이틀(5초) 원클릭
+                dp.click("#cue-add-custom")
+                expect(dp.locator("#cue-preset-pop")).to_be_visible()
+                dp.click('#cue-preset-pop button[data-preset="전타이틀"]')
+                dp.wait_for_timeout(700)
+                expect(dp.locator("#rundown-list .kind.k-전타이틀")).to_have_count(1)
+                dp.screenshot(path=os.path.join(SHOTS, "12a_desktop_read_presets.png"))
+            step("PC: 진행 아이콘(남/여/투샷/VCR)·비기사 프리셋", desktop_cue_read_presets)
+
+            def desktop_cue_custom():
+                dp.click("#cue-add-custom")
+                dp.click('#cue-preset-pop button[data-preset="__custom"]')
+                expect(dp.locator("#custom-sheet")).to_be_visible()
+                dp.select_option("#cs-custom-type", "CM")
+                dp.fill("#cs-custom-title", "CM 15초")
+                dp.fill("#cs-custom-dur", "00:15")
+                dp.click("#cs-custom-add")
+                dp.wait_for_timeout(600)
+                expect(dp.locator("#rundown-list .ritem.custom").last).to_contain_text("CM 15초")
+                expect(dp.locator("#cue-summary")).to_contain_text("실방송")
+            step("PC: 비기사 항목(CM) 편성", desktop_cue_custom)
+
+            def desktop_export_sony():
+                dp.click("#cue-export-menu")
+                with dp.expect_download() as dl:
+                    dp.click('#cue-export-pop button[data-export="sony"]')
+                name = dl.value.suggested_filename
+                assert name.endswith("_cuesheet.xml"), name
+                assert name.startswith(today_str().replace("-", "")), name
+                raw = open(dl.value.path(), "rb").read()
+                assert raw.startswith(b"\xef\xbb\xbf<?xml version=\"1.0\" encoding=\"utf-8\"?>"), raw[:40]
+                text = raw.decode("utf-8-sig")
+                assert "\t<news>" in text and text.endswith("</news> "), text[-40:]
+                assert "<updatetime>" in text
+                assert "<sscount>2</sscount>" in text, text[:600]
+                assert "<comment>[남자앵커]" in text, text[:900]
+                assert "<news_gubun>3</news_gubun>" in text   # CM = 비기사
+                assert "<start_time>" in text and "<end_time>" in text
+                assert "<body><![CDATA[" in text
+                dp.wait_for_timeout(200)
+            step("PC: 소니 큐시트 XML 내보내기", desktop_export_sony)
+
+            def desktop_complete():
+                dp.click("#cue-complete")
+                expect(dp.locator("#modal")).to_be_visible()
+                dp.click("#modal-ok")
+                dp.wait_for_timeout(700)
+                expect(dp.locator("#cue-status")).to_contain_text("방송 완료")
+                assert dp.locator("#cue-complete-cancel").is_visible()
+                dp.screenshot(path=os.path.join(SHOTS, "13a_desktop_aired.png"))
+                dp.click("#cue-complete-cancel")
+                dp.wait_for_timeout(600)
+                expect(dp.locator("#cue-status")).to_contain_text("작성중")
+            step("PC: 방송 완료 확정·취소", desktop_complete)
 
             def desktop_export_csv():
                 dp.click("#cue-export-menu")
@@ -308,6 +418,8 @@ def main():
                 expect(pg.locator("table")).to_be_visible()
                 expect(pg.locator(".head h1")).to_contain_text("뉴스투데이")
                 expect(pg.locator(".head .sub.staff")).to_contain_text("기술감독(TD) 박기술")
+                assert pg.locator("table .rbadge").count() >= 1
+                assert pg.locator("table .kindbadge").count() >= 1
                 pg.screenshot(path=os.path.join(SHOTS, "14_print.png"), full_page=True)
                 pg.close()
             step("PC: 인쇄(PDF) 보기", desktop_print)

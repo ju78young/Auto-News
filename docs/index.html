@@ -11,14 +11,54 @@
 </head>
 <body>
 
+<!-- ───────────── 아이콘(인라인 SVG) — 외부 아이콘 폰트·CDN 없이 동작 -->
+<svg id="icons" aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden">
+  <symbol id="i-articles" viewBox="0 0 24 24"><path d="M7 3.5h7.2L19 8.3V20a.8.8 0 0 1-.8.8H7a.8.8 0 0 1-.8-.8V4.3A.8.8 0 0 1 7 3.5Z"/><path d="M14 3.5v5h5M9.6 12.2h6M9.6 15.6h4.2"/></symbol>
+  <symbol id="i-cuesheet" viewBox="0 0 24 24"><path d="M4.2 6.4h15.6M4.2 12h15.6M4.2 17.6h15.6"/><path d="M2.6 6.4h.01M2.6 12h.01M2.6 17.6h.01"/></symbol>
+  <symbol id="i-plan" viewBox="0 0 24 24"><rect x="3.4" y="5.2" width="17.2" height="15.4" rx="2"/><path d="M3.4 10h17.2M8.2 3.2v4M15.8 3.2v4M7.6 14.2h3M13.4 14.2h3M7.6 17.4h3"/></symbol>
+  <symbol id="i-notice" viewBox="0 0 24 24"><path d="M4 10.2v3.6a1.4 1.4 0 0 0 1.4 1.4H7l4.6 3.6V5.2L7 8.8H5.4A1.4 1.4 0 0 0 4 10.2Z"/><path d="M15.2 8.6a4.6 4.6 0 0 1 0 6.8M18 6.2a8 8 0 0 1 0 11.6"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h9M17.4 7H20M4 12h3.4M11.8 12H20M4 17h7.4M15.4 17H20"/><circle cx="15.2" cy="7" r="2.2"/><circle cx="9.6" cy="12" r="2.2"/><circle cx="13.2" cy="17" r="2.2"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.6" width="14" height="10.2" rx="2"/><path d="M8.2 10.6V8a3.8 3.8 0 0 1 7.6 0v2.6"/></symbol>
+  <symbol id="i-unlock" viewBox="0 0 24 24"><rect x="5" y="10.6" width="14" height="10.2" rx="2"/><path d="M8.2 10.6V8a3.8 3.8 0 0 1 7.3-1.2"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.2"/><path d="M12 7.4V12l3 1.8"/></symbol>
+  <symbol id="i-cc" viewBox="0 0 24 24"><rect x="3.2" y="6" width="17.6" height="12" rx="2"/><path d="M10.4 10.2a2.2 2.2 0 1 0 0 3.6M17 10.2a2.2 2.2 0 1 0 0 3.6"/></symbol>
+  <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13.2 2.6 5 13.4h5.2l-.6 8 8.4-11h-5.2l.4-7.8Z"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5M6.4 10.6 12 5l5.6 5.6"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v14M17.6 13.4 12 19l-5.6-5.6"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6.4 6.4l11.2 11.2M17.6 6.4 6.4 17.6"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-print" viewBox="0 0 24 24"><path d="M7 8.6V4h10v4.6M6.4 17.4H5a1.4 1.4 0 0 1-1.4-1.4v-5.2A1.4 1.4 0 0 1 5 9.4h14a1.4 1.4 0 0 1 1.4 1.4V16a1.4 1.4 0 0 1-1.4 1.4h-1.4"/><rect x="7" y="13.6" width="10" height="6.6" rx="1"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3.6v11M7.6 10.6 12 15l4.4-4.4M4.4 19.4h15.2"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.6 10 17.4 19.4 6.8"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.4 18.6 12 8 18.6V5.4Z"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.4"/><path d="M15.8 15.8 20.4 20.4"/></symbol>
+  <symbol id="i-car" viewBox="0 0 24 24"><path d="M4.4 16.2v-3.4l1.8-4.4a1.6 1.6 0 0 1 1.5-1h8.6a1.6 1.6 0 0 1 1.5 1l1.8 4.4v3.4"/><path d="M4.4 12.8h15.2M6.8 16.2v1.6M17.2 16.2v1.6"/><circle cx="7.8" cy="16.2" r="1.2"/><circle cx="16.2" cy="16.2" r="1.2"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8.2" r="3.8"/><path d="M4.8 20.2a7.2 7.2 0 0 1 14.4 0"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.8 6.8h14.4M9.4 6.8V4.6h5.2v2.2M6.6 6.8l.9 13a1 1 0 0 0 1 .9h7a1 1 0 0 0 1-.9l.9-13"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M19.4 12a7.4 7.4 0 1 1-2.2-5.2M19.6 4.6v4.2h-4.2"/></symbol>
+  <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7.4 18.4h9.8a3.8 3.8 0 0 0 .5-7.6 5.6 5.6 0 0 0-10.8-1.2 3.9 3.9 0 0 0 .5 8.8Z"/></symbol>
+  <symbol id="i-flag" viewBox="0 0 24 24"><path d="M6 3.8v16.4M6 4.6h10.6l-1.8 4 1.8 4H6"/></symbol>
+  <symbol id="i-doc" viewBox="0 0 24 24"><path d="M6.6 3.4h7.6L19 8.2V20a.8.8 0 0 1-.8.8H6.6a.8.8 0 0 1-.8-.8V4.2a.8.8 0 0 1 .8-.8Z"/><path d="M14 3.4v5h5M9.2 12.4h5.6M9.2 15.8h5.6M9.2 8.6h2"/></symbol>
+  <symbol id="i-anchor-m" viewBox="0 0 24 24"><circle cx="10.4" cy="7.6" r="3"/><path d="M4.8 19.6a5.6 5.6 0 0 1 11.2 0"/><path d="M16.6 7.8v4.4a1.6 1.6 0 0 0 3.2 0V9.2"/><path d="M17.8 12.6l1.4 2.6"/></symbol>
+  <symbol id="i-anchor-f" viewBox="0 0 24 24"><circle cx="10.4" cy="8" r="2.9"/><path d="M7.4 6.4C7.4 4.2 8.7 3 10.4 3s3 1.2 3 3.4"/><path d="M4.8 19.6a5.6 5.6 0 0 1 11.2 0"/><path d="M16.6 7.8v4.4a1.6 1.6 0 0 0 3.2 0V9.2"/><path d="M17.8 12.6l1.4 2.6"/></symbol>
+  <symbol id="i-two" viewBox="0 0 24 24"><circle cx="8.2" cy="8" r="2.6"/><path d="M3.4 18.8a4.9 4.9 0 0 1 9.6 0"/><circle cx="16.2" cy="8.8" r="2.4"/><path d="M12.8 18.8a4.5 4.5 0 0 1 7.8-3.1"/></symbol>
+  <symbol id="i-vcr" viewBox="0 0 24 24"><rect x="3" y="6.6" width="18" height="10.8" rx="2"/><circle cx="8.4" cy="12" r="2.1"/><circle cx="15.6" cy="12" r="2.1"/><path d="M10.5 12h3M5.4 17.4l1.6-2.2M18.6 17.4l-1.6-2.2"/></symbol>
+  <symbol id="i-read-none" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.4"/><path d="M7 17 17 7"/></symbol>
+  <symbol id="i-title-in" viewBox="0 0 24 24"><rect x="3.4" y="5.6" width="17.2" height="12.8" rx="2"/><path d="M7 12h7.6M11.6 8.8 14.8 12l-3.2 3.2M17.2 9v6"/></symbol>
+  <symbol id="i-title-out" viewBox="0 0 24 24"><rect x="3.4" y="5.6" width="17.2" height="12.8" rx="2"/><path d="M17 12H9.4M12.4 8.8 9.2 12l3.2 3.2M6.8 9v6"/></symbol>
+  <symbol id="i-ad" viewBox="0 0 24 24"><path d="M3.6 10v4l9.4 4.4V5.6L3.6 10Z"/><path d="M16 8.4a5 5 0 0 1 0 7.2M18.6 6a8.4 8.4 0 0 1 0 12"/></symbol>
+  <symbol id="i-vod" viewBox="0 0 24 24"><rect x="3.2" y="5.6" width="17.6" height="12.8" rx="2.4"/><path d="M10.2 9.4 15 12l-4.8 2.6V9.4Z"/></symbol>
+  <symbol id="i-brief" viewBox="0 0 24 24"><path d="M4.4 7.4h15.2M4.4 12h15.2M4.4 16.6h9.6"/><path d="M17.4 15.4l1.6 1.6 3-3.2"/></symbol>
+</svg>
+
 <!-- ───────────── 로그인 -->
 <section id="login" class="login">
   <div class="login-card">
     <div class="login-brand">
-      <div class="logo">ND</div>
+      <div class="logo"><svg class="ic" width="26" height="26"><use href="#i-articles"/></svg></div>
       <div>
         <h1>뉴스 데스크</h1>
-        <p class="sub">기사 · 큐시트 · 프롬프터 · 송출 리스트</p>
+        <p class="sub">기사 · 큐시트 · 기획 · 프롬프터</p>
       </div>
     </div>
 
@@ -71,19 +111,20 @@
 <!-- ───────────── 본 화면 -->
 <div id="app" class="app hidden">
   <header class="topbar">
-    <div class="brand-sm"><span class="logo sm">ND</span><span class="name">뉴스 데스크</span></div>
+    <div class="brand-sm"><span class="logo sm"><svg class="ic" width="16" height="16"><use href="#i-articles"/></svg></span><span class="name">뉴스 데스크</span><span id="app-ver" class="ver"></span></div>
     <div class="top-right">
       <span id="mode-chip" class="chip"></span>
       <span id="who" class="who"></span>
-      <button class="btn tiny ghost" id="logout" type="button">나가기</button>
+      <button class="btn tiny ghost" id="logout" type="button"><svg class="ic"><use href="#i-close"/></svg>나가기</button>
     </div>
   </header>
 
   <nav class="mainnav" id="mainnav">
-    <button type="button" data-view="articles" class="on">기사</button>
-    <button type="button" data-view="cuesheet">큐시트</button>
-    <button type="button" data-view="notices">공지<span id="notice-dot" class="dot hidden"></span></button>
-    <button type="button" data-view="settings" id="nav-settings">설정</button>
+    <button type="button" data-view="articles" class="on"><svg class="ic"><use href="#i-articles"/></svg><span>기사</span></button>
+    <button type="button" data-view="cuesheet"><svg class="ic"><use href="#i-cuesheet"/></svg><span>큐시트</span></button>
+    <button type="button" data-view="planning"><svg class="ic"><use href="#i-plan"/></svg><span>기획</span></button>
+    <button type="button" data-view="notices"><svg class="ic"><use href="#i-notice"/></svg><span>공지</span><span id="notice-dot" class="dot hidden"></span></button>
+    <button type="button" data-view="settings" id="nav-settings"><svg class="ic"><use href="#i-settings"/></svg><span>설정</span></button>
   </nav>
 
   <main>
@@ -98,9 +139,9 @@
       <div class="filters" id="article-filters">
         <div class="chips" id="status-chips">
           <button type="button" class="chipbtn on" data-status="">전체</button>
-          <button type="button" class="chipbtn" data-status="draft">작성중</button>
-          <button type="button" class="chipbtn" data-status="submitted">송고</button>
-          <button type="button" class="chipbtn" data-status="approved">승인</button>
+          <button type="button" class="chipbtn" data-status="draft">작성 중</button>
+          <button type="button" class="chipbtn" data-status="submitted">데스킹 요청</button>
+          <button type="button" class="chipbtn" data-status="approved">승인 완료</button>
           <button type="button" class="chipbtn" data-status="rejected">반려</button>
         </div>
         <div class="selects">
@@ -128,22 +169,38 @@
         </div>
         <div class="cue-actions">
           <span id="cue-status" class="chip"></span>
-          <button type="button" class="btn tiny" id="cue-print">인쇄(PDF)</button>
           <div class="menu-wrap">
-            <button type="button" class="btn tiny" id="cue-export-menu">내보내기 ▾</button>
+            <button type="button" class="btn tiny" id="cue-add-custom"><svg class="ic"><use href="#i-plus"/></svg>비기사 항목 ▾</button>
+            <div class="menu hidden" id="cue-preset-pop">
+              <button type="button" data-preset="전타이틀"><svg class="ic"><use href="#i-title-in"/></svg>전타이틀 <i>5초</i></button>
+              <button type="button" data-preset="후타이틀"><svg class="ic"><use href="#i-title-out"/></svg>후타이틀 <i>5초</i></button>
+              <button type="button" data-preset="광고"><svg class="ic"><use href="#i-ad"/></svg>광고(CM) <i>15초</i></button>
+              <button type="button" data-preset="오늘의 영상"><svg class="ic"><use href="#i-vod"/></svg>오늘의 영상 <i>30초</i></button>
+              <button type="button" data-preset="주요 단신"><svg class="ic"><use href="#i-brief"/></svg>주요 단신 <i>30초</i></button>
+              <hr>
+              <button type="button" data-preset="__custom"><svg class="ic"><use href="#i-plus"/></svg>직접 입력…</button>
+            </div>
+          </div>
+          <button type="button" class="btn tiny" id="cue-print"><svg class="ic"><use href="#i-print"/></svg>인쇄(PDF)</button>
+          <div class="menu-wrap">
+            <button type="button" class="btn tiny" id="cue-export-menu"><svg class="ic"><use href="#i-download"/></svg>내보내기 ▾</button>
             <div class="menu hidden" id="cue-export-pop">
+              <button type="button" data-export="sony">소니 큐시트 XML 다운로드</button>
+              <button type="button" data-export="maxnine">송출 XML (MaxNine) 다운로드</button>
+              <hr>
               <button type="button" data-export="json">JSON 다운로드</button>
               <button type="button" data-export="csv">CSV 다운로드</button>
               <button type="button" data-export="xml">XML 다운로드</button>
               <button type="button" data-export="txt">TXT 다운로드</button>
-              <button type="button" data-export="maxnine">송출 XML (MaxNine) 다운로드</button>
               <hr>
               <button type="button" data-export-folder="1">송출 폴더로 지금 내보내기</button>
             </div>
           </div>
-          <button type="button" class="btn tiny primary" id="cue-confirm">확정</button>
-          <button type="button" class="btn tiny warn hidden" id="cue-unlock">잠금 해제</button>
-          <button type="button" class="btn tiny dark" id="cue-prompter">프롬프터</button>
+          <button type="button" class="btn tiny primary" id="cue-confirm"><svg class="ic"><use href="#i-check"/></svg>확정</button>
+          <button type="button" class="btn tiny warn hidden" id="cue-unlock"><svg class="ic"><use href="#i-unlock"/></svg>잠금 해제</button>
+          <button type="button" class="btn tiny ok hidden" id="cue-complete"><svg class="ic"><use href="#i-check"/></svg>방송 완료 확정</button>
+          <button type="button" class="btn tiny warn hidden" id="cue-complete-cancel"><svg class="ic"><use href="#i-refresh"/></svg>확정 취소</button>
+          <button type="button" class="btn tiny dark" id="cue-prompter"><svg class="ic"><use href="#i-play"/></svg>프롬프터</button>
         </div>
       </div>
 
@@ -189,6 +246,60 @@
           <p id="rundown-empty" class="empty hidden">아직 편성된 기사가 없습니다. 왼쪽에서 기사를 눌러 담으세요.</p>
         </div>
       </div>
+    </section>
+
+    <!-- 기획 · 이슈 보드 · 취재/차량 배차 -->
+    <section id="view-planning" class="view hidden">
+      <div class="toolbar wrap">
+        <div class="datebar">
+          <button type="button" class="btn tiny ghost" id="plan-prev" aria-label="전날">‹</button>
+          <input type="date" id="plan-date">
+          <button type="button" class="btn tiny ghost" id="plan-next" aria-label="다음날">›</button>
+          <button type="button" class="btn tiny ghost" id="plan-today">오늘</button>
+        </div>
+        <div class="row">
+          <span id="plan-counts" class="chip"></span>
+          <button type="button" class="btn tiny" id="plan-refresh"><svg class="ic"><use href="#i-refresh"/></svg>새로고침</button>
+        </div>
+      </div>
+
+      <div class="planhead">
+        <div>
+          <h2 class="h2">뉴스 기획 · 이슈 보드</h2>
+          <p class="hint tiny">아이템을 카드로 올리고 [기사로 전환]을 누르면 기사 편집 화면에서 바로 이어서 씁니다.</p>
+        </div>
+      </div>
+
+      <form class="planadd" id="plan-add-form" autocomplete="off">
+        <input id="plan-title" class="grow" placeholder="기획 아이템 (예: 연말 소비 트렌드)" maxlength="160">
+        <input id="plan-reporter" class="narrow2" placeholder="기자" maxlength="40">
+        <select id="plan-priority" aria-label="중요도">
+          <option>보통</option><option>중요</option><option>긴급</option>
+        </select>
+        <input id="plan-note" class="grow" placeholder="메모 · 취재 포인트">
+        <button type="submit" class="btn tiny primary"><svg class="ic"><use href="#i-plus"/></svg>아이템 추가</button>
+      </form>
+
+      <div id="plan-board" class="planboard"></div>
+      <p id="plan-empty" class="empty hidden">이 날짜의 기획 아이템이 없습니다. 위에서 첫 아이템을 올려 보세요.</p>
+
+      <div class="planhead" style="margin-top:18px">
+        <div>
+          <h2 class="h2">취재 일정 · 차량 배차표</h2>
+          <p class="hint tiny">데스크가 배차를 짜고, 현장 기자는 시간·기자·차량·행선지를 폰에서 확인합니다.</p>
+        </div>
+      </div>
+      <div id="dispatch-table" class="dispatch"></div>
+      <p id="dispatch-empty" class="empty hidden">배차가 아직 없습니다.</p>
+      <form class="dispatch-add" id="dispatch-add-form" autocomplete="off">
+        <input id="dp-time" class="dp-time" placeholder="09:30" maxlength="5" inputmode="numeric">
+        <input id="dp-reporter" placeholder="기자">
+        <input id="dp-vehicle" placeholder="차량 (예: 1호차)">
+        <input id="dp-destination" class="grow" placeholder="행선지">
+        <input id="dp-purpose" class="grow" placeholder="취재 내용">
+        <button type="submit" class="btn tiny primary"><svg class="ic"><use href="#i-plus"/></svg>배차 추가</button>
+      </form>
+      <p class="hint tiny">배차 입력·수정은 데스크만 할 수 있습니다.</p>
     </section>
 
     <!-- 공지 -->
@@ -279,7 +390,9 @@
             <label class="check"><input type="checkbox" value="xml" checked> XML</label>
             <label class="check"><input type="checkbox" value="txt" checked> TXT</label>
             <label class="check"><input type="checkbox" value="maxnine" checked> 송출 XML (MaxNine) — CMS가 읽는 큐시트</label>
+            <label class="check"><input type="checkbox" value="sony" checked> 소니 큐시트 XML — <code>&lt;날짜&gt;_&lt;프로그램&gt;_cuesheet.xml</code></label>
           </div>
+          <label class="check"><input type="checkbox" id="set-sony-body"> 소니 XML &lt;body&gt;에 앵커·본문 넣기 (원문 규격은 공백)</label>
           <p id="set-export-result" class="hint tiny"></p>
         </div>
 
@@ -426,6 +539,7 @@
     </div>
   </header>
   <div class="sheet-body">
+    <div class="ed-flow" id="ed-flow"></div>
     <div class="ed-grid">
       <label class="field wide"><span>제목 *</span><input id="ed-title" placeholder="기사 제목"></label>
       <label class="field"><span>구분</span>
@@ -435,24 +549,35 @@
         </select>
       </label>
       <label class="field"><span>방송 날짜</span><input id="ed-date" type="date"></label>
+      <label class="field"><span>보도유예(엠바고)</span><input id="ed-embargo" type="datetime-local" title="이 시각 전에는 내보내지 않습니다"></label>
       <label class="field"><span>클립 / 영상 파일명 · ID</span><input id="ed-clip" placeholder="예: 1210_3R_01.mp4"></label>
       <label class="field"><span>키워드 (쉼표)</span><input id="ed-keywords" placeholder="예: 부산, 교통, 파업"></label>
+      <label class="field wide"><span>자막 / 수퍼 (한 줄에 하나)</span>
+        <textarea id="ed-subtitles" rows="3" placeholder="예: 부산시 시내버스 노선 개편&#10;다음 달 1일부터 적용"></textarea>
+        <span class="hint tiny" id="ed-subcount">0줄 · 큐시트·인쇄·소니 XML의 sscount에 들어갑니다</span></label>
       <label class="field wide"><span>앵커 멘트</span>
         <textarea id="ed-anchor" rows="3" placeholder="앵커가 읽는 멘트"></textarea></label>
       <label class="field wide"><span>리포트 본문</span>
-        <textarea id="ed-body" rows="14" placeholder="리포트 본문"></textarea></label>
+        <textarea id="ed-body" rows="12" placeholder="리포트 본문"></textarea></label>
       <div class="ed-side">
         <div class="meter">
           <div class="meter-row"><span>예상 소요시간</span><strong id="ed-duration">00:00</strong></div>
           <div class="meter-row small"><span id="ed-chars">0자</span><span id="ed-cps">5.0자/초</span></div>
+          <div class="meter-row small"><span id="ed-chars-space">공백 포함 0자</span><span id="ed-speed">분당 300자</span></div>
+          <button type="button" class="btn tiny block" id="ed-apply-time"><svg class="ic"><use href="#i-check"/></svg>예상시간 적용</button>
           <label class="check"><input type="checkbox" id="ed-manual"> 소요시간 직접 입력</label>
           <input id="ed-duration-input" type="number" min="0" step="1" placeholder="초" disabled>
         </div>
+        <div id="ed-lock" class="lockcard hidden"></div>
         <label class="check"><input type="checkbox" id="ed-breaking"> 긴급 속보로 표시</label>
+        <label class="field"><span>기획 메모</span><input id="ed-memo" placeholder="취재 메모 (선택)" maxlength="500"></label>
         <div id="ed-review" class="reviewbox hidden"></div>
-        <div id="ed-review-actions" class="row hidden">
-          <button type="button" class="btn tiny ok" data-review="approve">승인</button>
-          <button type="button" class="btn tiny danger" data-review="reject">반려</button>
+        <div id="ed-review-actions" class="review-actions hidden">
+          <input id="ed-review-note" placeholder="데스크 의견 · 반려 사유">
+          <div class="row">
+            <button type="button" class="btn tiny ok" data-review="approve"><svg class="ic"><use href="#i-check"/></svg>승인</button>
+            <button type="button" class="btn tiny danger" data-review="reject"><svg class="ic"><use href="#i-close"/></svg>반려</button>
+          </div>
         </div>
         <p class="hint tiny" id="ed-meta"></p>
       </div>
@@ -492,6 +617,22 @@
 </div>
 
 <div id="toast" class="toast"></div>
+
+<!-- 비기사 항목(타이틀·CM·단신) 추가 -->
+<div id="custom-sheet" class="sheet hidden">
+  <header class="sheet-head">
+    <button type="button" class="btn tiny ghost" id="cs-custom-close">‹ 닫기</button>
+    <div class="sheet-title"><span>비기사 항목 추가</span></div>
+    <div class="sheet-actions"><button type="button" class="btn tiny primary" id="cs-custom-add"><svg class="ic"><use href="#i-plus"/></svg>추가</button></div>
+  </header>
+  <div class="sheet-body">
+    <p class="hint tiny">기사가 아닌 편성 요소(헤드라인 타이틀·CM·단신)입니다. 방송 소요시간에 포함됩니다.</p>
+    <label class="field"><span>종류</span>
+      <select id="cs-custom-type"><option>전타이틀</option><option>후타이틀</option><option>광고</option><option>오늘의 영상</option><option>주요 단신</option><option>CM</option><option>단신</option><option>타이틀</option><option>기타</option></select></label>
+    <label class="field"><span>제목 *</span><input id="cs-custom-title" placeholder="예: 오프닝 타이틀 / CM 15초"></label>
+    <label class="field"><span>길이(분:초)</span><input id="cs-custom-dur" placeholder="00:15" inputmode="numeric"></label>
+  </div>
+</div>
 <div id="modal" class="modal hidden"><div class="modal-card"><p id="modal-text"></p>
   <div class="row end"><button type="button" class="btn tiny ghost" id="modal-cancel">취소</button>
   <button type="button" class="btn tiny danger" id="modal-ok">확인</button></div></div></div>

@@ -66,3 +66,33 @@ tr.skip td { color: #98a1ad; }
   .sheet { width: 100%; padding: 12px; }
   .bar #pdo { margin-left: 0; }
 }
+
+/* v1.2.0 — 자막·수퍼 목록, 비기사 아이템, 엠바고 */
+.title .subs { margin-top: 3px; display: flex; flex-direction: column; gap: 1px; }
+.title .subs span { font-size: 9.5px; color: #3a4553; display: flex; gap: 4px; }
+.title .subs i { font-style: normal; font-weight: 800; color: #8a94a2; font-size: 8.5px; padding-top: 1px; }
+.title .emb { margin-left: 6px; font-size: 9px; font-weight: 800; color: #3b47b8; border: 1px solid #c9cffa; border-radius: 4px; padding: 0 4px; }
+tr.custom .title { color: #4b5563; font-style: normal; }
+.subbox { margin-top: 12px; border-top: 1px solid #d8dde5; padding-top: 8px; break-inside: avoid; }
+.subbox h2 { font-size: 11px; margin: 0 0 4px; color: #222b38; letter-spacing: .02em; }
+.subbox ol { margin: 0; padding: 0; list-style: none; columns: 2; column-gap: 18px; }
+.subbox li { font-size: 9.5px; line-height: 1.5; color: #2b3440; break-inside: avoid; }
+.subbox li b { color: #6b7583; font-weight: 800; margin-right: 4px; }
+
+/* v1.2.0 — 진행(읽기) 아이콘 · 비기사 종류 배지 (인쇄에서도 색을 살린다) */
+td.rd, th:nth-child(3) { width: 40px; text-align: center; }
+.rbadge {
+  display: inline-block; font-size: 8.5px; font-weight: 800; padding: 1px 4px; border-radius: 4px;
+  border: 1px solid transparent; -webkit-print-color-adjust: exact; print-color-adjust: exact;
+}
+.rbadge.r-male { background: #e8efff; color: #1b4fb8; border-color: #c9d9ff; }
+.rbadge.r-female { background: #fdeaf2; color: #a8306f; border-color: #f5cbdd; }
+.rbadge.r-both { background: #efe9ff; color: #5539a8; border-color: #dcd1fb; }
+.rbadge.r-vcr { background: #1f2b3a; color: #fff; border-color: #1f2b3a; }
+.kindbadge {
+  display: inline-block; font-size: 8.5px; font-weight: 800; padding: 1px 4px; border-radius: 4px;
+  margin-right: 4px; background: #eef4fb; color: #24479a; border: 1px solid #cbd9f7;
+  -webkit-print-color-adjust: exact; print-color-adjust: exact;
+}
+tr.custom .kindbadge { background: #f2f4f7; color: #4b5563; border-color: #e1e6ed; }
+tr.custom .bdg { background: #e8ecf2 !important; color: #5c6673 !important; }

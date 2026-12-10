@@ -385,7 +385,7 @@ class ApiTest(unittest.TestCase):
         # 상태 페이지가 읽는 값
         s, b = self.call("/api/status")
         self.assertEqual(s, 200, b)
-        self.assertEqual(b["version"], "1.1.1")
+        self.assertEqual(b["version"], "1.2.0")
         self.assertIn("lan", b["server"])
         self.assertIn("stats", b)
         # 시작프로그램: 이 PC(리눅스)에서는 미지원으로 알려 준다

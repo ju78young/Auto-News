@@ -9,9 +9,12 @@ import csv
 import io
 import json
 import os
+from datetime import datetime, timedelta, timezone
 
-FORMATS = ["json", "csv", "xml", "txt", "maxnine"]
+FORMATS = ["json", "csv", "xml", "txt", "maxnine", "sony"]
 MAXNINE_LABEL = "송출 XML (MaxNine)"
+SONY_LABEL = "소니 큐시트 XML"
+KST = timezone(timedelta(hours=9))
 
 
 def _wipe_control(text: str) -> str:
@@ -32,6 +35,21 @@ def write_bytes(path: str, data: bytes) -> int:
 def mmss(sec: int) -> str:
     sec = int(sec or 0)
     return f"{sec // 60:02d}:{sec % 60:02d}"
+
+
+READ_TEXT = {"male": "남자앵커", "female": "여자앵커", "both": "투샷", "vcr": "VCR"}
+
+
+def read_text(it: dict) -> str:
+    """행별 진행/읽기 — 남자앵커·여자앵커·투샷·VCR(완제품). 없으면 빈 값."""
+    return READ_TEXT.get(str(it.get("read") or ""), "")
+
+
+def comment_with_read(it: dict) -> str:
+    """소니 XML <comment> — 기존 태그를 그대로 쓰면서 읽는 사람을 앞에 표시한다."""
+    label = read_text(it)
+    note = str(it.get("note") or "")
+    return (f"[{label}] " + note).strip() if label else note
 
 
 def staff_of(doc: dict) -> dict:
@@ -98,7 +116,7 @@ class CsvAdapter(ExportAdapter):
     fmt, ext = "csv", "csv"
     encoding = "utf-8-sig"   # 엑셀에서 한글이 깨지지 않게 BOM 포함
 
-    HEADER = ["뉴스", "순번", "시작", "구분", "제목", "작성자", "길이(초)", "길이", "상태", "비고", "앵커멘트", "본문"]
+    HEADER = ["뉴스", "순번", "시작", "구분", "제목", "작성자", "길이(초)", "길이", "상태", "비고", "앵커멘트", "본문", "자막", "진행"]
 
     def render(self, doc: dict) -> str:
         buf = io.StringIO(newline="")
@@ -113,6 +131,8 @@ class CsvAdapter(ExportAdapter):
                 it.get("duration_sec", 0), mmss(it.get("duration_sec", 0)), it.get("status", ""),
                 _wipe_control(it.get("note", "")), _wipe_control(it.get("anchor", "")),
                 _wipe_control(it.get("body", "")),
+                _wipe_control(" | ".join(it.get("subtitles") or [])),
+                read_text(it),
             ])
         # 표 뒤에 머리 정보를 ‘#’ 주석 줄로 붙인다(첫 줄 머리는 그대로 두어 파서 호환).
         st = staff_of(doc)
@@ -195,7 +215,10 @@ class TxtAdapter(ExportAdapter):
                 str(it.get("author", "")), str(int(it.get("duration_sec") or 0)),
                 mmss(it.get("duration_sec", 0)), str(it.get("status", "")),
                 _wipe_control(it.get("note", "")).replace("\t", " "),
+                read_text(it),
             ]))
+            for sub in (it.get("subtitles") or []):
+                rows.append("\t\t\t\t자막\t\t\t\t" + _wipe_control(str(sub)).replace("\t", " "))
         return "\r\n".join(head + rows) + "\r\n"
 
 
@@ -314,7 +337,8 @@ def render_maxnine(doc: dict, air_time: str | None = None, board: int | None = N
         out.append("    <DVE>0</DVE>\r\n")
         out.append(mx_text("    ", "SUPER", ""))
         out.append(mx_text("    ", "EXT1", str(it.get("author") or "")))
-        for k in (2, 3, 4, 5):
+        out.append(mx_text("    ", "EXT2", read_text(it)))
+        for k in (3, 4, 5):
             out.append(mx_text("    ", f"EXT{k}", ""))
         clip_id = str(it.get("clip_id") or "").strip()
         if not clip_id:
@@ -371,12 +395,94 @@ class MaxNineAdapter(ExportAdapter):
         return written
 
 
+class SonyAdapter(ExportAdapter):
+    """소니 큐시트 XML — 기존 신형 큐시트(news_cue_sony.pbl) cb_xml.clicked 규격.
+
+    저장 위치: <송출 폴더>/<YYYYMMDD>_<프로그램명>_cuesheet.xml (UTF-8 BOM)
+    탭(\t)으로 이어 붙이고 줄바꿈이 없는 원문 그대로의 모양을 기본으로 한다.
+    """
+
+    fmt, ext = "sony", "xml"
+    encoding = "utf-8"
+
+    @staticmethod
+    def _attr(text) -> str:
+        s = "" if text is None else str(text)
+        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+    @staticmethod
+    def _cdata(text) -> str:
+        return ("" if text is None else str(text)).replace("]]>", "]] >")
+
+    @staticmethod
+    def _mmss(sec) -> str:
+        sec = max(0, int(sec or 0))
+        return f"{sec // 60:02d}:{sec % 60:02d}"
+
+    @staticmethod
+    def _gubun(item: dict) -> str:
+        if item.get("custom") or not item.get("article_id"):
+            return "3"
+        return "1" if str(item.get("type") or "") in ("리포트", "스팟") else "0"
+
+    @staticmethod
+    def _date_of(doc: dict, item: dict) -> str:
+        if item.get("custom") or not item.get("article_id"):
+            return ""
+        return str(doc.get("date") or "") + " 00:00:00"
+
+    def render(self, doc: dict) -> str:
+        now = datetime.now(KST)
+        include_body = bool(doc.get("sony_body", False))
+        offset = 0
+        out = ['<?xml version="1.0" encoding="utf-8"?>', "\t<news>",
+               "\t<updatetime>" + now.strftime("%Y%m%d%H%M%S") + "</updatetime>"]
+        for idx, it in enumerate(doc.get("items") or [], start=1):
+            dur = int(it.get("duration_sec") or 0)
+            offset += dur
+            title = it.get("title") or ""
+            news_id = str(it.get("article_id") or "") or title
+            subtitles = it.get("subtitles") or []
+            anchor = str(it.get("anchor") or "")
+            body = str(it.get("body") or "")
+            body_text = (anchor + ("\n" + body if anchor and body else body)) if include_body else ""
+            out.append("\t<item>")
+            out.append("<row>" + str(idx) + "</row> ")
+            out.append("<title><![CDATA[" + self._cdata(title) + "]]></title> ")
+            out.append("\t<date>" + self._attr(self._date_of(doc, it)) + "</date>")
+            out.append("\t<news_id>" + self._attr(news_id) + "</news_id>")
+            out.append("\t<reporter>" + self._attr(it.get("author") or "") + "</reporter>")
+            out.append("\t<start_time>" + self._mmss(dur) + "</start_time>")
+            out.append("\t<end_time>" + self._mmss(offset) + "</end_time>")
+            out.append("\t<news_gubun>" + self._gubun(it) + "</news_gubun>")
+            out.append("\t<prompt>" + ("1" if anchor else "0") + "</prompt>")
+            out.append("\t<sscount>" + str(len(subtitles)) + "</sscount>")
+            out.append("\t<video1>" + self._attr(it.get("clip_id") or "") + "</video1>")
+            out.append("\t<video2></video2>\t<video3></video3>")
+            out.append("\t<audio1></audio1>\t<audio2></audio2>\t<audio3></audio3>")
+            out.append("\t<comment>" + self._attr(comment_with_read(it)) + "</comment>")
+            out.append("<body><![CDATA[" + self._cdata(body_text) + " " + " ")
+            out.append("]]></body>")
+            out.append("</item>")
+        out.append("</news> ")
+        return "".join(out)
+
+    def encode(self, doc: dict) -> bytes:
+        return b"\xef\xbb\xbf" + self.render(doc).encode("utf-8")
+
+    def filenames(self, doc: dict) -> list[str]:
+        date = str(doc.get("date") or "").replace("-", "")[:8]
+        name = str(doc.get("news_name") or "뉴스").strip()
+        return [f"{date}_{name}_cuesheet.xml"]
+
+
 ADAPTERS: dict[str, ExportAdapter] = {
     "json": JsonAdapter(),
     "csv": CsvAdapter(),
     "xml": XmlAdapter(),
     "txt": TxtAdapter(),
     "maxnine": MaxNineAdapter(),
+    "sony": SonyAdapter(),
 }
 
 

@@ -36,7 +36,7 @@ import store as store_mod   # noqa: E402
 import supabase as supabase_mod   # noqa: E402
 import updater       # noqa: E402
 
-VERSION = "1.1.1"
+VERSION = "1.2.0"
 APP_NAME = "NewsDesk"
 KST = timezone(timedelta(hours=9))
 DATE_RX = r"\d{4}-\d{2}-\d{2}"
@@ -643,11 +643,11 @@ class Handler(BaseHTTPRequestHandler):
     # ------------------------------------------------------------ 기사
     @route("GET", r"/api/articles")
     def api_articles(self, ctx):
-        need_auth(ctx)
+        actor = need_auth(ctx)
         q = ctx["query"]
         return {"articles": ctx["app"].store.list_articles(
             q=q.get("q", ""), author=q.get("author", ""), date=q.get("date", ""),
-            type_=q.get("type", ""), status=q.get("status", ""))}
+            type_=q.get("type", ""), status=q.get("status", ""), actor=actor)}
 
     @route("POST", r"/api/articles")
     def api_article_create(self, ctx):
@@ -656,8 +656,8 @@ class Handler(BaseHTTPRequestHandler):
 
     @route("GET", r"/api/articles/(?P<id>[A-Za-z0-9_\-]+)")
     def api_article_get(self, ctx):
-        need_auth(ctx)
-        return {"article": ctx["app"].store.get_article(ctx["params"]["id"])}
+        actor = need_auth(ctx)
+        return {"article": ctx["app"].store.get_article_public(ctx["params"]["id"], actor)}
 
     @route("PUT", r"/api/articles/(?P<id>[A-Za-z0-9_\-]+)")
     def api_article_update(self, ctx):
@@ -683,6 +683,18 @@ class Handler(BaseHTTPRequestHandler):
         body = ctx["body"]
         return {"article": ctx["app"].store.review_article(
             ctx["params"]["id"], str(body.get("decision") or ""), str(body.get("note") or ""), actor)}
+
+    @route("POST", r"/api/articles/(?P<id>[A-Za-z0-9_\-]+)/lock")
+    def api_article_lock(self, ctx):
+        actor = need_auth(ctx)
+        lock = ctx["app"].store.lock_article(ctx["params"]["id"], actor)
+        return {"lock": {**lock, "mine": True}}
+
+    @route("POST", r"/api/articles/(?P<id>[A-Za-z0-9_\-]+)/unlock")
+    def api_article_unlock(self, ctx):
+        actor = need_auth(ctx)
+        ctx["app"].store.unlock_article(ctx["params"]["id"], actor)
+        return {"ok": True}
 
     # ------------------------------------------------------------ 큐시트(뉴스별)
     @route("GET", r"/api/cuesheets")
@@ -741,6 +753,20 @@ class Handler(BaseHTTPRequestHandler):
         return {"cuesheet": ctx["app"].store.toggle_item_breaking(
             ctx["params"]["date"], ctx["params"]["news"], ctx["params"]["item"], actor)}
 
+    @route("POST", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")/items/(?P<item>[A-Za-z0-9_\-]+)/read")
+    def api_cue_item_read(self, ctx):
+        actor = need_admin(ctx)
+        return {"cuesheet": ctx["app"].store.set_item_read(
+            ctx["params"]["date"], ctx["params"]["news"], ctx["params"]["item"],
+            str(ctx["body"].get("read") or ""), actor)}
+
+    @route("GET", r"/api/cue-presets")
+    def api_cue_presets(self, ctx):
+        need_auth(ctx)
+        return {"presets": store_mod.CUSTOM_PRESETS,
+                "read": [{"value": k, "label": store_mod.READ_LABELS[k],
+                          "short": store_mod.READ_SHORT[k]} for k in store_mod.READ_OPTIONS]}
+
     @route("POST", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")/confirm")
     def api_cue_confirm(self, ctx):
         actor = need_admin(ctx)
@@ -768,9 +794,9 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, "bad_format", str(exc))
         doc = ctx["app"].store.broadcast_doc(ctx["params"]["date"], ctx["params"]["news"])
         body = exporters.render(doc, fmt)
-        # 맥스나인은 CMS 규칙 파일명(프로그램_날짜_시각_판.xml)으로 내려 준다
+        # 맥스나인·소니는 CMS 규칙 파일명(프로그램_날짜_시각_판.xml / 날짜_프로그램_cuesheet.xml)으로 내려 준다
         names = adapter.filenames(doc)
-        filename = names[0] if fmt == "maxnine" and names else f"cuesheet_{doc['date']}_{doc['news_id']}.{adapter.ext}"
+        filename = names[0] if fmt in ("maxnine", "sony") and names else f"cuesheet_{doc['date']}_{doc['news_id']}.{adapter.ext}"
         # 한글 파일명은 HTTP 헤더에 그대로 못 넣는다 → ASCII 대체명 + RFC 5987(filename*)
         ascii_name = filename.encode("ascii", "ignore").decode().strip()
         if not ascii_name or ascii_name.startswith("."):
@@ -794,6 +820,66 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(403, "forbidden", "폴더 지정은 데스크만 할 수 있습니다.")
         return ctx["app"].store.export_cuesheet(
             ctx["params"]["date"], ctx["params"]["news"], formats, body.get("dir") or None)
+
+    @route("POST", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")/complete")
+    def api_cue_complete(self, ctx):
+        actor = need_admin(ctx)
+        return {"cuesheet": ctx["app"].store.complete_cuesheet(
+            ctx["params"]["date"], ctx["params"]["news"], actor)}
+
+    @route("POST", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")/complete-cancel")
+    def api_cue_complete_cancel(self, ctx):
+        actor = need_admin(ctx)
+        return {"cuesheet": ctx["app"].store.cancel_complete_cuesheet(
+            ctx["params"]["date"], ctx["params"]["news"], actor)}
+
+    # ------------------------------------------------------------ 기획 보드·취재 배차
+    @route("GET", r"/api/planning/(?P<date>" + DATE_RX + r")")
+    def api_plan_get(self, ctx):
+        need_auth(ctx)
+        return {"plan": ctx["app"].store.get_plan(ctx["params"]["date"])}
+
+    @route("POST", r"/api/planning/(?P<date>" + DATE_RX + r")/issues")
+    def api_plan_issue_add(self, ctx):
+        actor = need_auth(ctx)
+        return 201, {"plan": ctx["app"].store.add_issue(
+            ctx["params"]["date"], ctx["body"], actor)}
+
+    @route("PATCH", r"/api/planning/(?P<date>" + DATE_RX + r")/issues/(?P<issue>[A-Za-z0-9_\-]+)")
+    def api_plan_issue_update(self, ctx):
+        actor = need_auth(ctx)
+        return {"plan": ctx["app"].store.update_issue(
+            ctx["params"]["date"], ctx["params"]["issue"], ctx["body"], actor)}
+
+    @route("DELETE", r"/api/planning/(?P<date>" + DATE_RX + r")/issues/(?P<issue>[A-Za-z0-9_\-]+)")
+    def api_plan_issue_delete(self, ctx):
+        actor = need_auth(ctx)
+        return {"plan": ctx["app"].store.delete_issue(
+            ctx["params"]["date"], ctx["params"]["issue"], actor)}
+
+    @route("POST", r"/api/planning/(?P<date>" + DATE_RX + r")/issues/(?P<issue>[A-Za-z0-9_\-]+)/article")
+    def api_plan_issue_article(self, ctx):
+        actor = need_auth(ctx)
+        return 201, ctx["app"].store.issue_to_article(
+            ctx["params"]["date"], ctx["params"]["issue"], actor)
+
+    @route("POST", r"/api/planning/(?P<date>" + DATE_RX + r")/dispatch")
+    def api_plan_dispatch_add(self, ctx):
+        actor = need_admin(ctx)
+        return 201, {"plan": ctx["app"].store.add_dispatch(
+            ctx["params"]["date"], ctx["body"], actor)}
+
+    @route("PATCH", r"/api/planning/(?P<date>" + DATE_RX + r")/dispatch/(?P<item>[A-Za-z0-9_\-]+)")
+    def api_plan_dispatch_update(self, ctx):
+        actor = need_admin(ctx)
+        return {"plan": ctx["app"].store.update_dispatch(
+            ctx["params"]["date"], ctx["params"]["item"], ctx["body"], actor)}
+
+    @route("DELETE", r"/api/planning/(?P<date>" + DATE_RX + r")/dispatch/(?P<item>[A-Za-z0-9_\-]+)")
+    def api_plan_dispatch_delete(self, ctx):
+        actor = need_admin(ctx)
+        return {"plan": ctx["app"].store.delete_dispatch(
+            ctx["params"]["date"], ctx["params"]["item"], actor)}
 
     # ------------------------------------------------------------ 공지사항
     @route("GET", r"/api/notices")

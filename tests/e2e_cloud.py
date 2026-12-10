@@ -200,6 +200,27 @@ def main() -> int:
                 pg.screenshot(path=os.path.join(SHOTS, "63_cloud_phone_cuesheet.png"))
             step("폰: 클라우드 공지·큐시트 조회", cloud_notices_and_cue)
 
+            def cloud_planning():
+                pg.click('#mainnav button[data-view="planning"]')
+                expect(pg.locator("#view-planning")).to_be_visible()
+                pg.fill("#plan-title", "클라우드 기획 아이템")
+                pg.fill("#plan-note", "현장 취재")
+                pg.click("#plan-add-form button[type=submit]")
+                expect(pg.locator("#plan-board .pcard").first.locator('input[data-pact="title"]')).to_have_value("클라우드 기획 아이템")
+                pg.screenshot(path=os.path.join(SHOTS, "63b_cloud_phone_planning.png"))
+                deadline = time.time() + 15
+                found = False
+                while time.time() < deadline:
+                    for row in mock.rows("nd_plans"):
+                        if "클라우드 기획 아이템" in json.dumps(row.get("data") or {}, ensure_ascii=False):
+                            found = True
+                            break
+                    if found:
+                        break
+                    time.sleep(0.4)
+                assert found, "기획 보드가 클라우드 nd_plans 표에 올라가지 않았습니다"
+            step("폰: 클라우드 기획 보드(nd_plans)", cloud_planning)
+
             phone.close()
 
             # ── 3) 데스크: 클라우드에서 큐시트 편성(권한 유지 확인)

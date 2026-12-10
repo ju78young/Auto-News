@@ -19,9 +19,11 @@
     filters: { q: '', status: '', type: '', date: '' },
     articles: [], articlesLoaded: false,
     cueDate: todayStr(), cue: null, programs: [], news: null, cueSummaries: [],
+    planDate: todayStr(), plan: null,
     pickQ: '', pickStatus: 'approved', pickList: [],
     notices: [], users: [], settings: null, branding: {}, cloud: null,
     editing: null, edNew: false, noticeEditing: null, updateInfo: null,
+    edLock: null, edLockTimer: null,
     dragId: null,
   };
 
@@ -113,6 +115,7 @@
           await loadArticles();
           if (S.view === 'notices') await loadNotices();
           if (S.view === 'cuesheet') await loadCue();
+          if (S.view === 'planning') await loadPlan();
           if (S.view === 'settings') { await loadSettings(); }
         }, 400);
       });
@@ -294,10 +297,12 @@
   function switchView(view) {
     S.view = view;
     $$('#mainnav button').forEach(b => b.classList.toggle('on', b.dataset.view === view));
-    ['articles', 'cuesheet', 'notices', 'settings'].forEach(v => {
-      $('#view-' + v).classList.toggle('hidden', v !== view);
+    ['articles', 'cuesheet', 'planning', 'notices', 'settings'].forEach(v => {
+      const el = $('#view-' + v);
+      if (el) el.classList.toggle('hidden', v !== view);
     });
     if (view === 'cuesheet') loadCue();
+    if (view === 'planning') loadPlan();
     if (view === 'notices') loadNotices();
     if (view === 'settings') loadSettings();
   }
@@ -320,7 +325,7 @@
     }
     empty.classList.add('hidden');
     list.innerHTML = S.articles.map(a => `
-      <article class="acard" data-id="${esc(a.id)}" tabindex="0">
+      <article class="acard${a.lock ? ' locked' : ''}" data-id="${esc(a.id)}" tabindex="0">
         <div class="top">
           <span class="badge ${esc(a.badge)}">${esc(a.badge)}</span>
           <span class="title">${a.breaking ? '<span class="chip breaking">속보</span> ' : ''}${esc(a.title)}</span>
@@ -332,6 +337,9 @@
           <span class="dur">${esc(a.duration_text)}</span>
           <span>${esc(a.air_date || '')}</span>
           ${a.clip_id ? `<span>클립 ${esc(a.clip_id)}</span>` : ''}
+          ${a.subtitle_count ? `<span class="mini-ic"><svg class="ic"><use href="#i-cc"/></svg>${a.subtitle_count}</span>` : ''}
+          ${a.embargo_at ? `<span class="chip embargo"><svg class="ic"><use href="#i-clock"/></svg>${esc(embargoText(a.embargo_at))}</span>` : ''}
+          ${a.lock ? `<span class="chip lock"><svg class="ic"><use href="#i-lock"/></svg>${esc(a.lock.name)} 편집 중</span>` : ''}
           <span>${hhmm(a.updated_at)}</span>
         </div>
       </article>`).join('');
@@ -365,34 +373,111 @@
     $('#new-article').addEventListener('click', () => openEditor(null));
   }
 
+  function embargoText(v) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/.exec(String(v || ''));
+    return m ? `${Number(m[2])}/${Number(m[3])} ${m[4]}:${m[5]}` : String(v || '');
+  }
+  function embargoInput(v) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/.exec(String(v || ''));
+    return m ? `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}` : '';
+  }
+
   /* ─────────────────────────── 기사 편집기 ─────────────────────────── */
   function blankArticle() {
     return {
       id: null, title: '', type: '리포트', air_date: todayStr(), clip_id: '', keywords: [],
-      anchor: '', body: '', duration_sec: 0, duration_manual: false, breaking: false,
+      anchor: '', body: '', subtitles: [], embargo_at: '', memo: '', duration_sec: 0,
+      duration_manual: false, breaking: false,
       status: 'draft', review_note: '', rev: 1, author: (S.me || {}).name || '', author_id: (S.me || {}).id || '',
     };
+  }
+
+  function renderFlow(status) {
+    const flow = $('#ed-flow');
+    if (!flow) return;
+    const st = status || 'draft';
+    const steps = [
+      ['draft', '작성 중', '기자가 쓰는 중'],
+      ['submitted', '데스킹 요청', '데스크 확인 대기'],
+      [st === 'rejected' ? 'rejected' : 'approved', st === 'rejected' ? '반려' : '승인 완료', st === 'rejected' ? '사유 확인 후 다시 송고' : '큐시트 편성 가능'],
+    ];
+    const idx = st === 'draft' ? 0 : st === 'submitted' ? 1 : 2;
+    flow.innerHTML = steps.map(([key, label, hint], i) =>
+      `<div class="step ${i < idx ? 'done' : ''} ${i === idx ? 'on ' + key : ''}">
+        <span class="dot">${i < idx ? '<svg class="ic"><use href="#i-check"/></svg>' : i + 1}</span>
+        <b>${label}</b><i>${hint}</i>
+      </div>`).join('<span class="flowline"></span>');
+  }
+
+  function stopLockTimer() {
+    if (S.edLockTimer) { clearInterval(S.edLockTimer); S.edLockTimer = null; }
+  }
+
+  function renderLockCard() {
+    const card = $('#ed-lock');
+    if (!card) return;
+    const lk = S.edLock;
+    if (!lk) { card.classList.add('hidden'); card.innerHTML = ''; return; }
+    card.classList.remove('hidden');
+    const mine = !!lk.mine;
+    card.className = 'lockcard' + (mine ? ' mine' : '');
+    card.innerHTML = `<div class="lockrow">
+        <svg class="ic"><use href="#${mine ? 'i-lock' : 'i-lock'}"/></svg>
+        <b>${mine ? '내가 편집 중' : esc(lk.name) + ' 편집 중'}</b>
+        <span>${mine ? '닫으면 잠금이 풀립니다' : '다른 사람이 저장하면 덮어쓰지 않도록 막았습니다'}</span>
+      </div>
+      ${(mine || isAdmin()) ? `<button type="button" class="btn tiny ${mine ? 'ghost' : 'warn'}" id="ed-force-unlock"><svg class="ic"><use href="#i-unlock"/></svg>${mine ? '잠금 해제' : '잠금 해제'}</button>` : ''}`;
+    const btn = $('#ed-force-unlock');
+    if (btn) btn.addEventListener('click', guard(async () => {
+      await API.unlockArticle(S.editing.id);
+      if (mine) { S.edLock = null; renderLockCard(); return; }
+      await acquireLock();
+      toast('잠금을 해제하고 다시 잡았습니다.');
+    }));
+  }
+
+  async function acquireLock() {
+    if (!S.editing || S.edNew || !S.editing.id) return;
+    try {
+      const lk = await API.lockArticle(S.editing.id);
+      S.edLock = lk;
+    } catch (e) {
+      if (e.code === 'locked_by_other') {
+        const m = /🔒\s*([^\s]+)\s*편집 중/.exec(e.message || '');
+        S.edLock = { name: m ? m[1] : '다른 사람', mine: false };
+      } else { S.edLock = null; }
+    }
+    renderLockCard();
+    const blocked = S.edLock && !S.edLock.mine;
+    const owner = isAdmin() || (S.editing.author_id === (S.me || {}).id);
+    $('#ed-save').disabled = !owner || blocked;
+    $('#ed-submit').classList.toggle('hidden', !owner || blocked || S.editing.status === 'approved');
   }
 
   async function openEditor(id) {
     let a;
     if (id) { a = await guard(() => API.getArticle(id))(); if (!a) return; }
     else a = blankArticle();
-    S.editing = a; S.edNew = !id;
+    S.editing = a; S.edNew = !id; S.edLock = a.lock || null;
     $('#ed-mode').textContent = id ? '기사 수정' : '새 기사';
     $('#ed-title').value = a.title || '';
     $('#ed-type').value = TYPE_OPTIONS.includes(a.type) ? a.type : '기타';
     $('#ed-date').value = a.air_date || todayStr();
     $('#ed-clip').value = a.clip_id || '';
     $('#ed-keywords').value = (a.keywords || []).join(', ');
+    $('#ed-subtitles').value = (a.subtitles || []).join('\n');
     $('#ed-anchor').value = a.anchor || '';
     $('#ed-body').value = a.body || '';
+    $('#ed-embargo').value = embargoInput(a.embargo_at);
+    $('#ed-memo').value = a.memo || '';
     $('#ed-manual').checked = !!a.duration_manual;
     $('#ed-duration-input').value = a.duration_sec || '';
     $('#ed-duration-input').disabled = !a.duration_manual;
     $('#ed-breaking').checked = !!a.breaking;
     updateDuration();
     renderEditorStatus();
+    renderFlow(a.status);
+    renderLockCard();
     const owner = isAdmin() || a.author_id === (S.me || {}).id;
     $('#ed-save').disabled = !owner;
     $('#ed-submit').classList.toggle('hidden', !owner || a.status === 'approved');
@@ -401,12 +486,24 @@
     $('#editor').classList.remove('hidden');
     document.body.style.overflow = 'hidden';
     setTimeout(() => $('#ed-title').focus(), 50);
+    stopLockTimer();
+    if (!S.edNew && owner) {
+      await acquireLock();
+      S.edLockTimer = setInterval(() => { if (S.editing && !S.edNew) acquireLock().catch(() => {}); }, 60000);
+    }
   }
 
   function closeEditor() {
+    const id = S.editing && S.editing.id;
+    const mine = S.edLock && S.edLock.mine;
+    stopLockTimer();
     $('#editor').classList.add('hidden');
     document.body.style.overflow = '';
-    S.editing = null;
+    S.editing = null; S.edLock = null;
+    if (id && mine && API.unlockArticle) {
+      API.unlockArticle(id).catch(() => {});
+    }
+    if (S.view === 'articles' && S.articlesLoaded) loadArticles();
   }
 
   function renderEditorStatus() {
@@ -419,10 +516,11 @@
     if (a.review_note || st === 'rejected') {
       box.classList.remove('hidden');
       box.className = 'reviewbox ' + (st === 'rejected' ? 'rejected' : 'approved');
-      box.innerHTML = `<b>데스크 의견</b>${esc(a.review_note || '반려되었습니다. 다시 작성 후 송고하세요.')}`;
+      box.innerHTML = `<b>데스크 의견 ${a.reviewed_by ? '· ' + esc(a.reviewed_by) : ''}</b>${esc(a.review_note || '반려되었습니다. 다시 작성 후 송고하세요.')}`;
     } else { box.classList.add('hidden'); box.innerHTML = ''; }
     const canReview = isAdmin() && !S.edNew && st === 'submitted';
     $('#ed-review-actions').classList.toggle('hidden', !canReview);
+    renderFlow(st);
   }
 
   function editorData() {
@@ -432,8 +530,11 @@
       air_date: $('#ed-date').value || todayStr(),
       clip_id: $('#ed-clip').value.trim(),
       keywords: $('#ed-keywords').value,
+      subtitles: $('#ed-subtitles').value,
       anchor: $('#ed-anchor').value,
       body: $('#ed-body').value,
+      embargo_at: $('#ed-embargo').value || '',
+      memo: $('#ed-memo').value.trim(),
       breaking: $('#ed-breaking').checked,
       duration_manual: $('#ed-manual').checked,
       duration_sec: Number($('#ed-duration-input').value || 0),
@@ -443,12 +544,18 @@
   function updateDuration() {
     const d = editorData();
     const cps = Number((S.status && S.status.settings && S.status.settings.read_cps) || 5);
-    const chars = (d.anchor + d.body).replace(/\s/g, '').length;
+    const combined = d.anchor + d.body;
+    const chars = combined.replace(/\s/g, '').length;
+    const charsSpace = combined.replace(/\r/g, '').length;
     let sec = d.duration_manual ? Number($('#ed-duration-input').value || 0) : (chars ? Math.max(1, Math.ceil(chars / cps)) : 0);
     $('#ed-duration').textContent = mmss(sec);
-    $('#ed-chars').textContent = chars.toLocaleString() + '자';
+    $('#ed-chars').textContent = '공백 제외 ' + chars.toLocaleString() + '자';
     $('#ed-cps').textContent = cps.toFixed(1) + '자/초';
+    $('#ed-chars-space').textContent = '공백 포함 ' + charsSpace.toLocaleString() + '자';
+    $('#ed-speed').textContent = '분당 ' + Math.round(cps * 60) + '자';
     if (!d.duration_manual) $('#ed-duration-input').value = sec;
+    const n = d.subtitles.split(/\r?\n/).filter(x => x.trim()).length;
+    $('#ed-subcount').textContent = n + '줄 · 큐시트·인쇄·소니 XML의 sscount에 들어갑니다';
   }
 
   const saveEditor = guard(async (thenSubmit) => {
@@ -464,10 +571,11 @@
     S.editing = saved; S.edNew = false;
     if (thenSubmit) {
       if (saved.status !== 'approved') saved = await API.submitArticle(saved.id);
-      toast('송고했습니다. 데스크가 확인합니다.');
+      toast('데스킹 요청을 보냈습니다. 데스크가 확인합니다.');
     } else {
       toast('저장했습니다.');
     }
+    stopLockTimer();
     closeEditor();
     await loadArticles();
     if (S.view === 'cuesheet') await loadCue();
@@ -479,6 +587,7 @@
     if (!ok) return;
     await API.deleteArticle(S.editing.id);
     toast('삭제했습니다.');
+    stopLockTimer();
     closeEditor();
     await loadArticles();
     if (S.view === 'cuesheet') await loadCue();
@@ -486,11 +595,12 @@
 
   const reviewEditor = guard(async (decision) => {
     if (!S.editing) return;
-    const note = decision === 'reject' ? (window.prompt('반려 사유를 적어 주세요') || '') : (window.prompt('데스크 의견(선택)') || '');
+    const note = ($('#ed-review-note').value || '').trim();
+    if (decision === 'reject' && !note) return toast('반려 사유를 적어 주세요.');
     const saved = await API.reviewArticle(S.editing.id, decision, note);
     S.editing = saved;
     renderEditorStatus();
-    toast(decision === 'approve' ? '승인했습니다.' : '반려했습니다.');
+    toast(decision === 'approve' ? '승인 완료로 바꿨습니다.' : '반려했습니다.');
     await loadArticles();
   });
 
@@ -499,12 +609,23 @@
     $('#ed-save').addEventListener('click', () => saveEditor(false));
     $('#ed-submit').addEventListener('click', () => saveEditor(true));
     $('#ed-delete').addEventListener('click', deleteEditor);
-    ['#ed-anchor', '#ed-body'].forEach(sel => $(sel).addEventListener('input', updateDuration));
+    ['#ed-anchor', '#ed-body', '#ed-subtitles'].forEach(sel => $(sel).addEventListener('input', updateDuration));
     $('#ed-manual').addEventListener('change', (e) => {
       $('#ed-duration-input').disabled = !e.target.checked;
       updateDuration();
     });
     $('#ed-duration-input').addEventListener('input', updateDuration);
+    $('#ed-apply-time').addEventListener('click', () => {
+      const cps = Number((S.status && S.status.settings && S.status.settings.read_cps) || 5);
+      const chars = ($('#ed-anchor').value + $('#ed-body').value).replace(/\s/g, '').length;
+      const sec = chars ? Math.max(1, Math.ceil(chars / cps)) : 0;
+      if (!sec) return toast('본문이나 앵커 멘트를 먼저 입력하세요.');
+      $('#ed-manual').checked = true;
+      $('#ed-duration-input').disabled = false;
+      $('#ed-duration-input').value = sec;
+      updateDuration();
+      toast('예상시간 ' + mmss(sec) + '을 소요시간으로 적용했습니다.');
+    });
     $('#ed-review-actions').addEventListener('click', (e) => {
       const b = e.target.closest('[data-review]');
       if (b) reviewEditor(b.dataset.review);
@@ -594,6 +715,40 @@
     await loadPicker();
   });
 
+  const READ_META = {
+    male: { icon: 'i-anchor-m', label: '남자 앵커' },
+    female: { icon: 'i-anchor-f', label: '여자 앵커' },
+    both: { icon: 'i-two', label: '남+여 투샷' },
+    vcr: { icon: 'i-vcr', label: '완제품 VCR' },
+    '': { icon: 'i-read-none', label: '없음' },
+  };
+  const KIND_META = {
+    '전타이틀': { icon: 'i-title-in', label: '전타이틀' },
+    '후타이틀': { icon: 'i-title-out', label: '후타이틀' },
+    '광고': { icon: 'i-ad', label: '광고' },
+    'CM': { icon: 'i-ad', label: 'CM' },
+    '오늘의 영상': { icon: 'i-vod', label: '오늘의 영상' },
+    '주요 단신': { icon: 'i-brief', label: '주요 단신' },
+    '단신': { icon: 'i-brief', label: '단신' },
+  };
+
+  function readPicker(it) {
+    const cur = it.read || '';
+    const meta = READ_META[cur] || READ_META[''];
+    return `<span class="readpick r-${cur || 'none'}" title="진행/읽기 — ${meta.label}">
+      <svg class="ic"><use href="#${meta.icon}"/></svg>
+      <select data-act="read" aria-label="진행 아이콘">
+        ${Object.keys(READ_META).map(k => `<option value="${k}" ${k === cur ? 'selected' : ''}>${READ_META[k].label}</option>`).join('')}
+      </select>
+    </span>`;
+  }
+
+  function kindBadge(it) {
+    if (!it.custom) return '';
+    const meta = KIND_META[it.type] || { icon: 'i-doc', label: it.type || '비기사' };
+    return `<span class="kind k-${esc(it.type || '기타')}"><svg class="ic"><use href="#${meta.icon}"/></svg>${esc(meta.label)}</span>`;
+  }
+
   function renderCue() {
     const c = S.cue || { items: [] };
     const locked = !!(c.locked || c.status === 'confirmed');
@@ -602,6 +757,7 @@
     if (wrap) wrap.classList.toggle('readonly', ro);
     $('#cue-title').disabled = ro || locked;
     $('#cue-target').disabled = ro || locked;
+    $('#cue-add-custom').disabled = ro || locked;
     ['#cue-staff-writer', '#cue-staff-anchor', '#cue-staff-td', '#cue-staff-pd']
       .forEach(sel => { const el = $(sel); if (el) el.disabled = ro || locked; });
 
@@ -622,25 +778,31 @@
         .map(([k, v]) => `<span><i>${k}</i>${v ? esc(v) : '–'}</span>`).join('');
     }
     const chip = $('#cue-status');
-    chip.textContent = locked ? '확정·잠금' : '작성중';
-    chip.className = 'chip ' + (locked ? 'confirmed' : 'draft');
+    chip.textContent = c.finalized ? '방송 완료' : (locked ? '확정·잠금' : '작성중');
+    chip.className = 'chip ' + (c.finalized ? 'aired' : (locked ? 'confirmed' : 'draft'));
     $('#cue-confirm').classList.toggle('hidden', locked || !isAdmin());
     $('#cue-unlock').classList.toggle('hidden', !locked || !isAdmin());
+    $('#cue-complete').classList.toggle('hidden', !!c.finalized || !isAdmin());
+    $('#cue-complete-cancel').classList.toggle('hidden', !c.finalized || !isAdmin());
 
     // 요약
     const total = (c.items || []).reduce((s, it) => s + (it.duration_sec || 0), 0);
     const target = c.target_sec || 0;
     const diff = target ? target - total : null;
     const sum = $('#cue-summary');
+    const used = c.used_duration_sec !== undefined ? c.used_duration_sec : total;
     sum.innerHTML = `
       <div class="sum"><span>뉴스</span><strong style="font-size:14px">${esc(c.news_name || newsName(currentNews()))}</strong></div>
-      <div class="sum"><span>항목</span><strong>${(c.items || []).length}건</strong></div>
+      <div class="sum"><span>항목</span><strong>${(c.items || []).length}건${(c.custom_count || 0) ? ' <i class="of">(비기사 ' + c.custom_count + ')</i>' : ''}</strong></div>
       <div class="sum"><span>총 소요</span><strong>${mmss(total)}</strong></div>
+      <div class="sum"><span>실방송</span><strong>${mmss(used)}</strong></div>
+      <div class="sum"><span>자막</span><strong>${c.subtitle_count || 0}건</strong></div>
       <div class="sum"><span>목표</span><strong>${target ? mmss(target) : '—'}</strong></div>
       <div class="sum diff ${diff === null ? '' : diff < 0 ? 'over' : diff > 0 ? 'under' : ''}">
         <span>${diff === null ? '여유/초과' : diff < 0 ? '초과' : diff > 0 ? '여유' : '정확'}</span>
         <strong>${diff === null ? '—' : (diff < 0 ? '-' : diff > 0 ? '+' : '±') + mmss(Math.abs(diff))}</strong>
-      </div>`;
+      </div>
+      <div class="sum"><span>방송 완료</span><strong>${c.finalized ? (c.finalized_by ? esc(c.finalized_by) : '확정') : '—'}</strong></div>`;
 
     // 런다운
     const list = $('#rundown-list');
@@ -654,15 +816,19 @@
     let offset = 0;
     list.innerHTML = c.items.map((it, i) => {
       const start = offset; offset += it.duration_sec || 0;
-      const cls = [it.status === 'ON AIR' ? 'onair' : '', it.status === 'SKIP' ? 'skip' : ''].join(' ');
+      const cls = [it.status === 'ON AIR' ? 'onair' : '', it.status === 'SKIP' ? 'skip' : '', it.custom ? 'custom' : ''].join(' ');
       return `
       <div class="ritem ${cls}" data-item="${esc(it.id)}" draggable="${locked ? 'false' : 'true'}">
-        <div class="handle" title="끌어서 순서 이동">⠿</div>
+        <div class="handle" title="끌어서 순서 이동"><svg class="ic"><use href="#i-cuesheet"/></svg></div>
         <div class="main">
           <div class="line1">
             <span class="num">${String(i + 1).padStart(2, '0')}</span>
+            ${readPicker(it)}
             <span class="badge ${esc(it.badge || '–')}">${esc(it.badge || '–')}</span>
+            ${kindBadge(it)}
             <span class="rtitle">${it.breaking ? '<span class="chip breaking">속보</span> ' : ''}${esc(it.title)}</span>
+            ${it.embargo_at ? `<span class="chip embargo"><svg class="ic"><use href="#i-clock"/></svg>${esc(embargoText(it.embargo_at))}</span>` : ''}
+            ${it.subtitle_count ? `<span class="chip cc"><svg class="ic"><use href="#i-cc"/></svg>${it.subtitle_count}</span>` : ''}
           </div>
           <div class="line2">
             <span class="mono">${mmss(start)}</span>
@@ -675,13 +841,13 @@
           </div>
         </div>
         <div class="ctl">
-          <button class="iconbtn bolt ${it.breaking ? 'on' : ''}" data-act="breaking" title="긴급 속보 표시">⚡</button>
+          <button class="iconbtn bolt ${it.breaking ? 'on' : ''}" data-act="breaking" title="긴급 속보 표시"><svg class="ic"><use href="#i-bolt"/></svg></button>
           <select class="rstatus" data-act="status" data-st="${esc(it.status)}" ${locked ? 'disabled' : ''}>
             ${ITEM_STATUS.map(s => `<option ${s === it.status ? 'selected' : ''}>${s}</option>`).join('')}
           </select>
-          <button class="iconbtn" data-act="up" title="위로">↑</button>
-          <button class="iconbtn" data-act="down" title="아래로">↓</button>
-          <button class="iconbtn del" data-act="del" title="빼기">✕</button>
+          <button class="iconbtn" data-act="up" title="위로"><svg class="ic"><use href="#i-up"/></svg></button>
+          <button class="iconbtn" data-act="down" title="아래로"><svg class="ic"><use href="#i-down"/></svg></button>
+          <button class="iconbtn del" data-act="del" title="빼기"><svg class="ic"><use href="#i-close"/></svg></button>
         </div>
       </div>`;
     }).join('');
@@ -718,8 +884,7 @@
   }
 
   const persistOrder = guard(async (items) => {
-    const payload = { items: items.map(it => ({ id: it.id, article_id: it.article_id, status: it.status, breaking: it.breaking, note: it.note })) };
-    S.cue = await API.saveCuesheet(S.cueDate, currentNews(), payload);
+    S.cue = await API.saveCuesheet(S.cueDate, currentNews(), { items: plainItemsOf(items) });
     renderCue();
   });
 
@@ -805,6 +970,13 @@
       }
     }));
     $('#rundown-list').addEventListener('change', guard(async (e) => {
+      const readSel = e.target.closest('select[data-act="read"]');
+      if (readSel) {
+        const itemId = readSel.closest('.ritem').dataset.item;
+        S.cue = await API.setCueRead(S.cueDate, currentNews(), itemId, readSel.value);
+        renderCue();
+        return;
+      }
       const sel = e.target.closest('select[data-act="status"]');
       if (!sel) return;
       const itemId = sel.closest('.ritem').dataset.item;
@@ -854,6 +1026,72 @@
       renderCue();
       toast('잠금을 해제했습니다.');
     }));
+    $('#cue-complete').addEventListener('click', guard(async () => {
+      if (!(S.cue.items || []).length) return toast('기사를 먼저 담으세요.');
+      const ok = await confirmBox(newsName(currentNews()) + ' 큐시트를 방송 완료로 확정할까요?\n구형 큐시트의 ‘방송’ 확정과 같으며 [확정 취소]로 되돌릴 수 있습니다.', '방송 완료');
+      if (!ok) return;
+      S.cue = await API.completeCue(S.cueDate, currentNews());
+      renderCue();
+      toast('방송 완료로 확정했습니다.');
+    }));
+    $('#cue-complete-cancel').addEventListener('click', guard(async () => {
+      S.cue = await API.cancelCompleteCue(S.cueDate, currentNews());
+      renderCue();
+      toast('방송 완료 확정을 취소했습니다.');
+    }));
+    $('#cue-add-custom').addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (!isAdmin()) return toast('큐시트 편성은 데스크만 할 수 있습니다.');
+      if (S.cue.locked) return toast('확정된 큐시트입니다. 먼저 잠금을 해제하세요.');
+      $('#cue-preset-pop').classList.toggle('hidden');
+    });
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('#cue-preset-pop') && !e.target.closest('#cue-add-custom')) {
+        $('#cue-preset-pop').classList.add('hidden');
+      }
+    });
+    $('#cue-preset-pop').addEventListener('click', guard(async (e) => {
+      const btn = e.target.closest('button[data-preset]');
+      if (!btn) return;
+      $('#cue-preset-pop').classList.add('hidden');
+      const preset = btn.dataset.preset;
+      if (preset === '__custom') {
+        $('#cs-custom-type').value = '전타이틀';
+        $('#cs-custom-title').value = '';
+        $('#cs-custom-dur').value = '';
+        $('#custom-sheet').classList.remove('hidden');
+        setTimeout(() => $('#cs-custom-title').focus(), 40);
+        return;
+      }
+      const meta = {
+        '전타이틀': { dur: 5, title: '전타이틀' },
+        '후타이틀': { dur: 5, title: '후타이틀' },
+        '광고': { dur: 15, title: '광고(CM)' },
+        '오늘의 영상': { dur: 30, title: '오늘의 영상' },
+        '주요 단신': { dur: 30, title: '주요 단신' },
+      }[preset];
+      if (!meta) return;
+      const items = ((S.cue || {}).items || []).slice();
+      items.push({ id: 'it_' + Math.random().toString(36).slice(2, 10), article_id: '', custom: true,
+                   title: meta.title, type: preset, duration_sec: meta.dur, status: '대기',
+                   breaking: false, note: '', read: '' });
+      S.cue = await API.saveCuesheet(S.cueDate, currentNews(), { items: plainItemsOf(items) });
+      renderCue();
+      toast(meta.title + ' 항목을 편성했습니다. (' + meta.dur + '초)');
+    }));
+    $('#cs-custom-close').addEventListener('click', () => $('#custom-sheet').classList.add('hidden'));
+    $('#cs-custom-add').addEventListener('click', guard(async () => {
+      const title = $('#cs-custom-title').value.trim();
+      if (!title) return toast('제목을 입력하세요.');
+      const dur = parseMMSS($('#cs-custom-dur').value);
+      const items = ((S.cue || {}).items || []).slice();
+      items.push({ id: 'it_' + Math.random().toString(36).slice(2, 10), article_id: '', custom: true,
+                   title, type: $('#cs-custom-type').value, duration_sec: dur, status: '대기', breaking: false, note: '', read: '' });
+      S.cue = await API.saveCuesheet(S.cueDate, currentNews(), { items: plainItemsOf(items) });
+      $('#custom-sheet').classList.add('hidden');
+      renderCue();
+      toast('비기사 항목을 편성했습니다.');
+    }));
     $('#cue-print').addEventListener('click', () => {
       window.open('print.html?date=' + encodeURIComponent(S.cueDate) + '&news=' + encodeURIComponent(currentNews()), '_blank');
     });
@@ -869,7 +1107,7 @@
       $('#cue-export-pop').classList.add('hidden');
       if (b.dataset.export) {
         await API.exportDownload(S.cueDate, currentNews(), b.dataset.export);
-        const fmtName = { json: 'JSON', csv: 'CSV', xml: 'XML', txt: 'TXT', maxnine: 'MaxNine 송출 XML' }[b.dataset.export] || b.dataset.export.toUpperCase();
+        const fmtName = { json: 'JSON', csv: 'CSV', xml: 'XML', txt: 'TXT', maxnine: 'MaxNine 송출 XML', sony: '소니 큐시트 XML' }[b.dataset.export] || b.dataset.export.toUpperCase();
         toast(fmtName + ' 파일을 내려받았습니다.');
       } else if (b.dataset.exportFolder) {
         const r = await API.exportToFolder(S.cueDate, currentNews());
@@ -879,7 +1117,13 @@
   }
 
   function plainItems() {
-    return ((S.cue || {}).items || []).map(it => ({ id: it.id, article_id: it.article_id, status: it.status, breaking: it.breaking, note: it.note }));
+    return plainItemsOf((S.cue || {}).items || []);
+  }
+  function plainItemsOf(items) {
+    return (items || []).map(it => it.custom
+      ? { id: it.id, article_id: '', title: it.title, type: it.type, duration_sec: it.duration_sec,
+          status: it.status, breaking: it.breaking, note: it.note }
+      : { id: it.id, article_id: it.article_id, status: it.status, breaking: it.breaking, note: it.note });
   }
   function parseMMSS(text) {
     const t = String(text || '').trim();
@@ -990,7 +1234,8 @@
     if ($('#panel-sync')) $('#panel-sync').classList.toggle('hidden', API.mode === 'cloud');
     if ($('#panel-admin-pw')) $('#panel-admin-pw').classList.toggle('hidden', !builtinAdmin);
     if ($('#panel-my-pin')) $('#panel-my-pin').classList.toggle('hidden', builtinAdmin || !isAdmin());
-    if ($('#app-version')) $('#app-version').textContent = 'v' + ((S.status && S.status.version) || '1.1.1');
+    if ($('#app-version')) $('#app-version').textContent = 'v' + ((S.status && S.status.version) || '1.2.0');
+    if ($('#app-ver')) $('#app-ver').textContent = 'v' + ((S.status && S.status.version) || '1.2.0');
     await refreshStatus();
     if (!isAdmin()) return;
     S.settings = await API.getSettings().catch(() => null);
@@ -1000,6 +1245,7 @@
       $('#set-channel').value = S.settings.channel_title || '';
       $('#set-cps').value = S.settings.read_cps || 5;
       $$('#set-formats input').forEach(el => { el.checked = (S.settings.export_formats || []).includes(el.value); });
+      $('#set-sony-body').checked = S.settings.sony_body !== false;
     }
     await loadUsers();
     renderDrive();
@@ -1080,13 +1326,22 @@ NEWSDESK_GOOGLE_CLIENT_ID / NEWSDESK_GOOGLE_CLIENT_SECRET 환경변수를 설정
     $('#set-dir-save').addEventListener('click', guard(async () => {
       const dir = $('#set-export-dir').value.trim();
       const formats = $$('#set-formats input:checked').map(el => el.value);
-      S.settings = await API.saveSettings({ export_dir: dir, auto_export: $('#set-auto-export').checked, export_formats: formats });
+      S.settings = await API.saveSettings({ export_dir: dir, auto_export: $('#set-auto-export').checked, export_formats: formats,
+                                            sony_body: $('#set-sony-body').checked });
       toast(dir ? '송출 폴더를 저장했습니다.' : '송출 폴더를 비웠습니다.');
       await refreshStatus();
     }));
     $('#set-auto-export').addEventListener('change', guard(async () => {
       await API.saveSettings({ auto_export: $('#set-auto-export').checked });
     }));
+    $('#set-sony-body').addEventListener('change', guard(async () => {
+      await API.saveSettings({ sony_body: $('#set-sony-body').checked });
+      toast($('#set-sony-body').checked ? '소니 XML 본문 포함을 켰습니다.' : '소니 XML 본문을 비웠습니다(원문 규격).');
+    }));
+    $$('#set-formats input').forEach(el => el.addEventListener('change', guard(async () => {
+      const formats = $$('#set-formats input:checked').map(x => x.value);
+      await API.saveSettings({ export_formats: formats });
+    })));
     $('#set-dir-export').addEventListener('click', guard(async () => {
       const r = await API.exportToFolder(S.cueDate, currentNews());
       $('#set-export-result').textContent = '저장 위치: ' + r.dir + ' · ' + (r.files || []).map(f => f.name).join(', ');
@@ -1384,12 +1639,153 @@ NEWSDESK_GOOGLE_CLIENT_ID / NEWSDESK_GOOGLE_CLIENT_SECRET 환경변수를 설정
     }));
   }
 
+  /* ─────────────────────────── 기획 · 이슈 보드 ─────────────────────────── */
+  const loadPlan = guard(async () => {
+    S.plan = await API.getPlan(S.planDate);
+    $('#plan-date').value = S.planDate;
+    renderPlan();
+  });
+
+  function renderPlan() {
+    const p = S.plan || { issues: [], dispatch: [] };
+    const issues = p.issues || [];
+    const dispatch = p.dispatch || [];
+    $('#plan-counts').textContent = `아이템 ${issues.length}건 · 기사화 ${issues.filter(i => i.article_id).length} · 배차 ${dispatch.length}`;
+    const board = $('#plan-board');
+    $('#plan-empty').classList.toggle('hidden', !!issues.length);
+    board.innerHTML = issues.map(it => `
+      <article class="pcard pri-${esc(it.priority)}" data-issue="${esc(it.id)}">
+        <div class="ptop">
+          <span class="pri">${esc(it.priority)}</span>
+          <span class="chip ${it.status === '기사화' ? 'approved' : it.status === '취재중' ? 'submitted' : 'draft'}">${esc(it.status)}</span>
+          ${it.article_id ? '<span class="chip cc"><svg class="ic"><use href="#i-doc"/></svg>기사</span>' : ''}
+        </div>
+        <input class="ptitle" data-pact="title" value="${esc(it.title)}" maxlength="160" aria-label="기획 제목">
+        <textarea class="pnote" data-pact="note" rows="2" placeholder="메모 · 취재 포인트" aria-label="메모">${esc(it.note || '')}</textarea>
+        <div class="prow2">
+          <label class="mini"><svg class="ic"><use href="#i-user"/></svg><input data-pact="reporter" value="${esc(it.reporter || '')}" placeholder="기자" maxlength="40"></label>
+          <select data-pact="priority" aria-label="중요도">${['보통', '중요', '긴급'].map(x => `<option ${x === it.priority ? 'selected' : ''}>${x}</option>`).join('')}</select>
+          <select data-pact="status" aria-label="상태">${['아이디어', '취재중', '기사화', '보류'].map(x => `<option ${x === it.status ? 'selected' : ''}>${x}</option>`).join('')}</select>
+        </div>
+        <div class="pactions">
+          ${it.article_id
+            ? `<button type="button" class="btn tiny" data-pact="open"><svg class="ic"><use href="#i-articles"/></svg>기사 열기</button>`
+            : `<button type="button" class="btn tiny primary" data-pact="convert"><svg class="ic"><use href="#i-plus"/></svg>기사로 전환</button>`}
+          <button type="button" class="btn tiny ghost" data-pact="del"><svg class="ic"><use href="#i-trash"/></svg>삭제</button>
+        </div>
+      </article>`).join('');
+
+    const box = $('#dispatch-table');
+    $('#dispatch-empty').classList.toggle('hidden', !!dispatch.length);
+    box.innerHTML = dispatch.length ? `
+      <div class="dprow dphead"><span>시간</span><span>기자</span><span>차량</span><span>행선지</span><span>취재 내용</span><span>상태</span><span></span></div>
+      ${dispatch.map(it => `
+      <div class="dprow" data-dp="${esc(it.id)}">
+        <input data-dact="time" value="${esc(it.time || '')}" placeholder="09:30" maxlength="5" aria-label="시간">
+        <input data-dact="reporter" value="${esc(it.reporter || '')}" aria-label="기자">
+        <input data-dact="vehicle" value="${esc(it.vehicle || '')}" aria-label="차량">
+        <input data-dact="destination" value="${esc(it.destination || '')}" aria-label="행선지">
+        <input data-dact="purpose" value="${esc(it.purpose || '')}" aria-label="취재 내용">
+        <select data-dact="status" aria-label="상태">${['예정', '진행', '완료', '취소'].map(x => `<option ${x === it.status ? 'selected' : ''}>${x}</option>`).join('')}</select>
+        <button type="button" class="iconbtn del" data-dact="del" title="배차 삭제"><svg class="ic"><use href="#i-close"/></svg></button>
+      </div>`).join('')}` : '';
+    if (!isAdmin()) {
+      $$('#dispatch-table input, #dispatch-table select').forEach(el => { el.disabled = true; });
+      $$('#dispatch-table [data-dact="del"]').forEach(el => el.classList.add('hidden'));
+      $('#dispatch-add-form').classList.add('hidden');
+    } else {
+      $('#dispatch-add-form').classList.remove('hidden');
+    }
+  }
+
+  function bindPlan() {
+    $('#plan-date').addEventListener('change', (e) => { S.planDate = e.target.value || todayStr(); loadPlan(); });
+    $('#plan-prev').addEventListener('click', () => { S.planDate = addDays(S.planDate, -1); loadPlan(); });
+    $('#plan-next').addEventListener('click', () => { S.planDate = addDays(S.planDate, 1); loadPlan(); });
+    $('#plan-today').addEventListener('click', () => { S.planDate = todayStr(); loadPlan(); });
+    $('#plan-refresh').addEventListener('click', () => loadPlan());
+    $('#plan-add-form').addEventListener('submit', guard(async (e) => {
+      e.preventDefault();
+      const title = $('#plan-title').value.trim();
+      if (!title) return toast('기획 아이템 제목을 입력하세요.');
+      S.plan = await API.addPlanIssue(S.planDate, {
+        title, reporter: $('#plan-reporter').value.trim(),
+        priority: $('#plan-priority').value, note: $('#plan-note').value.trim(),
+      });
+      $('#plan-title').value = ''; $('#plan-note').value = '';
+      renderPlan();
+      toast('기획 아이템을 올렸습니다.');
+    }));
+    $('#plan-board').addEventListener('change', guard(async (e) => {
+      const el = e.target.closest('[data-pact]');
+      if (!el) return;
+      const card = el.closest('[data-issue]');
+      const id = card.dataset.issue;
+      const act = el.dataset.pact;
+      if (['title', 'note', 'reporter', 'priority', 'status'].includes(act)) {
+        S.plan = await API.updatePlanIssue(S.planDate, id, { [act]: el.value });
+        renderPlan();
+      }
+    }));
+    $('#plan-board').addEventListener('click', guard(async (e) => {
+      const btn = e.target.closest('button[data-pact]');
+      if (!btn) return;
+      const card = btn.closest('[data-issue]');
+      const id = card.dataset.issue;
+      const act = btn.dataset.pact;
+      if (act === 'convert') {
+        const r = await API.planIssueToArticle(S.planDate, id);
+        S.plan = r.plan;
+        renderPlan();
+        toast('기사로 전환했습니다. 내용을 이어서 쓰세요.');
+        await loadArticles();
+        if (r.article) openEditor(r.article.id);
+      } else if (act === 'open') {
+        const it = (S.plan.issues || []).find(x => x.id === id);
+        if (it && it.article_id) openEditor(it.article_id);
+      } else if (act === 'del') {
+        const ok = await confirmBox('이 기획 아이템을 지울까요?', '삭제');
+        if (!ok) return;
+        S.plan = await API.deletePlanIssue(S.planDate, id);
+        renderPlan();
+        toast('지웠습니다.');
+      }
+    }));
+    $('#dispatch-add-form').addEventListener('submit', guard(async (e) => {
+      e.preventDefault();
+      const destination = $('#dp-destination').value.trim();
+      if (!destination) return toast('행선지를 입력하세요.');
+      S.plan = await API.addDispatch(S.planDate, {
+        time: $('#dp-time').value.trim(), reporter: $('#dp-reporter').value.trim(),
+        vehicle: $('#dp-vehicle').value.trim(), destination, purpose: $('#dp-purpose').value.trim(),
+      });
+      ['#dp-time', '#dp-reporter', '#dp-vehicle', '#dp-destination', '#dp-purpose'].forEach(s => { $(s).value = ''; });
+      renderPlan();
+      toast('배차를 추가했습니다.');
+    }));
+    $('#dispatch-table').addEventListener('change', guard(async (e) => {
+      const el = e.target.closest('[data-dact]');
+      if (!el || el.dataset.dact === 'del') return;
+      const row = el.closest('[data-dp]');
+      S.plan = await API.updateDispatch(S.planDate, row.dataset.dp, { [el.dataset.dact]: el.value });
+      renderPlan();
+    }));
+    $('#dispatch-table').addEventListener('click', guard(async (e) => {
+      const btn = e.target.closest('[data-dact="del"]');
+      if (!btn) return;
+      S.plan = await API.deleteDispatch(S.planDate, btn.closest('[data-dp]').dataset.dp);
+      renderPlan();
+      toast('배차를 지웠습니다.');
+    }));
+  }
+
   /* ─────────────────────────── 공통 이벤트 ─────────────────────────── */
   function bindGlobal() {
     bindLogin();
     bindArticleFilters();
     bindEditor();
     bindCue();
+    bindPlan();
     bindNotices();
     bindSettings();
     bindCloud();
