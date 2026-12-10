@@ -23,6 +23,105 @@
   let signature = '';
   let activeIndex = -1;
 
+  /* ───────────── 단축키(넘패드·방향키·페이지키, 사용자가 바꿀 수 있음) ─────────────
+     키는 event.code 로 구분한다 → 넘패드 4(Numpad4)와 숫자 4(Digit4)를 따로 쓸 수 있다. */
+  const KEY_STORE = 'nd.p.keys';
+  const KEY_ACTIONS = [
+    { id: 'prev', label: '이전 기사' },
+    { id: 'next', label: '다음 기사' },
+    { id: 'speed_up', label: '속도 빠르게' },
+    { id: 'speed_down', label: '속도 느리게' },
+    { id: 'toggle', label: '재생 / 일시정지' },
+    { id: 'mirror', label: '좌우 반전(거울)' },
+  ];
+  const DEFAULT_KEYS = {
+    prev: ['KeyP', 'ArrowLeft', 'PageUp', 'Digit4', 'Numpad4'],
+    next: ['KeyN', 'ArrowRight', 'PageDown', 'Digit6', 'Numpad6'],
+    speed_up: ['ArrowUp', 'Digit8', 'Numpad8', 'Equal', 'NumpadAdd'],
+    speed_down: ['ArrowDown', 'Digit2', 'Numpad2', 'Minus', 'NumpadSubtract'],
+    toggle: ['Space', 'Enter', 'NumpadEnter', 'Digit0', 'Digit5', 'Numpad0', 'Numpad5'],
+    mirror: ['KeyM'],
+  };
+  let customKeys = {};
+  try { customKeys = JSON.parse(localStorage.getItem(KEY_STORE) || '{}') || {}; } catch (e) { customKeys = {}; }
+  let capturing = null;   // 단축키 지정 중인 동작 id
+
+  function keyMap() {
+    // 사용자가 지정한 키가 기본값보다 먼저(우선) 잡힌다 → 같은 키가 두 동작을 부르지 않는다
+    const map = {};
+    KEY_ACTIONS.forEach(a => (customKeys[a.id] || []).forEach(code => { if (!map[code]) map[code] = a.id; }));
+    KEY_ACTIONS.forEach(a => (DEFAULT_KEYS[a.id] || []).forEach(code => { if (!map[code]) map[code] = a.id; }));
+    return map;
+  }
+
+  function keyLabel(code) {
+    const named = {
+      Space: 'Space', Enter: 'Enter', NumpadEnter: '넘패드Enter', Escape: 'Esc',
+      ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓',
+      PageUp: 'PageUp', PageDown: 'PageDown', Home: 'Home', End: 'End',
+      Equal: '=', Minus: '-', NumpadAdd: '넘패드+', NumpadSubtract: '넘패드-',
+      NumpadMultiply: '넘패드*', NumpadDivide: '넘패드/', NumpadDecimal: '넘패드.',
+      Backspace: 'Backspace', Tab: 'Tab', Comma: ',', Period: '.', Slash: '/',
+    };
+    if (named[code]) return named[code];
+    let m = /^Key([A-Z])$/.exec(code);
+    if (m) return m[1];
+    m = /^Digit(\d)$/.exec(code);
+    if (m) return m[1];
+    m = /^Numpad(\d)$/.exec(code);
+    if (m) return '넘패드' + m[1];
+    return String(code || '').replace(/^Numpad/, '넘패드');
+  }
+
+  function actionKeys(id) {
+    const mine = customKeys[id];
+    return (mine && mine.length) ? mine : (DEFAULT_KEYS[id] || []);
+  }
+
+  function runAction(id) {
+    if (id === 'prev') jumpItem(activeIndex - 1);
+    else if (id === 'next') jumpItem(activeIndex + 1);
+    else if (id === 'speed_up') setSpeed(speed + 4);
+    else if (id === 'speed_down') setSpeed(speed - 4);
+    else if (id === 'toggle') togglePlay();
+    else if (id === 'mirror') $('#pmirror').click();
+  }
+
+  function renderKeys() {
+    const list = $('#ks-list');
+    if (!list) return;
+    list.innerHTML = KEY_ACTIONS.map(a => {
+      const isCustom = !!(customKeys[a.id] && customKeys[a.id].length);
+      const chips = actionKeys(a.id)
+        .map(c => `<span class="kchip${isCustom ? ' custom' : ''}">${esc(keyLabel(c))}</span>`).join('');
+      const cap = capturing === a.id;
+      return `<div class="ksrow${cap ? ' capturing' : ''}" data-act="${a.id}">
+        <span class="ksname">${esc(a.label)}</span>
+        <span class="kskeys">${cap ? '<i>키를 누르세요… (Esc 취소)</i>' : chips}</span>
+        <button type="button" class="kbtn" data-bind="${a.id}">키 지정</button>
+      </div>`;
+    }).join('');
+    const sheet = $('#keysheet');
+    if (sheet) sheet.classList.toggle('hidden', sheet.dataset.open !== '1');
+  }
+
+  function refreshHint() {
+    const hint = $('#phint');
+    if (!hint) return;
+    const pick = (id, n) => actionKeys(id).slice(0, n).map(keyLabel).join('/');
+    hint.textContent = `이전 ${pick('prev', 3)} · 재생 ${pick('toggle', 2)} · 다음 ${pick('next', 3)}`
+      + ` · 속도 ${pick('speed_up', 2)}/${pick('speed_down', 2)} · 거울 ${pick('mirror', 1)}`;
+  }
+
+  function openKeys(open) {
+    const sheet = $('#keysheet');
+    if (!sheet) return;
+    sheet.dataset.open = open ? '1' : '0';
+    sheet.classList.toggle('hidden', !open);
+    capturing = null;
+    renderKeys();
+  }
+
   function todayStr() {
     const d = new Date();
     return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
@@ -90,22 +189,55 @@
       const b = e.target.closest('[data-idx]');
       if (b) jumpItem(Number(b.dataset.idx));
     });
+    // 단축키 패널
+    $('#pkeys').addEventListener('click', () => openKeys($('#keysheet').dataset.open !== '1'));
+    $('#ks-close').addEventListener('click', () => openKeys(false));
+    $('#ks-reset').addEventListener('click', () => {
+      customKeys = {};
+      localStorage.removeItem(KEY_STORE);
+      renderKeys(); refreshHint();
+      toast('단축키를 기본값으로 되돌렸습니다.');
+    });
+    $('#ks-list').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-bind]');
+      if (!btn) return;
+      capturing = btn.dataset.bind;
+      renderKeys();
+    });
+
     document.addEventListener('keydown', (e) => {
+      // 단축키 지정 중 — 눌린 키를 그 동작에 저장한다(넘패드·펑션키·일반키 모두)
+      if (capturing) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.code === 'Escape') { capturing = null; renderKeys(); return; }
+        const id = capturing;
+        customKeys[id] = [e.code];
+        try { localStorage.setItem(KEY_STORE, JSON.stringify(customKeys)); } catch (err) { /* 저장 실패해도 이번엔 동작 */ }
+        capturing = null;
+        renderKeys(); refreshHint();
+        const act = KEY_ACTIONS.find(a => a.id === id);
+        toast((act ? act.label : id) + ' → ' + keyLabel(e.code) + ' 로 바꿨습니다.');
+        return;
+      }
       const tag = (e.target.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'select' || tag === 'textarea') return;
-      if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
-      else if (e.key === 'ArrowUp') { e.preventDefault(); setSpeed(speed + 4); }
-      else if (e.key === 'ArrowDown') { e.preventDefault(); setSpeed(speed - 4); }
-      else if (e.key === 'n' || e.key === 'N') { jumpItem(activeIndex + 1); }
-      else if (e.key === 'p' || e.key === 'P') { jumpItem(activeIndex - 1); }
-      else if (e.key === 'm' || e.key === 'M') { $('#pmirror').click(); }
-      else if (e.key === 'ArrowRight') { jumpItem(activeIndex + 1); }
-      else if (e.key === 'ArrowLeft') { jumpItem(activeIndex - 1); }
+      if (e.ctrlKey || e.altKey || e.metaKey) return;
+      if ($('#keysheet') && $('#keysheet').dataset.open === '1') {
+        if (e.code === 'Escape') { e.preventDefault(); openKeys(false); }
+        return;
+      }
+      const action = keyMap()[e.code];
+      if (!action) return;
+      e.preventDefault();
+      runAction(action);
     });
     // 손으로 스크롤하면 잠시 멈춘다(아나운서가 위치를 잡을 때)
     window.addEventListener('wheel', () => { if (playing) pause(); }, { passive: true });
     window.addEventListener('touchmove', () => { if (playing) pause(); }, { passive: true });
     window.addEventListener('scroll', onScroll, { passive: true });
+    renderKeys();
+    refreshHint();
   }
 
   function setSpeed(v) {
@@ -180,6 +312,10 @@
     script = data;
     signature = sig;
     $('#pnews').textContent = data.news_name || '';
+    const st = data.staff || {};
+    const staffParts = [['작성', st.writer], ['아나운서', st.anchor], ['TD', st.td], ['PD', st.pd]]
+      .filter(([, v]) => v).map(([k, v]) => k + ' ' + v);
+    if ($('#pstaff')) $('#pstaff').textContent = staffParts.length ? staffParts.join(' · ') : '—';
     syncHeader();
     $('#pstatus').textContent = (data.status === 'confirmed' ? '확정' : '작성중') + ' · ' +
       data.items.length + '건 · ' + mmss(data.total_duration_sec);
@@ -277,6 +413,7 @@
     secs.forEach((sec, i) => { if (sec.getBoundingClientRect().top <= line) idx = i; });
     if (idx !== activeIndex) {
       activeIndex = idx;
+      document.body.dataset.activeIndex = String(activeIndex);
       document.querySelectorAll('#jump button').forEach((b, i) => b.classList.toggle('on', i === idx));
       const jb = document.querySelector('#jump button.on');
       if (jb && jb.parentElement) {
@@ -297,6 +434,7 @@
     if (!el) return;
     pause();
     activeIndex = clamped;
+    document.body.dataset.activeIndex = String(activeIndex);   // 현재 꼭지(점검·자동화용)
     window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY - 108, behavior: 'smooth' });
     setTimeout(detectActive, 320);
   }

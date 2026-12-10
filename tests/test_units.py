@@ -334,6 +334,187 @@ class StoreTest(unittest.TestCase):
             self.store.get_article(art["id"])
 
     # ------------------------------------------------------------ 내보내기 포맷
+    # ------------------------------------------------------------ 큐시트 제작진
+    def test_cuesheet_staff_roundtrip(self):
+        date = "2026-12-10"
+        a1 = self._article(title="첫 기사")
+        cue = self.store.save_cuesheet(date, "news2", {
+            "items": [{"article_id": a1["id"]}],
+            "staff": {"writer": "  김데스크  ", "anchor": "이앵커", "td": "박기술", "pd": "최피디"},
+        }, ADMIN)
+        self.assertEqual(cue["staff"], {"writer": "김데스크", "anchor": "이앵커",
+                                       "td": "박기술", "pd": "최피디"})
+        # 다시 읽어도 그대로(동기화·재시작 뒤에도 유지)
+        again = self.store.get_cuesheet(date, "news2", create=False)
+        self.assertEqual(again["staff"]["anchor"], "이앵커")
+        # 한 칸만 고쳐도 나머지는 유지된다
+        cue = self.store.save_cuesheet(date, "news2", {"staff": {"anchor": "김앵커"}}, ADMIN)
+        self.assertEqual(cue["staff"]["anchor"], "김앵커")
+        self.assertEqual(cue["staff"]["td"], "박기술")
+        self.assertEqual(len(cue["items"]), 1)
+        # 빈 값은 빈 문자열, 너무 긴 값은 40자로 자른다
+        cue = self.store.save_cuesheet(date, "news2", {"staff": {"pd": "가" * 60}}, ADMIN)
+        self.assertEqual(len(cue["staff"]["pd"]), 40)
+        # 스크립트(인쇄·프롬프터)에 제작진이 함께 나온다
+        script = self.store.cuesheet_script(date, "news2")
+        self.assertEqual(script["staff"]["writer"], "김데스크")
+        self.assertEqual(script["staff"]["pd"], "가" * 40)
+
+    def test_cuesheet_staff_defaults_and_legacy(self):
+        date = "2026-12-11"
+        cue = self.store.save_cuesheet(date, "news2", {"title": "새 큐시트"}, ADMIN)
+        # 작성자를 비워 두면 저장한 사람 이름이 들어간다
+        self.assertEqual(cue["staff"], {"writer": "데스크", "anchor": "", "td": "", "pd": ""})
+        # 예전 형식(평면 필드)도 읽어 준다
+        legacy = store_mod.normalize_staff({"writer": "옛작성", "td": "옛TD"})
+        self.assertEqual(legacy, {"writer": "옛작성", "anchor": "", "td": "옛TD", "pd": ""})
+
+    # ------------------------------------------------------------ 맥스나인(송출 CMS) XML
+    @staticmethod
+    def _mx_doc(**kw):
+        doc = {
+            "channel": "뉴스 데스크", "date": "2026-12-10", "news_id": "news2",
+            "news_name": "프라임뉴스", "title": "오늘의 헤드라인", "status": "confirmed",
+            "locked": True, "total_duration_sec": 69, "target_sec": 1200, "air_time": "0820",
+            "staff": {"writer": "김데스크", "anchor": "이앵커", "td": "박기술", "pd": "최피디"},
+            "items": [
+                {"order": 1, "article_id": "2026121014524410037", "title": "주요뉴스",
+                 "type": "리포트", "author": "김기자", "duration_sec": 69, "status": "대기",
+                 "clip_id": "CT_TEST_0001", "anchor": "앵커멘트", "body": "본문"},
+                {"order": 2, "article_id": "", "title": "타이틀 CG", "type": "기타",
+                 "author": "", "duration_sec": 5, "status": "SKIP", "clip_id": ""},
+                {"order": 3, "article_id": "2026121014524410038", "title": "단신",
+                 "type": "단신", "author": "박기자", "duration_sec": 30, "status": "준비",
+                 "clip_id": ""},
+            ],
+        }
+        doc.update(kw)
+        return doc
+
+    def test_maxnine_structure(self):
+        text = exporters.render(self._mx_doc(), "maxnine").decode("utf-8")
+        self.assertFalse(text.startswith("\ufeff"))                    # BOM 없음
+        self.assertFalse(text.startswith("<?xml"))                     # XML 선언 없음
+        self.assertTrue(text.startswith("<CUESHEET>\r\n"))
+        self.assertTrue(text.endswith("</CUESHEET>"))                  # 끝에 개행 없음
+        self.assertNotIn("\n", text.replace("\r\n", ""))            # CRLF 만
+        for tag in ("<PGMKEY1>", "<PGMKEY2>", "<PGMKEY3>", "<TITLE>프라임뉴스</TITLE>",
+                    "<ONAIRDATE>20261210</ONAIRDATE>", "<ONAIRTIME>0820</ONAIRTIME>",
+                    "<BOARD>90</BOARD>", "<DURATION>2000</DURATION>", "<FIXED>Y</FIXED>",
+                    "<EXTDATA1 />", "<EXTDATA4 />", "<STORY>", "<CLIPS />"):
+            self.assertIn(tag, text)
+        self.assertIn("<SUPER>\r\n    </SUPER>", text)               # 빈 텍스트 요소 표기
+        self.assertIn("<ID>2026121014524410037  </ID>", text)          # 기사번호 21자리 RPAD
+        self.assertIn("<TYPE>1</TYPE>", text)
+        self.assertIn("<TIME>01:09</TIME>", text)
+        self.assertIn("<EXT1>김기자</EXT1>", text)
+        # 30fps 타임코드: DUR = EOM - SOM + 1프레임
+        self.assertIn("<SOM>00:00:00:00</SOM>", text)
+        self.assertIn("<EOM>00:01:08:29</EOM>", text)
+        self.assertIn("<DUR>00:01:09:00</DUR>", text)
+        self.assertIn("<TCTYPE>DF</TCTYPE>", text)
+
+    def test_maxnine_skip_and_types(self):
+        doc = self._mx_doc()
+        text = exporters.render(doc, "maxnine").decode("utf-8")
+        self.assertNotIn("타이틀 CG", text)          # SKIP 은 빼고 내보낸다
+        self.assertEqual(text.count("<STORY>"), 2)
+        self.assertEqual(text.count("<NUM>"), 2)
+        # TYPE: 리포트=1, 단신=0, (기사 없는 아이템)=3
+        self.assertEqual(exporters.mx_story_type({"article_id": "1" * 19, "type": "리포트"}), 1)
+        self.assertEqual(exporters.mx_story_type({"article_id": "1" * 19, "type": "단신"}), 0)
+        self.assertEqual(exporters.mx_story_type({"article_id": "", "type": "기타"}), 3)
+        # 클립이 없으면 <CLIPS />, 있으면 CLIP 블록
+        self.assertEqual(text.count("<CLIPS />"), 1)
+        self.assertEqual(text.count("<CLIPID>CT_TEST_0001</CLIPID>"), 1)
+        # 확정본이 아니면 FIXED=N
+        draft = exporters.render(self._mx_doc(status="draft"), "maxnine").decode("utf-8")
+        self.assertIn("<FIXED>N</FIXED>", draft)
+
+    def test_maxnine_roundtrip(self):
+        import re as _re
+
+        def parse(text):
+            def field(block, tag):
+                m = _re.search(f"<{tag}>(.*?)</{tag}>", block, _re.S)
+                return (m.group(1) if m else "").strip()
+            head_block = text.split("<STORY>")[0]
+            doc = {"title": field(head_block, "TITLE"), "date": field(head_block, "ONAIRDATE"),
+                   "air_time": field(head_block, "ONAIRTIME"), "board": field(head_block, "BOARD"),
+                   "duration": field(head_block, "DURATION"), "items": []}
+            for block in _re.findall(r"<STORY>(.*?)</STORY>", text, _re.S):
+                clip = _re.search(r"<CLIP>(.*?)</CLIP>", block, _re.S)
+                doc["items"].append({
+                    "id": field(block, "ID"), "num": field(block, "NUM"),
+                    "title": field(block, "TITLE"), "type": field(block, "TYPE"),
+                    "time": field(block, "TIME"), "ext1": field(block, "EXT1"),
+                    "clip_id": field(clip.group(1), "CLIPID") if clip else "",
+                    "eom": field(clip.group(1), "EOM") if clip else "",
+                })
+            return doc
+
+        doc = self._mx_doc()
+        first = exporters.render(doc, "maxnine").decode("utf-8")
+        parsed = parse(first)
+        self.assertEqual(parsed["title"], "프라임뉴스")
+        self.assertEqual(parsed["date"], "20261210")
+        self.assertEqual(parsed["air_time"], "0820")
+        self.assertEqual(parsed["board"], "90")
+        self.assertEqual(parsed["duration"], "2000")
+        self.assertEqual(len(parsed["items"]), 2)
+        src = [it for it in doc["items"] if it["status"] != "SKIP"]
+        for got, want in zip(parsed["items"], src):
+            self.assertEqual(got["title"], want["title"])
+            self.assertEqual(int(got["type"]), exporters.mx_story_type(want))
+            self.assertEqual(got["ext1"], want["author"])
+            self.assertEqual(got["clip_id"], want["clip_id"])
+            self.assertEqual(int(got["num"]), src.index(want) + 1)
+        # 다시 그려도(왕복) 같은 구조 — PGMKEY1(GUID)만 다르다
+        again = exporters.render(doc, "maxnine").decode("utf-8")
+        self.assertEqual(first.split("<PGMKEY1>")[0], again.split("<PGMKEY1>")[0])
+        body1 = first.split("</PGMKEY1>")[1]
+        body2 = again.split("</PGMKEY1>")[1]
+        self.assertEqual(body1, body2)
+
+    def test_maxnine_folder_and_name(self):
+        out = tempfile.mkdtemp(prefix="nd_mx_")
+        doc = self._mx_doc()
+        written = exporters.write_exports(doc, out, ["maxnine"])
+        self.assertEqual(len(written), 1)
+        name = "프라임뉴스_20261210_0820_90.xml"
+        path = os.path.join(out, "20261210", name)
+        self.assertEqual(written[0]["path"], path)
+        self.assertTrue(os.path.exists(path))
+        with open(path, "rb") as f:
+            raw = f.read()
+        # 파일 내용 = 생성 결과 (PGMKEY1 GUID 만 매번 새로 생긴다)
+        self.assertEqual(raw.split(b"</PGMKEY1>")[1], exporters.render(doc, "maxnine").split(b"</PGMKEY1>")[1])
+        self.assertIn("maxnine", exporters.FORMATS)
+        self.assertEqual(exporters.get_adapter("maxnine").ext, "xml")
+        shutil.rmtree(out, ignore_errors=True)
+
+    def test_staff_in_exports(self):
+        doc = {
+            "channel": "뉴스 데스크", "date": "2026-12-10", "news_id": "news2",
+            "news_name": "프라임뉴스", "title": "오늘의 헤드라인", "status": "confirmed",
+            "staff": {"writer": "김데스크", "anchor": "이앵커", "td": "박기술", "pd": "최피디"},
+            "items": [{"order": 1, "start_offset": 0, "type": "리포트", "title": "기사",
+                       "author": "김기자", "duration_sec": 30, "status": "대기"}],
+        }
+        js = json.loads(exporters.render(doc, "json"))
+        self.assertEqual(js["staff"]["td"], "박기술")
+        csv_text = exporters.render(doc, "csv").decode("utf-8-sig")
+        self.assertTrue(csv_text.splitlines()[0].startswith("뉴스,순번"))   # 첫 줄 머리 유지
+        for value in ("프라임뉴스", "오늘의 헤드라인", "김데스크", "이앵커", "박기술", "최피디", "2026-12-10"):
+            self.assertIn(value, csv_text)
+        xml_text = exporters.render(doc, "xml").decode("utf-8")
+        for value in ("김데스크", "이앵커", "박기술", "최피디"):
+            self.assertIn(value, xml_text)
+        self.assertIn('<staff ', xml_text)
+        txt = exporters.render(doc, "txt").decode("utf-8")
+        self.assertIn("작성자: 김데스크", txt)
+        self.assertIn("기술감독: 박기술", txt)
+
     def test_export_formats(self):
         doc = {
             "channel": "뉴스 데스크", "date": "2026-12-10", "news_id": "news2", "news_name": "뉴스투데이",

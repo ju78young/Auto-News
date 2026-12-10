@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """포터블 실행 패키지 빌드 (Windows, 설치 불필요).
 
-  python3 desktop/build_pc.py --version 1.1.0
-  python3 desktop/build_pc.py --version 1.1.0 --brand-logo logo.png --personal
+  python3 desktop/build_pc.py --version 1.1.1
+  python3 desktop/build_pc.py --version 1.1.1 --brand-logo logo.png --personal
 
 만들어지는 것:
   dist/NewsDesk_Portable_v<버전>.zip
@@ -10,7 +10,8 @@
       runtime/            Windows용 파이썬(임베디드) — 업데이트해도 그대로
       app/                server.py 등 프로그램 + docs/  — 업데이터가 교체하는 부분
       data/               (personal 빌드에서만 로고 같은 초기값)
-      run_newsdesk.bat
+      run_newsdesk.bat        (디버그 — 콘솔에서 로그 보기)
+      run_newsdesk_silent.vbs (창 없이 실행)
       README.txt
       version.txt
 
@@ -96,19 +97,34 @@ pause
 README_TXT = """뉴스 데스크 — 기사·큐시트·프롬프터·송출 리스트
 ====================================================
 
-1. run_newsdesk.bat 을 더블클릭하세요.
-2. 검은 창에 표시되는 주소를 확인하세요.
+[처음 실행]
+1. run_newsdesk_silent.vbs 를 더블클릭하세요. (검은 콘솔 창 없이 실행됩니다)
+   · 콘솔에서 로그를 보며 점검하려면 run_newsdesk.bat 을 쓰세요.
+2. 작은 '서버 상태' 창이 뜹니다 — 이 PC 주소 / 사내망 주소 / [뉴스 데스크 열기] / [서버 종료]
+   · 이 창을 X 로 닫아도 서버는 계속 실행됩니다. 다시 보려면 같은 파일을 다시 누르세요.
+   · 서버를 끌 때만 [서버 종료] 버튼을 누르세요(확인 창이 한 번 더 뜹니다).
+3. 브라우저에서 주소로 접속하세요.
      이 PC에서 :  http://127.0.0.1:8765
      사내망에서:  http://192.168.x.x:8765
-3. 브라우저가 자동으로 열립니다. 처음 한 번 관리자 비밀번호(4자 이상)를 만드세요.
-4. 사내망의 다른 PC·태블릿·폰은 '사내망에서' 주소로 접속하면 됩니다.
+4. 처음 한 번 관리자 비밀번호(4자 이상)를 만드세요.
+5. 사내망의 다른 PC·태블릿·폰은 '사내망에서' 주소로 접속하면 됩니다.
    (Windows 방화벽에서 이 포트의 인바운드 허용이 필요할 수 있습니다.)
 
+* 문제가 생기면 이 폴더의 data\\server.log 를 여세요. 마지막 오류가 남아 있습니다.
 * 데이터는 이 폴더의 data\\ 에 저장됩니다. 통째로 복사하면 백업입니다.
 * 프로그램 업데이트: 설정 → 프로그램 업데이트 → [업데이트 확인]
   (app\\ 폴더만 교체하며 data\\ 는 그대로 둡니다.)
 
 자세한 설명: app\\README.md
+"""
+
+SILENT_VBS = """' 뉴스 데스크 — 콘솔 창 없이 실행(포터블). 같은 폴더의 runtime\\pythonw.exe 로 실행기를 띄웁니다.
+Set fso = CreateObject("Scripting.FileSystemObject")
+Set sh  = CreateObject("WScript.Shell")
+here = fso.GetParentFolderName(WScript.ScriptFullName)
+sh.CurrentDirectory = here
+q = Chr(34)
+sh.Run q & here & "\\runtime\\pythonw.exe" & q & " " & q & here & "\\app\\launcher.py" & q, 0, False
 """
 
 
@@ -131,9 +147,29 @@ def make_branding(stage: str, logo_path: str, label: str = "") -> None:
     log(f"[brand] 기본 로고 적용: {os.path.basename(logo_path)} ({len(raw)} bytes)")
 
 
+def verify_runtime(runtime: str) -> None:
+    """내장 파이썬 런타임이 실행기(pythonw + launcher.py)를 돌릴 수 있는지 확인한다.
+
+    * pythonw.exe 가 있어야 콘솔 없이 뜬다.
+    * python312._pth 에 python312.zip 과 `.`(런타임 폴더)이 있어야 표준 라이브러리를 찾는다.
+      (tkinter 는 embeddable 배포판에 들어 있지 않다 — 실행기는 쓰지 않는다.)
+    """
+    need = ["python.exe", "pythonw.exe", "python312.zip", "python312._pth", "python312.dll", "_socket.pyd", "_ssl.pyd"]
+    missing = [name for name in need if not os.path.exists(os.path.join(runtime, name))]
+    if missing:
+        raise SystemExit(f"런타임에 빠진 파일이 있습니다: {', '.join(missing)}")
+    pth = os.path.join(runtime, "python312._pth")
+    lines = [line.strip() for line in open(pth, encoding="utf-8-sig").read().splitlines()]
+    entries = [line for line in lines if line and not line.startswith("#")]
+    for want in ("python312.zip", "."):
+        if want not in entries:
+            raise SystemExit(f"python312._pth 에 '{want}' 항목이 없습니다: {entries}")
+    log(f"[runtime] 확인 완료 — python312._pth: {entries}")
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="뉴스 데스크 포터블 패키지 빌드")
-    ap.add_argument("--version", default="1.1.0")
+    ap.add_argument("--version", default="1.1.1")
     ap.add_argument("--out", default=os.path.join(ROOT, "dist"))
     ap.add_argument("--brand-logo", default="")
     ap.add_argument("--brand-label", default="")
@@ -163,12 +199,15 @@ def main(argv=None) -> int:
             with zipfile.ZipFile(zip_path) as z:
                 z.extractall(runtime)
             log(f"[2/5] 런타임 압축 해제 완료 ({len(os.listdir(runtime))}개 파일)")
+            verify_runtime(runtime)
     else:
         log("[2/5] 런타임 생략(--no-runtime)")
 
     log("[3/5] 실행 파일/문서")
     with open(os.path.join(stage, "run_newsdesk.bat"), "w", encoding="utf-8", newline="\r\n") as f:
         f.write(LAUNCHER)
+    with open(os.path.join(stage, "run_newsdesk_silent.vbs"), "w", encoding="utf-8-sig", newline="\r\n") as f:
+        f.write(SILENT_VBS)
     with open(os.path.join(stage, "README.txt"), "w", encoding="utf-8", newline="\r\n") as f:
         f.write(README_TXT)
     with open(os.path.join(stage, "version.txt"), "w", encoding="utf-8") as f:

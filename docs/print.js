@@ -50,8 +50,11 @@
     const target = s.target_sec || 0;
     const diff = target ? target - s.total_duration_sec : null;
     const diffCls = diff === null ? '' : diff < 0 ? 'over' : diff > 0 ? 'under' : '';
-    const rows = s.items.map(it => `
-      <tr class="${it.status === 'ON AIR' ? 'onair' : ''} ${it.status === 'SKIP' ? 'skip' : ''}">
+    const stf = s.staff || {};
+    const staffText = [['작성자', stf.writer], ['아나운서', stf.anchor],
+                       ['기술감독(TD)', stf.td], ['뉴스PD', stf.pd]]
+      .filter(([, v]) => v).map(([k, v]) => `${k} ${v}`).join(' · ');
+    const rows = s.items.map(it => `      <tr class="${it.status === 'ON AIR' ? 'onair' : ''} ${it.status === 'SKIP' ? 'skip' : ''}">
         <td class="num">${String(it.order).padStart(2, '0')}</td>
         <td class="badge"><span class="bdg ${esc(it.badge || '–')}">${esc(it.badge || '–')}</span></td>
         <td class="title">${it.breaking ? '<span class="brk">속보</span>' : ''}${esc(it.title)}
@@ -69,6 +72,7 @@
         <div class="titles">
           <h1>${esc(s.news_name || '')} 큐시트${s.title ? ' · ' + esc(s.title) : ''}</h1>
           <div class="sub">${esc(s.channel || '')} · ${esc(s.date)} · ${s.items.length}건 · 총 ${mmss(s.total_duration_sec)}</div>
+          ${staffText ? `<div class="sub staff">${esc(staffText)}</div>` : ''}
         </div>
         <div class="stamp">
           <b>${s.status === 'confirmed' ? '확정' : '작성중'}</b>

@@ -36,7 +36,7 @@ import store as store_mod   # noqa: E402
 import supabase as supabase_mod   # noqa: E402
 import updater       # noqa: E402
 
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 APP_NAME = "NewsDesk"
 KST = timezone(timedelta(hours=9))
 DATE_RX = r"\d{4}-\d{2}-\d{2}"
@@ -45,6 +45,56 @@ NEWS_RX = r"[a-z0-9_]{1,24}"
 
 def log(*args) -> None:
     print(*args, flush=True)
+
+
+# ---------------------------------------------------------------- 실행 환경
+STARTUP_RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+STARTUP_VALUE = "NewsDesk"
+
+
+def is_local_ip(ip: str) -> bool:
+    """이 PC에서 접속한 요청인가(서버 종료·시작프로그램 같은 PC 설정용)."""
+    ip = str(ip or "").strip()
+    return ip in ("127.0.0.1", "::1", "localhost") or ip.startswith("127.") or ip.startswith("::ffff:127.")
+
+
+def startup_command() -> str:
+    """Windows 시작프로그램에 넣을 명령 — 콘솔 없는 pythonw 로 실행기를 띄운다."""
+    exe = sys.executable or ""
+    if os.name == "nt" and exe.lower().endswith("python.exe"):
+        cand = os.path.join(os.path.dirname(exe), "pythonw.exe")
+        if os.path.exists(cand):
+            exe = cand
+    launcher = os.path.join(BASE_DIR, "launcher.py")
+    return f'"{exe}" "{launcher}"'
+
+
+def startup_state() -> dict:
+    if os.name != "nt":
+        return {"supported": False, "enabled": False, "command": ""}
+    import winreg
+    value = ""
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, STARTUP_RUN_KEY) as key:
+            value, _ = winreg.QueryValueEx(key, STARTUP_VALUE)
+    except OSError:
+        value = ""
+    return {"supported": True, "enabled": bool(value), "command": value or startup_command()}
+
+
+def set_startup(enabled: bool) -> dict:
+    if os.name != "nt":
+        raise ApiError(400, "unsupported", "Windows에서만 사용할 수 있습니다.")
+    import winreg
+    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, STARTUP_RUN_KEY, 0, winreg.KEY_SET_VALUE) as key:
+        if enabled:
+            winreg.SetValueEx(key, STARTUP_VALUE, 0, winreg.REG_SZ, startup_command())
+        else:
+            try:
+                winreg.DeleteValue(key, STARTUP_VALUE)
+            except OSError:
+                pass
+    return startup_state()
 
 
 # ---------------------------------------------------------------- 애플리케이션
@@ -70,10 +120,33 @@ class App:
         self._sync_guard = threading.Lock()
         self._update_cache: dict | None = None
         self._update_checked_at = 0.0
+        self.httpd = None                     # 실행기(launcher)·main 이 연결한다
+        self.shutdown_requested = threading.Event()
         if demo:
             self.store.settings["demo_mode"] = True
         self._start_auto_sync()
         self._start_supabase_loop()
+
+    # ------------------------------------------------------------ 종료·시작프로그램
+    def attach_server(self, httpd) -> None:
+        """HTTP 서버를 연결한다(상태 창의 [서버 종료] 처리에 쓴다)."""
+        self.httpd = httpd
+
+    def request_shutdown(self, delay: float = 0.4) -> None:
+        """서버 정상 종료 — 상태 창의 [서버 종료] 버튼에서만 부른다.
+
+        [서버 종료] 응답이 브라우저에 먼저 도착하도록 잠깐 기다렸다가 멈춘다.
+        """
+        self.shutdown_requested.set()
+        httpd = self.httpd
+        if httpd is None:
+            return
+
+        def _stop():
+            time.sleep(delay)
+            httpd.shutdown()
+
+        threading.Thread(target=_stop, daemon=True, name="newsdesk-shutdown").start()
 
     # ------------------------------------------------------------ 동기화 예약
     def sync_mode(self) -> str:
@@ -449,6 +522,30 @@ class Handler(BaseHTTPRequestHandler):
         payload["me"] = ctx.get("actor")
         return payload
 
+    @route("POST", r"/api/shutdown")
+    def api_shutdown(self, ctx):
+        """이 PC에서만: 서버를 정상 종료한다(상태 창의 [서버 종료]).
+
+        창을 닫는 것(X)만으로는 여기에 오지 않으므로, 실수로 서버가 꺼지지 않는다.
+        """
+        ip = str(ctx.get("ip") or "")
+        if not is_local_ip(ip):
+            raise ApiError(403, "local_only", "서버 종료는 이 PC(127.0.0.1)에서만 할 수 있습니다.")
+        ctx["app"].request_shutdown()
+        return {"ok": True, "message": "서버를 종료합니다."}
+
+    @route("GET", r"/api/startup")
+    def api_startup_get(self, ctx):
+        return startup_state()
+
+    @route("POST", r"/api/startup")
+    def api_startup_set(self, ctx):
+        ip = str(ctx.get("ip") or "")
+        if not is_local_ip(ip):
+            raise ApiError(403, "local_only", "시작프로그램 설정은 이 PC(127.0.0.1)에서만 할 수 있습니다.")
+        enabled = bool((ctx.get("body") or {}).get("enabled"))
+        return set_startup(enabled)
+
     @route("GET", r"/api/users/public")
     def api_users_public(self, ctx):
         return {"users": ctx["app"].store.list_users(),
@@ -671,9 +768,17 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, "bad_format", str(exc))
         doc = ctx["app"].store.broadcast_doc(ctx["params"]["date"], ctx["params"]["news"])
         body = exporters.render(doc, fmt)
-        filename = f"cuesheet_{doc['date']}_{doc['news_id']}.{adapter.ext}"
+        # 맥스나인은 CMS 규칙 파일명(프로그램_날짜_시각_판.xml)으로 내려 준다
+        names = adapter.filenames(doc)
+        filename = names[0] if fmt == "maxnine" and names else f"cuesheet_{doc['date']}_{doc['news_id']}.{adapter.ext}"
+        # 한글 파일명은 HTTP 헤더에 그대로 못 넣는다 → ASCII 대체명 + RFC 5987(filename*)
+        ascii_name = filename.encode("ascii", "ignore").decode().strip()
+        if not ascii_name or ascii_name.startswith("."):
+            ascii_name = f"cuesheet_{doc['date']}_{doc['news_id']}.{adapter.ext}".encode("ascii", "ignore").decode()
+        disposition = (f'attachment; filename="{ascii_name}"; '
+                       f"filename*=UTF-8''{urllib.parse.quote(filename)}")
         self._binary(200, body, self.CONTENT_TYPES.get("." + adapter.ext, "application/octet-stream"), {
-            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Content-Disposition": disposition,
             "Cache-Control": "no-store",
         })
         return None
@@ -978,6 +1083,7 @@ def main(argv=None) -> int:
     Handler.app = app
     httpd = ThreadingHTTPServer((host, port), Handler)
     httpd.daemon_threads = True
+    app.attach_server(httpd)
 
     print_banner(app, port)
     if not args.no_browser:

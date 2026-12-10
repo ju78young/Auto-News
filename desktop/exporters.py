@@ -10,7 +10,8 @@ import io
 import json
 import os
 
-FORMATS = ["json", "csv", "xml", "txt"]
+FORMATS = ["json", "csv", "xml", "txt", "maxnine"]
+MAXNINE_LABEL = "송출 XML (MaxNine)"
 
 
 def _wipe_control(text: str) -> str:
@@ -31,6 +32,29 @@ def write_bytes(path: str, data: bytes) -> int:
 def mmss(sec: int) -> str:
     sec = int(sec or 0)
     return f"{sec // 60:02d}:{sec % 60:02d}"
+
+
+def staff_of(doc: dict) -> dict:
+    """큐시트 제작진(작성자·아나운서·기술감독·뉴스PD). 없는 값은 빈 문자열."""
+    raw = doc.get("staff") if isinstance(doc.get("staff"), dict) else {}
+    out = {}
+    for key in ("writer", "anchor", "td", "pd"):
+        value = raw.get(key)
+        if value in (None, ""):
+            value = doc.get(key)
+        out[key] = str(value or "").strip()
+    return out
+
+
+def staff_line(doc: dict, sep: str = "  ") -> str:
+    """'작성자: 김데스크  아나운서: 이앵커  …' — 빈 칸은 ‘–’."""
+    st = staff_of(doc)
+    return sep.join([
+        f"작성자: {st['writer'] or '–'}",
+        f"아나운서: {st['anchor'] or '–'}",
+        f"기술감독: {st['td'] or '–'}",
+        f"뉴스PD: {st['pd'] or '–'}",
+    ])
 
 
 class ExportAdapter:
@@ -65,6 +89,7 @@ class JsonAdapter(ExportAdapter):
 
     def render(self, doc: dict) -> str:
         payload = dict(doc)
+        payload["staff"] = staff_of(doc)
         payload["format"] = "newsdesk-cuesheet/1.0"
         return json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
 
@@ -78,6 +103,7 @@ class CsvAdapter(ExportAdapter):
     def render(self, doc: dict) -> str:
         buf = io.StringIO(newline="")
         w = csv.writer(buf, lineterminator="\r\n", quoting=csv.QUOTE_MINIMAL)
+        # 첫 줄은 반드시 표 머리(송출 프로그램이 첫 줄을 머리로 읽는다).
         w.writerow(self.HEADER)
         for it in doc.get("items", []):
             w.writerow([
@@ -88,6 +114,13 @@ class CsvAdapter(ExportAdapter):
                 _wipe_control(it.get("note", "")), _wipe_control(it.get("anchor", "")),
                 _wipe_control(it.get("body", "")),
             ])
+        # 표 뒤에 머리 정보를 ‘#’ 주석 줄로 붙인다(첫 줄 머리는 그대로 두어 파서 호환).
+        st = staff_of(doc)
+        for label, value in (("뉴스", doc.get("news_name", "")), ("방송일", doc.get("date", "")),
+                             ("큐시트 제목", doc.get("title", "")),
+                             ("작성자", st["writer"]), ("아나운서", st["anchor"]),
+                             ("기술감독", st["td"]), ("뉴스 PD", st["pd"])):
+            w.writerow([f"# {label}", _wipe_control(str(value or ""))])
         return buf.getvalue()
 
 
@@ -105,16 +138,24 @@ class XmlAdapter(ExportAdapter):
                 .replace(">", "&gt;").replace('"', "&quot;"))
 
     def render(self, doc: dict) -> str:
+        st = staff_of(doc)
         lines = ['<?xml version="1.0" encoding="UTF-8"?>']
         lines.append(
             '<cuesheet format="newsdesk-cuesheet/1.0" '
             f'date="{self._attr(doc.get("date"))}" newsId="{self._attr(doc.get("news_id"))}" '
             f'news="{self._attr(doc.get("news_name"))}" channel="{self._attr(doc.get("channel"))}" '
             f'status="{self._attr(doc.get("status"))}" locked="{str(bool(doc.get("locked"))).lower()}" '
+            f'writer="{self._attr(st["writer"])}" anchor="{self._attr(st["anchor"])}" '
+            f'td="{self._attr(st["td"])}" pd="{self._attr(st["pd"])}" '
             f'totalDuration="{int(doc.get("total_duration_sec") or 0)}" '
             f'generatedAt="{self._attr(doc.get("generated_at"))}">'
         )
         lines.append(f'  <title>{self._cdata(doc.get("title", ""))}</title>')
+        lines.append(
+            '  <staff '
+            f'writer="{self._attr(st["writer"])}" anchor="{self._attr(st["anchor"])}" '
+            f'td="{self._attr(st["td"])}" pd="{self._attr(st["pd"])}" />'
+        )
         for it in doc.get("items", []):
             lines.append(
                 f'  <item order="{int(it.get("order") or 0)}" type="{self._attr(it.get("type"))}" '
@@ -136,11 +177,13 @@ class TxtAdapter(ExportAdapter):
     fmt, ext = "txt", "txt"
 
     def render(self, doc: dict) -> str:
+        st = staff_of(doc)
         head = [
             f"# {doc.get('channel', '')} 송출 리스트 — {doc.get('news_name', '')} ({doc.get('news_id', '')})",
             f"# 날짜: {doc.get('date', '')}  상태: {'확정' if doc.get('status') == 'confirmed' else '작성중'}"
             f"  총 길이: {mmss(doc.get('total_duration_sec', 0))}  ({doc.get('total_duration_sec', 0)}초)"
             f"  항목: {len(doc.get('items', []))}건",
+            f"# 제목: {doc.get('title', '') or '–'}  " + staff_line(doc),
             f"# 생성: {doc.get('generated_at', '')}",
             "# 순번\t시작\t구분\t제목\t작성자\t길이(초)\t길이\t상태\t비고",
         ]
@@ -156,11 +199,184 @@ class TxtAdapter(ExportAdapter):
         return "\r\n".join(head + rows) + "\r\n"
 
 
+
+
+# ---------------------------------------------------------------- MaxNine(맥스나인) 송출 XML
+#  사내 뉴스송출서버(CMS)가 읽는 큐시트 XML. 실측 형식 규칙:
+#   * 인코딩 UTF-8(BOM 없음), 줄바꿈 CRLF, XML 선언 없음, 루트 <CUESHEET>, 끝에 개행 없음
+#   * 빈 텍스트 요소는 <TAG>\r\n    </TAG>, 빈 목록은 <CLIPS />, 빈 EXTDATA 는 <EXTDATA1 />
+#   * 헤더 DURATION 은 콜론 없는 mmss('2000'), 스토리 TIME 은 mm:ss('01:58')
+#   * 클립 SOM/EOM/DUR 은 30fps 타임코드(hh:mm:ss:ff), DUR = EOM - SOM + 1프레임
+#   * TYPE: 0=스트레이트/앵커, 1=리포터, 3=비기사 아이템(타이틀·CM 등)
+#   * 큐시트 XML 에 SKIP 필드가 없으므로 SKIP 항목은 빼고 내보낸다.
+MAXNINE_FPS = 30
+MAXNINE_BOARD = 90
+MAXNINE_EMPTY = "\r\n    "
+
+MAXNINE_TYPE_MAP = {
+    "리포트": 1, "스팟": 1,
+    "단신": 0, "대담": 0, "인터뷰": 0, "영상": 0, "기타": 0,
+}
+
+
+def mx_esc(text) -> str:
+    return (str(text or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
+
+
+def mx_plain_mmss(sec) -> str:
+    """헤더 DURATION 용 콜론 없는 mmss ('2000')."""
+    sec = max(0, int(sec or 0))
+    return f"{sec // 60:02d}{sec % 60:02d}"
+
+
+def mx_frames_to_tc(frames: int) -> str:
+    frames = max(0, int(frames))
+    return f"{frames // (MAXNINE_FPS * 3600):02d}:{(frames // (MAXNINE_FPS * 60)) % 60:02d}:" \
+           f"{(frames // MAXNINE_FPS) % 60:02d}:{frames % MAXNINE_FPS:02d}"
+
+
+def mx_clip_tc(duration_sec) -> tuple[str, str, str]:
+    total = max(1, int(round(float(duration_sec or 0) * MAXNINE_FPS)))
+    return "00:00:00:00", mx_frames_to_tc(total - 1), mx_frames_to_tc(total)
+
+
+def mx_air_time(value) -> str:
+    digits = "".join(ch for ch in str(value or "") if ch.isdigit())
+    return (digits + "0000")[:4]
+
+
+def mx_text(indent: str, tag: str, value, empty_self_closing: bool = False) -> str:
+    if value is None or str(value) == "":
+        if empty_self_closing:
+            return f"{indent}<{tag} />\r\n"
+        return f"{indent}<{tag}>{MAXNINE_EMPTY}</{tag}>\r\n"
+    return f"{indent}<{tag}>{mx_esc(value)}</{tag}>\r\n"
+
+
+def mx_story_type(item: dict) -> int:
+    if item.get("type_code") is not None:
+        try:
+            return int(item["type_code"])
+        except (TypeError, ValueError):
+            pass
+    if not item.get("article_id"):
+        return 3
+    return MAXNINE_TYPE_MAP.get(str(item.get("type") or ""), 0)
+
+
+def render_maxnine(doc: dict, air_time: str | None = None, board: int | None = None,
+                   fixed: bool = True) -> str:
+    """Auto-News 송출 문서(doc) → MaxNine 큐시트 XML 문자열."""
+    import uuid
+
+    date = str(doc.get("date") or "").replace("-", "")[:8]
+    news_name = str(doc.get("news_name") or doc.get("channel") or "뉴스").strip()
+    try:
+        board_no = int(board if board is not None else (doc.get("board") or MAXNINE_BOARD))
+    except (TypeError, ValueError):
+        board_no = MAXNINE_BOARD
+    hhmm = mx_air_time(air_time or doc.get("air_time"))
+    duration = str(doc.get("duration_text") or "").strip() or mx_plain_mmss(
+        doc.get("target_sec") or doc.get("total_duration_sec") or 0)
+    staff = staff_of(doc)
+
+    out = ["<CUESHEET>\r\n"]
+    out.append(f"  <PGMKEY1>{uuid.uuid4()}</PGMKEY1>\r\n")
+    out.append("  <PGMKEY2>\r\n  </PGMKEY2>\r\n")
+    out.append("  <PGMKEY3>\r\n  </PGMKEY3>\r\n")
+    out.append(f"  <TITLE>{mx_esc(news_name)}</TITLE>\r\n")
+    out.append(f"  <ONAIRDATE>{mx_esc(date)}</ONAIRDATE>\r\n")
+    out.append(f"  <ONAIRTIME>{hhmm}</ONAIRTIME>\r\n")
+    out.append(f"  <BOARD>{board_no}</BOARD>\r\n")
+    out.append(f"  <DURATION>{mx_esc(duration)}</DURATION>\r\n")
+    out.append(f"  <FIXED>{'Y' if fixed else 'N'}</FIXED>\r\n")
+    for i in range(1, 5):
+        out.append(f"  <EXTDATA{i} />\r\n")
+
+    num = 0
+    for it in doc.get("items") or []:
+        if str(it.get("status") or "대기") == "SKIP":
+            continue  # 큐시트 XML 에 SKIP 필드가 없다 → 빼고 내보낸다
+        num += 1
+        article_id = str(it.get("article_id") or "").strip()
+        title = str(it.get("title") or "")
+        if len(article_id) == 19 and article_id.isdigit():
+            story_id = article_id.ljust(21)      # 실측: 기사번호는 21자리 RPAD
+        else:
+            story_id = article_id or title       # 비기사 아이템은 제목을 ID 로
+        dur_sec = int(it.get("duration_sec") or 0)
+        out.append("  <STORY>\r\n")
+        out.append(mx_text("    ", "ID", story_id, True))
+        out.append(f"    <NUM>{num}</NUM>\r\n")
+        out.append(mx_text("    ", "TITLE", title, True))
+        out.append(f"    <TYPE>{mx_story_type(it)}</TYPE>\r\n")
+        out.append(f"    <TIME>{mmss(dur_sec)}</TIME>\r\n")
+        out.append("    <DVE>0</DVE>\r\n")
+        out.append(mx_text("    ", "SUPER", ""))
+        out.append(mx_text("    ", "EXT1", str(it.get("author") or "")))
+        for k in (2, 3, 4, 5):
+            out.append(mx_text("    ", f"EXT{k}", ""))
+        clip_id = str(it.get("clip_id") or "").strip()
+        if not clip_id:
+            out.append("    <CLIPS />\r\n")
+        else:
+            som, eom, dur = mx_clip_tc(dur_sec)
+            out.append("    <CLIPS>\r\n")
+            out.append("      <CLIP>\r\n")
+            out.append(f"        <CLIPID>{mx_esc(clip_id)}</CLIPID>\r\n")
+            out.append(mx_text("        ", "TITLE", str(it.get("clip_title") or title or ""), True))
+            out.append(f"        <SOM>{som}</SOM>\r\n")
+            out.append(f"        <EOM>{eom}</EOM>\r\n")
+            out.append(f"        <DUR>{dur}</DUR>\r\n")
+            out.append("        <TCTYPE>DF</TCTYPE>\r\n")
+            out.append("      </CLIP>\r\n")
+            out.append("    </CLIPS>\r\n")
+        out.append("  </STORY>\r\n")
+    out.append("</CUESHEET>")
+    return "".join(out)
+
+
+class MaxNineAdapter(ExportAdapter):
+    """맥스나인 뉴스송출서버 호환 큐시트 XML.
+
+    저장 위치: <송출 폴더>/<YYYYMMDD>/<프로그램명>_<YYYYMMDD>_<HHmm>_<판>.xml
+    (CMS 가 날짜 폴더의 큐시트를 읽어 클립만 사람이 끌어 넣는 방식)
+    """
+
+    fmt, ext = "maxnine", "xml"
+    encoding = "utf-8"          # BOM 없음
+
+    def render(self, doc: dict) -> str:
+        return render_maxnine(doc, air_time=doc.get("air_time"), board=doc.get("board"),
+                              fixed=str(doc.get("status") or "") == "confirmed")
+
+    def date_dir(self, doc: dict) -> str:
+        return str(doc.get("date") or "").replace("-", "")[:8]
+
+    def filenames(self, doc: dict) -> list[str]:
+        date = self.date_dir(doc)
+        news_name = str(doc.get("news_name") or "뉴스").strip()
+        try:
+            board = int(doc.get("board") or MAXNINE_BOARD)
+        except (TypeError, ValueError):
+            board = MAXNINE_BOARD
+        return [f"{news_name}_{date}_{mx_air_time(doc.get('air_time'))}_{board:02d}.xml"]
+
+    def write(self, doc: dict, out_dir: str) -> list[dict]:
+        data = self.encode(doc)
+        written = []
+        for name in self.filenames(doc):
+            path = os.path.join(out_dir, self.date_dir(doc), name)
+            written.append({"format": self.fmt, "path": path, "bytes": write_bytes(path, data), "name": name})
+        return written
+
+
 ADAPTERS: dict[str, ExportAdapter] = {
     "json": JsonAdapter(),
     "csv": CsvAdapter(),
     "xml": XmlAdapter(),
     "txt": TxtAdapter(),
+    "maxnine": MaxNineAdapter(),
 }
 
 

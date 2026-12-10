@@ -258,6 +258,25 @@ main { flex: 1; padding: 14px 14px calc(64px + var(--safe-b)); max-width: 1320px
 
 .rundown-head { display: flex; gap: 10px; padding: 10px 11px; border-bottom: 1px solid var(--line-2); flex-wrap: wrap; }
 .rundown-head .field { flex: 1 1 160px; margin: 0; }
+.rundown-head .staffgrid {
+  flex: 1 1 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); gap: 8px;
+}
+.rundown-head .staffgrid .field { flex: none; margin: 0; }
+
+/* 큐시트 상단 머리 — 뉴스·방송일·제목·제작진(모두에게 보임) */
+.cuehead {
+  display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;
+  padding: 10px 12px 0; color: var(--ink);
+}
+.cuehead strong { font-size: 19px; letter-spacing: -.02em; }
+.cuehead .d { font-size: 13.5px; color: var(--muted); }
+.cuehead .t { font-size: 14.5px; font-weight: 600; color: var(--ink-2); }
+.cuestaff {
+  display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 4px 12px 8px;
+  font-size: 13px; color: var(--ink-2);
+}
+.cuestaff span { white-space: nowrap; }
+.cuestaff i { font-style: normal; color: var(--muted); font-weight: 700; margin-right: 3px; }
 .rundown-list { min-height: 120px; }
 .rundown-empty { padding: 30px; text-align: center; color: var(--muted); }
 .ritem {
@@ -410,6 +429,8 @@ main { flex: 1; padding: 14px 14px calc(64px + var(--safe-b)); max-width: 1320px
 .prow { display: flex; gap: 6px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line-2); }
 .prow input { flex: 1; border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; min-width: 0; }
 .prow .pid { font-size: 11px; color: var(--muted); font-family: ui-monospace, monospace; }
+.prow input.airtime { flex: 0 0 118px; max-width: 118px; text-align: center; }
+.prow .hint { margin: 0; }
 
 .logorow { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
 .logopreview {
@@ -463,4 +484,22 @@ body[data-logo-tone="light"] #logo-preview .logo-img { filter: brightness(0) opa
   #mode-chip { display: none; }
   .top-right .who { font-size: 12px; }
   .topbar { gap: 6px; padding-left: 10px; padding-right: 10px; }
+}
+
+/* 송출 폴더 — MaxNine/네트워크 경로 안내 */
+.pathguide {
+  border: 1px solid var(--line); border-left: 3px solid var(--accent);
+  background: #f7f9fd; border-radius: 10px; padding: 9px 11px; margin: 4px 0 12px;
+  display: flex; flex-direction: column; gap: 7px;
+}
+.pathguide .pg-row { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; font-size: 13px; color: var(--ink-2); }
+.pathguide .pg-when { flex: 0 0 152px; font-weight: 700; color: var(--ink); font-size: 12.5px; }
+.pathguide .pg-how { flex: 1 1 240px; line-height: 1.5; }
+.pathguide code {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12.5px;
+  background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px;
+  color: #12325c; word-break: break-all;
+}
+@media (max-width: 560px) {
+  .pathguide .pg-when { flex: 0 0 100%; }
 }

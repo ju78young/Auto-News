@@ -124,7 +124,14 @@
         throw new ApiError(msg, res.status);
       }
       const blob = await res.blob();
-      downloadBlob(blob, `cuesheet_${date}_${news}.${fmt}`, mimeFor(fmt));
+      // 서버가 알려 준 파일명(맥스나인은 CMS 규칙 이름)을 그대로 쓴다
+      let name = `cuesheet_${date}_${news}.${fmt === 'maxnine' ? 'xml' : fmt}`;
+      const cd = res.headers.get('Content-Disposition') || '';
+      const star = /filename\*=UTF-8''([^;]+)/i.exec(cd);
+      const plainName = /filename="([^"]+)"/i.exec(cd);
+      if (star) { try { name = decodeURIComponent(star[1]); } catch (e) {} }
+      else if (plainName && plainName[1]) name = plainName[1];
+      downloadBlob(blob, name, mimeFor(fmt));
     },
 
     async listNotices() { return (await this._json('/api/notices', 'GET')).notices; },
@@ -305,7 +312,7 @@
         const d = db();
         const extra = opts.statusExtra ? (opts.statusExtra(d) || {}) : {};
         return {
-          app: 'NewsDesk', version: opts.version || '1.1.0', mode: api.mode, first_run: false,
+          app: 'NewsDesk', version: opts.version || '1.1.1', mode: api.mode, first_run: false,
           server: { host: '0.0.0.0', port: 0, lan: { local_url: location.href, lan_urls: [], primary_lan_url: null } },
           settings: d.settings, drive: d.settings.drive, sync: { last_sync: null },
           stats: { articles: d.articles.length, cuesheets: d.cuesheets.length, notices: d.notices.length, users: d.users.length },
@@ -545,9 +552,16 @@
         const script = await this.cueScript(date, news);
         const doc = { channel: script.channel, date: script.date, news_id: script.news_id, news_name: script.news_name,
                       title: script.title, status: script.status, locked: script.locked,
+                      air_time: script.air_time || '', board: script.board || 90,
                       total_duration_sec: script.total_duration_sec, generated_at: nowISO(), items: script.items };
         const text = renderExport(doc, fmt);
-        downloadBlob(new Blob([text], { type: mimeFor(fmt) }), `cuesheet_${date}_${news}.${fmt}`, mimeFor(fmt));
+        let name = `cuesheet_${date}_${news}.${fmt}`;
+        if (fmt === 'maxnine') {
+          const d8 = String(date || '').replace(/-/g, '');
+          const air = String(doc.air_time || '').replace(/\D/g, '').padEnd(4, '0').slice(0, 4);
+          name = `${doc.news_name || '뉴스'}_${d8}_${air}_90.xml`;
+        }
+        downloadBlob(new Blob([text], { type: mimeFor(fmt) }), name, mimeFor(fmt));
       },
 
       async listNotices() {
@@ -612,7 +626,7 @@
       async driveConnect() { throw new ApiError('데모 모드에서는 구글 연결을 쓸 수 없습니다. PC 서버에서 연결하세요.', 400); },
       async driveSync() { throw new ApiError('데모 모드에서는 동기화할 드라이브가 없습니다.', 400); },
       async driveDisconnect() { throw new ApiError('데모 모드입니다.', 400); },
-      async checkUpdate() { return { current: opts.version || '1.1.0', latest: opts.version || '1.1.0', update_available: false, demo: true }; },
+      async checkUpdate() { return { current: opts.version || '1.1.1', latest: opts.version || '1.1.1', update_available: false, demo: true }; },
       async applyUpdate() { throw new ApiError('데모 모드에서는 업데이트할 수 없습니다.', 400); },
     };
     return api;
@@ -664,6 +678,77 @@
       });
       out.push('</cuesheet>');
       return out.join('\r\n') + '\r\n';
+    }
+    if (fmt === 'maxnine') {
+      // 맥스나인 뉴스송출서버 호환 큐시트 XML (desktop/exporters.py 와 같은 규칙)
+      const FPS = 30;
+      const a = t => String(t == null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const pad = n => String(n).padStart(2, '0');
+      const plain = sec => { sec = Math.max(0, Math.trunc(sec || 0)); return pad(Math.trunc(sec / 60)) + pad(sec % 60); };
+      const tc = frames => {
+        frames = Math.max(0, Math.trunc(frames));
+        const s2 = Math.trunc(frames / FPS);
+        return pad(Math.trunc(s2 / 3600)) + ':' + pad(Math.trunc(s2 / 60) % 60) + ':' + pad(s2 % 60) + ':' + pad(frames % FPS);
+      };
+      const tag = (ind, name, value) => (value == null || String(value) === '')
+        ? `${ind}<${name}>\r\n    </${name}>\r\n`
+        : `${ind}<${name}>${a(value)}</${name}>\r\n`;
+      const plainTag = (ind, name, value) => (value == null || String(value) === '')
+        ? `${ind}<${name} />\r\n`
+        : `${ind}<${name}>${a(value)}</${name}>\r\n`;
+      const typeOf = it => {
+        if (!it.article_id) return 3;
+        return ({ '리포트': 1, '스팟': 1 })[it.type] || 0;
+      };
+      const date8 = String(doc.date || '').replace(/-/g, '').slice(0, 8);
+      const air = String(doc.air_time || '').replace(/\D/g, '').padEnd(4, '0').slice(0, 4);
+      const board = String(parseInt(doc.board, 10) || 90).padStart(2, '0');
+      const out = ['<CUESHEET>\r\n'];
+      out.push('  <PGMKEY1>' + (crypto.randomUUID ? crypto.randomUUID() : String(Date.now())) + '</PGMKEY1>\r\n');
+      out.push('  <PGMKEY2>\r\n  </PGMKEY2>\r\n');
+      out.push('  <PGMKEY3>\r\n  </PGMKEY3>\r\n');
+      out.push(`  <TITLE>${a(doc.news_name || '')}</TITLE>\r\n`);
+      out.push(`  <ONAIRDATE>${a(date8)}</ONAIRDATE>\r\n`);
+      out.push(`  <ONAIRTIME>${air}</ONAIRTIME>\r\n`);
+      out.push(`  <BOARD>${board}</BOARD>\r\n`);
+      out.push(`  <DURATION>${plain(doc.target_sec || doc.total_duration_sec || 0)}</DURATION>\r\n`);
+      out.push(`  <FIXED>${doc.status === 'confirmed' ? 'Y' : 'N'}</FIXED>\r\n`);
+      for (let i = 1; i <= 4; i++) out.push(`  <EXTDATA${i} />\r\n`);
+      let num = 0;
+      (doc.items || []).forEach(it => {
+        if (String(it.status || '대기') === 'SKIP') return;   // SKIP 은 큐시트 XML 에 없다
+        num += 1;
+        const artId = String(it.article_id || '').trim();
+        const storyId = /^\d{19}$/.test(artId) ? artId.padEnd(21, ' ') : (artId || String(it.title || ''));
+        const dur = Math.max(0, Math.trunc(it.duration_sec || 0));
+        const frames = Math.max(1, Math.round(dur * FPS));
+        out.push('  <STORY>\r\n');
+        out.push(plainTag('    ', 'ID', storyId));
+        out.push(`    <NUM>${num}</NUM>\r\n`);
+        out.push(plainTag('    ', 'TITLE', it.title || ''));
+        out.push(`    <TYPE>${typeOf(it)}</TYPE>\r\n`);
+        out.push(`    <TIME>${plain(dur)}</TIME>\r\n`);
+        out.push('    <DVE>0</DVE>\r\n');
+        out.push(tag('    ', 'SUPER', ''));
+        out.push(tag('    ', 'EXT1', it.author || ''));
+        for (let k = 2; k <= 5; k++) out.push(tag('    ', 'EXT' + k, ''));
+        const clipId = String(it.clip_id || '').trim();
+        if (!clipId) {
+          out.push('    <CLIPS />\r\n');
+        } else {
+          out.push('    <CLIPS>\r\n      <CLIP>\r\n');
+          out.push(`        <CLIPID>${a(clipId)}</CLIPID>\r\n`);
+          out.push(plainTag('        ', 'TITLE', it.clip_title || it.title || ''));
+          out.push('        <SOM>00:00:00:00</SOM>\r\n');
+          out.push(`        <EOM>${tc(frames - 1)}</EOM>\r\n`);
+          out.push(`        <DUR>${tc(frames)}</DUR>\r\n`);
+          out.push('        <TCTYPE>DF</TCTYPE>\r\n');
+          out.push('      </CLIP>\r\n    </CLIPS>\r\n');
+        }
+        out.push('  </STORY>\r\n');
+      });
+      out.push('</CUESHEET>');
+      return out.join('');
     }
     const lines = [`# ${doc.channel} 송출 리스트 — ${doc.news_name || ''} (${doc.news_id || ''})`,
       `# 날짜: ${doc.date}  상태: ${doc.status === 'confirmed' ? '확정' : '작성중'}  총 길이: ${mmss(doc.total_duration_sec)}  항목: ${doc.items.length}건`,

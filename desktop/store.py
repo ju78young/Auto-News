@@ -38,6 +38,10 @@ TYPE_BADGE = {"리포트": "R", "단신": "S", "대담": "T", "스팟": "SB", "�
 ARTICLE_STATUS = {"draft": "작성중", "submitted": "송고", "approved": "승인", "rejected": "반려"}
 # 큐시트 항목 상태
 ITEM_STATUS = ["대기", "준비", "ON AIR", "완료", "SKIP"]
+
+# 큐시트 제작진 칸(작성자·아나운서·기술감독·뉴스PD) — 큐시트 JSON 의 "staff"
+STAFF_FIELDS = ("writer", "anchor", "td", "pd")
+STAFF_MAX = 40
 CUE_STATUS = {"draft": "작성중", "confirmed": "확정"}
 DEFAULT_CPS = 5.0  # 초당 글자 수(한국어 뉴스 원고 기준 분당 약 300자)
 
@@ -47,7 +51,7 @@ DEFAULT_SETTINGS = {
     "updated_at": "",          # 공유 설정(채널 이름·읽기 속도)이 마지막으로 바뀐 시각 — 클라우드 동기화 기준
     "export_dir": "",
     "auto_export": True,
-    "export_formats": ["json", "csv", "xml", "txt"],
+    "export_formats": ["json", "csv", "xml", "txt", "maxnine"],
     "bind_host": "0.0.0.0",
     "port": 8765,
     "admin": None,          # {"hash":..., "salt":..., "updated_at":...}
@@ -107,6 +111,22 @@ class Unauthorized(StoreError):
 
 
 # ---------------------------------------------------------------- 도우미
+def normalize_staff(doc: dict) -> dict:
+    """큐시트 제작진 값을 4칸(writer·anchor·td·pd) 문자열로 맞춘다.
+
+    예전 형식으로 평면 필드(writer/anchor/td/pd)가 있어도 읽어 준다.
+    """
+    raw = doc.get("staff")
+    raw = raw if isinstance(raw, dict) else {}
+    out = {}
+    for key in STAFF_FIELDS:
+        value = raw.get(key)
+        if value in (None, ""):
+            value = doc.get(key)
+        out[key] = str(value or "").strip()[:STAFF_MAX]
+    return out
+
+
 def now_iso() -> str:
     return datetime.now(KST).isoformat(timespec="seconds")
 
@@ -751,7 +771,7 @@ class Store:
             else:
                 pid = "p" + secrets.token_hex(3)
             order = max([int(p.get("order", 0)) for p in data["programs"]] or [0]) + 1
-            prog = {"id": pid, "name": name, "order": order, "active": True}
+            prog = {"id": pid, "name": name, "order": order, "active": True, "air_time": ""}
             data["programs"].append(prog)
             self._save_programs(data)
         return prog
@@ -775,6 +795,12 @@ class Store:
                         p["order"] = int(patch["order"])
                     except (TypeError, ValueError):
                         pass
+                if "air_time" in patch:
+                    # 방송 시각 HHmm (예: 0820, 2000) — 맥스나인 큐시트 파일명·헤더에 쓰인다
+                    digits = "".join(ch for ch in str(patch["air_time"] or "") if ch.isdigit())
+                    if digits and len(digits) != 4:
+                        raise ValidationError("방송 시각은 HHmm 4자리(예: 0820)로 입력하세요.")
+                    p["air_time"] = digits
                 if "active" in patch:
                     p["active"] = bool(patch["active"])
                 self._save_programs(data)
@@ -822,7 +848,9 @@ class Store:
         doc = {
             "date": date, "news_id": news_id, "news_name": prog.get("name", news_id),
             "title": "", "status": "draft", "locked": False,
-            "target_sec": 0, "items": [], "created_at": now_iso(), "updated_at": now_iso(),
+            "target_sec": 0, "items": [],
+            "staff": {key: "" for key in STAFF_FIELDS},
+            "created_at": now_iso(), "updated_at": now_iso(),
             "updated_by": "", "rev": 1, "total_duration_sec": 0,
         }
         return self._normalize_cue(doc)
@@ -850,6 +878,7 @@ class Store:
                 "total_duration_sec": doc.get("total_duration_sec", 0),
                 "total_duration_text": mmss(doc.get("total_duration_sec", 0)),
                 "target_sec": doc.get("target_sec", 0), "updated_at": doc.get("updated_at"),
+                "staff": doc.get("staff") or normalize_staff(doc),
             })
         out.sort(key=lambda d: (d["date"], d.get("news_id", "")), reverse=True)
         return out[:limit]
@@ -891,6 +920,7 @@ class Store:
             doc["diff_sec"] = None
             doc["diff_text"] = ""
             doc["diff_state"] = "none"
+        doc["staff"] = normalize_staff(doc)
         doc.setdefault("status", "draft")
         doc.setdefault("locked", False)
         if doc.get("news_id"):
@@ -952,9 +982,19 @@ class Store:
                         except (TypeError, ValueError):
                             pass
                     items.append(self._cue_snapshot_item(art, merged))
+            staff = normalize_staff(current)
+            staff_in = payload.get("staff")
+            if isinstance(staff_in, dict):
+                for key in STAFF_FIELDS:
+                    if key in staff_in:
+                        staff[key] = str(staff_in.get(key) or "").strip()[:STAFF_MAX]
+            if not staff["writer"]:
+                # 새로 만드는 큐시트는 저장한 사람을 작성자로 남긴다(화면에서 고칠 수 있음)
+                staff["writer"] = str(actor.get("name", "") or "")[:STAFF_MAX]
             doc = {
                 **current,
                 "items": items,
+                "staff": staff,
                 "title": str(payload.get("title", current.get("title", "")) or "")[:80],
                 "target_sec": payload.get("target_sec", current.get("target_sec", 0)),
                 "status": "draft",
@@ -1107,9 +1147,13 @@ class Store:
                 "anchor": art.get("anchor", ""), "body": art.get("body", ""),
             })
             offset += it["duration_sec"]
+        prog = self.get_program(cue.get("news_id") or "") or {}
         return {
             "date": cue["date"], "news_id": cue.get("news_id", ""), "news_name": cue.get("news_name", ""),
             "title": cue.get("title", ""), "status": cue.get("status"),
+            "air_time": str(prog.get("air_time") or ""),
+            "board": int(prog.get("board") or 90),
+            "staff": cue.get("staff") or normalize_staff(cue),
             "locked": cue.get("locked"), "channel": self._settings["channel_title"],
             "total_duration_sec": offset, "total_duration_text": mmss(offset),
             "target_sec": cue.get("target_sec", 0), "target_text": cue.get("target_text", ""),
@@ -1126,6 +1170,9 @@ class Store:
             "news_id": script["news_id"],
             "news_name": script["news_name"],
             "title": script["title"],
+            "staff": script.get("staff") or {},
+            "air_time": script.get("air_time", ""),
+            "board": script.get("board", 90),
             "status": script["status"],
             "locked": script["locked"],
             "total_duration_sec": script["total_duration_sec"],

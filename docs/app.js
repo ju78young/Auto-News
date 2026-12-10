@@ -539,6 +539,8 @@
     box.innerHTML = S.programs.map(p => `
       <div class="prow" data-pid="${esc(p.id)}">
         <input value="${esc(p.name)}" data-pact="name" aria-label="뉴스 이름">
+        <input value="${esc(p.air_time || '')}" data-pact="airtime" class="airtime"
+               placeholder="방송시각 0820" inputmode="numeric" maxlength="4" aria-label="방송 시각 HHmm">
         <span class="pid">${esc(p.id)}</span>
         <button class="btn tiny ghost" data-pact="del">삭제</button>
       </div>`).join('') || '<p class="hint">등록된 뉴스가 없습니다.</p>';
@@ -549,6 +551,13 @@
         await loadPrograms();
         if (pid === S.news) await loadCue();
         toast('뉴스 이름을 바꿨습니다.');
+      }));
+      $('[data-pact="airtime"]', row).addEventListener('change', guard(async (e) => {
+        const digits = (e.target.value || '').replace(/\D/g, '');
+        if (digits && digits.length !== 4) return toast('방송 시각은 0820처럼 4자리로 입력하세요.');
+        await API.updateProgram(pid, { air_time: digits });
+        await loadPrograms();
+        toast(digits ? '방송 시각을 ' + digits.slice(0, 2) + ':' + digits.slice(2) + ' 으로 저장했습니다.' : '방송 시각을 지웠습니다.');
       }));
       $('[data-pact="del"]', row).addEventListener('click', guard(async () => {
         const ok = await confirmBox('이 뉴스를 지울까요?\n이 뉴스로 만든 큐시트가 있으면 지울 수 없습니다.', '삭제');
@@ -574,6 +583,12 @@
     $('#cue-title').value = S.cue.title || '';
     $('#cue-title').placeholder = '예: ' + newsName(news) + ' 헤드라인';
     $('#cue-target').value = S.cue.target_sec ? mmss(S.cue.target_sec) : '';
+    const stf = S.cue.staff || {};
+    const myName = (API.me && API.me.name) || '';
+    $('#cue-staff-writer').value = stf.writer || (isAdmin() ? myName : '') || '';
+    $('#cue-staff-anchor').value = stf.anchor || '';
+    $('#cue-staff-td').value = stf.td || '';
+    $('#cue-staff-pd').value = stf.pd || '';
     renderNewsTabs();
     renderCue();
     await loadPicker();
@@ -587,6 +602,25 @@
     if (wrap) wrap.classList.toggle('readonly', ro);
     $('#cue-title').disabled = ro || locked;
     $('#cue-target').disabled = ro || locked;
+    ['#cue-staff-writer', '#cue-staff-anchor', '#cue-staff-td', '#cue-staff-pd']
+      .forEach(sel => { const el = $(sel); if (el) el.disabled = ro || locked; });
+
+    // 머리 — 뉴스·방송일·제목 + 제작진(보는 사람 모두에게 보인다)
+    const staff = c.staff || {};
+    const head = $('#cue-headline');
+    if (head) {
+      const d = c.date || S.cueDate;
+      const wd = ['일', '월', '화', '수', '목', '금', '토'][new Date(d + 'T00:00:00').getDay()] || '';
+      head.innerHTML = `<strong>${esc(c.news_name || newsName(currentNews()))}</strong>`
+        + `<span class="d">${esc(d)} (${wd})</span>`
+        + (c.title ? `<span class="t">${esc(c.title)}</span>` : '');
+    }
+    const sline = $('#cue-staff-line');
+    if (sline) {
+      sline.innerHTML = [['작성자', staff.writer], ['아나운서', staff.anchor],
+                         ['기술감독(TD)', staff.td], ['뉴스PD', staff.pd]]
+        .map(([k, v]) => `<span><i>${k}</i>${v ? esc(v) : '–'}</span>`).join('');
+    }
     const chip = $('#cue-status');
     chip.textContent = locked ? '확정·잠금' : '작성중';
     chip.className = 'chip ' + (locked ? 'confirmed' : 'draft');
@@ -791,6 +825,22 @@
       renderCue();
     }));
 
+    // 제작진(작성자·아나운서·기술감독·뉴스PD) — 인쇄·송출 내보내기에도 함께 나간다
+    ['cue-staff-writer', 'cue-staff-anchor', 'cue-staff-td', 'cue-staff-pd'].forEach(id => {
+      $('#' + id).addEventListener('change', guard(async () => {
+        if (!isAdmin() || S.cue.locked) return;
+        const staff = {
+          writer: $('#cue-staff-writer').value.trim(),
+          anchor: $('#cue-staff-anchor').value.trim(),
+          td: $('#cue-staff-td').value.trim(),
+          pd: $('#cue-staff-pd').value.trim(),
+        };
+        S.cue = await API.saveCuesheet(S.cueDate, currentNews(), { staff });
+        renderCue();
+        toast('제작진을 저장했습니다.');
+      }));
+    });
+
     $('#cue-confirm').addEventListener('click', guard(async () => {
       if (!(S.cue.items || []).length) return toast('기사를 먼저 담으세요.');
       const ok = await confirmBox(newsName(currentNews()) + ' 큐시트를 확정할까요?\n확정하면 잠기고, 송출 폴더에 파일이 저장됩니다.', '확정');
@@ -819,7 +869,8 @@
       $('#cue-export-pop').classList.add('hidden');
       if (b.dataset.export) {
         await API.exportDownload(S.cueDate, currentNews(), b.dataset.export);
-        toast(b.dataset.export.toUpperCase() + ' 파일을 내려받았습니다.');
+        const fmtName = { json: 'JSON', csv: 'CSV', xml: 'XML', txt: 'TXT', maxnine: 'MaxNine 송출 XML' }[b.dataset.export] || b.dataset.export.toUpperCase();
+        toast(fmtName + ' 파일을 내려받았습니다.');
       } else if (b.dataset.exportFolder) {
         const r = await API.exportToFolder(S.cueDate, currentNews());
         toast('송출 폴더에 저장했습니다: ' + r.dir);
@@ -939,7 +990,7 @@
     if ($('#panel-sync')) $('#panel-sync').classList.toggle('hidden', API.mode === 'cloud');
     if ($('#panel-admin-pw')) $('#panel-admin-pw').classList.toggle('hidden', !builtinAdmin);
     if ($('#panel-my-pin')) $('#panel-my-pin').classList.toggle('hidden', builtinAdmin || !isAdmin());
-    if ($('#app-version')) $('#app-version').textContent = 'v' + ((S.status && S.status.version) || '1.1.0');
+    if ($('#app-version')) $('#app-version').textContent = 'v' + ((S.status && S.status.version) || '1.1.1');
     await refreshStatus();
     if (!isAdmin()) return;
     S.settings = await API.getSettings().catch(() => null);

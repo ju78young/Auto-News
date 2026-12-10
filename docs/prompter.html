@@ -15,6 +15,7 @@
     <span class="plogo" id="plogo">ND</span>
     <span class="pnews" id="pnews">뉴스</span>
     <span class="pchip" id="pstatus">—</span>
+    <span class="pchip dim" id="pstaff" title="제작진">—</span>
     <span class="pchip dim" id="psync">동기화 대기</span>
   </div>
   <div class="pright">
@@ -49,9 +50,25 @@
   </div>
   <div class="pgroup">
     <button type="button" id="pmirror" title="좌우 반전(거울)">거울</button>
+    <button type="button" id="pkeys" title="단축키 변경">단축키</button>
   </div>
-  <div class="pgroup phint">Space 재생 · ↑↓ 속도 · N/P 꼭지 · M 거울</div>
+  <div class="pgroup phint" id="phint">이전 4/← · 재생 5/0/Space · 다음 6/→ · 속도 8/2</div>
 </footer>
+
+<div class="keysheet hidden" id="keysheet" data-open="0">
+  <div class="ks-box">
+    <div class="ks-head">
+      <b>단축키</b>
+      <button type="button" id="ks-close" class="kbtn">닫기</button>
+    </div>
+    <p class="ks-hint">[키 지정]을 누른 뒤 원하는 키를 누르세요. 넘패드·방향키·PageUp/Down·펑션키 모두 됩니다. (지정한 키는 이 브라우저에 저장됩니다)</p>
+    <div class="ks-list" id="ks-list"></div>
+    <div class="ks-foot">
+      <span class="ks-note">기본값: 이전 4/←/P/PageUp · 다음 6/→/N/PageDown · 속도 8/2/↑/↓ · 재생 5/0/Space/Enter · 거울 M</span>
+      <button type="button" id="ks-reset" class="kbtn">기본값 복원</button>
+    </div>
+  </div>
+</div>
 
 <div class="toast" id="toast"></div>
 

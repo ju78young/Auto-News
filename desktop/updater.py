@@ -178,10 +178,15 @@ def main():
     except Exception as exc:
         log("ERROR", repr(exc))
         return 3
-    launcher = os.path.join(root, "run_newsdesk.bat")
+    # 재시작도 콘솔 없이 — 실행기(pythonw + launcher.py)가 있으면 그것을 쓴다
+    launcher_py = os.path.join(app_dir, "launcher.py")
+    pythonw = os.path.join(root, "runtime", "pythonw.exe")
+    launcher_bat = os.path.join(root, "run_newsdesk.bat")
     try:
-        if os.name == "nt" and os.path.exists(launcher):
-            subprocess.Popen(["cmd", "/c", launcher], cwd=root, creationflags=0x00000008)
+        if os.name == "nt" and os.path.exists(pythonw) and os.path.exists(launcher_py):
+            subprocess.Popen([pythonw, launcher_py], cwd=root, creationflags=0x00000008)
+        elif os.name == "nt" and os.path.exists(launcher_bat):
+            subprocess.Popen(["cmd", "/c", launcher_bat], cwd=root, creationflags=0x00000008)
         else:
             subprocess.Popen([sys.executable, os.path.join(app_dir, "server.py")],
                              cwd=app_dir, creationflags=0x00000008 if os.name == "nt" else 0)

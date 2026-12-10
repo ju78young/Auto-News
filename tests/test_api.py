@@ -193,6 +193,19 @@ class ApiTest(unittest.TestCase):
         s, b = self.call("/api/cuesheets?date=2026-12-10", token=adm)
         self.assertEqual(len(b["cuesheets"]), 1)
         self.assertEqual(b["cuesheets"][0]["news_name"], "뉴스투데이")
+        # 제작진(작성자·아나운서·기술감독·뉴스PD) 저장 → 다시 읽어도 유지
+        s, b = self.call("/api/cuesheets/2026-12-10/news2", "PUT", {
+            "staff": {"writer": "김데스크", "anchor": "이앵커", "td": "박기술", "pd": "최피디"},
+        }, adm)
+        self.assertEqual(s, 200, b)
+        self.assertEqual(b["cuesheet"]["staff"],
+                         {"writer": "김데스크", "anchor": "이앵커", "td": "박기술", "pd": "최피디"})
+        s, b = self.call("/api/cuesheets/2026-12-10/news2", token=adm)
+        self.assertEqual(b["cuesheet"]["staff"]["td"], "박기술")
+        # 기자는 편성이 잠긴 큐시트에 손댈 수 없다(읽기는 가능)
+        s, b = self.call("/api/cuesheets/2026-12-10/news2/script", token=kim)
+        self.assertEqual(s, 200, b)
+        self.assertEqual(b["script"]["staff"]["anchor"], "이앵커")
 
     def test_04_confirm_lock_export(self):
         adm = self.__class__.adm
@@ -232,7 +245,28 @@ class ApiTest(unittest.TestCase):
             if fmt == "txt":
                 text = raw.decode("utf-8")
                 self.assertIn("뉴스투데이", text.splitlines()[0])
-        # 송출 폴더 저장
+                self.assertIn("작성자: 김데스크", text)
+                self.assertIn("뉴스PD: 최피디", text)
+            if fmt == "xml":
+                self.assertIn("박기술", raw.decode("utf-8"))
+            if fmt == "csv":
+                self.assertIn("이앵커", raw.decode("utf-8-sig"))
+            if fmt == "json":
+                self.assertEqual(doc["staff"]["pd"], "최피디")
+        # 맥스나인(사내 CMS) 송출 XML — CMS 규칙 파일명으로 내려온다
+        s, raw, headers = self.call(f"/api/cuesheets/{date}/{news}/export?format=maxnine", token=kim, raw=True)
+        self.assertEqual(s, 200)
+        text = raw.decode("utf-8")
+        self.assertTrue(text.startswith("<CUESHEET>"))
+        self.assertTrue(text.endswith("</CUESHEET>"))
+        self.assertNotIn("\ufeff", text)
+        self.assertIn("attachment", headers.get("Content-Disposition", ""))
+        self.assertIn("_90.xml", headers.get("Content-Disposition", ""))
+        self.assertIn("filename*=UTF-8''", headers.get("Content-Disposition", ""))
+        self.assertIn("<TITLE>뉴스투데이</TITLE>", text)
+        self.assertIn("<ONAIRDATE>20261210</ONAIRDATE>", text)
+
+        # 송출 폴터 저장
         out = tempfile.mkdtemp(prefix="nd_out_")
         s, b = self.call("/api/settings", "PUT", {"export_dir": out, "auto_export": True}, adm)
         self.assertEqual(s, 200, b)
@@ -248,6 +282,33 @@ class ApiTest(unittest.TestCase):
         # 잠금 해제 후 수정
         s, b = self.call(f"/api/cuesheets/{date}/{news}/unlock", "POST", {}, adm)
         self.assertEqual(b["cuesheet"]["locked"], False)
+
+    def test_04b_maxnine_folder(self):
+        adm = self.__class__.adm
+        date, news = "2026-12-10", "news2"
+        s, b = self.call("/api/programs/news2", "PATCH", {"air_time": "0820"}, adm)
+        self.assertEqual(s, 200, b)
+        self.assertEqual(b["program"]["air_time"], "0820")
+        s, b = self.call("/api/programs/news2", "PATCH", {"air_time": "82"}, adm)
+        self.assertEqual(s, 422, b)     # HHmm 4자리가 아니면 거부
+        out = tempfile.mkdtemp(prefix="nd_mx_api_")
+        s, b = self.call("/api/settings", "PUT",
+                         {"export_dir": out, "auto_export": False, "export_formats": ["maxnine"]}, adm)
+        self.assertEqual(s, 200, b)
+        self.assertIn("maxnine", b["settings"]["export_formats"])
+        s, b = self.call(f"/api/cuesheets/{date}/{news}/export", "POST", {}, adm)
+        self.assertEqual(s, 200, b)
+        files = b["files"]
+        self.assertEqual(len(files), 1, files)
+        name = "뉴스투데이_20261210_0820_90.xml"
+        self.assertTrue(files[0]["path"].endswith(os.path.join("20261210", name)), files[0]["path"])
+        self.assertTrue(os.path.exists(files[0]["path"]))
+        with open(files[0]["path"], "rb") as f:
+            head = f.read(800).decode("utf-8")
+        self.assertIn("<ONAIRTIME>0820</ONAIRTIME>", head)
+        shutil.rmtree(out, ignore_errors=True)
+        # 기본값으로 되돌리기(다른 테스트에 영향 없게)
+        self.call("/api/settings", "PUT", {"export_dir": "", "auto_export": True}, adm)
 
     def test_05_notices(self):
         adm = self.__class__.adm
@@ -302,7 +363,7 @@ class ApiTest(unittest.TestCase):
     def test_07_static_ui(self):
         for path in ("/", "/app.js", "/sync.js", "/styles.css", "/prompter.html", "/print.html",
                      "/prompter.js", "/print.js", "/icon.svg", "/manifest.webmanifest",
-                     "/cloud.js", "/supabase_schema.sql"):
+                     "/cloud.js", "/supabase_schema.sql", "/status.html"):
             s, raw, headers = self.call(path, raw=True)
             self.assertEqual(s, 200, path)
             if path.endswith(".html"):
@@ -319,6 +380,23 @@ class ApiTest(unittest.TestCase):
         # 예시 주소(abcdefghijkl)만 있고 실제 프로젝트 주소·키는 없어야 한다
         self.assertIn("abcdefghijkl.supabase.co", sql)
         self.assertNotIn("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.ey", sql)
+
+    def test_07b_launcher_api(self):
+        # 상태 페이지가 읽는 값
+        s, b = self.call("/api/status")
+        self.assertEqual(s, 200, b)
+        self.assertEqual(b["version"], "1.1.1")
+        self.assertIn("lan", b["server"])
+        self.assertIn("stats", b)
+        # 시작프로그램: 이 PC(리눅스)에서는 미지원으로 알려 준다
+        s, b = self.call("/api/startup")
+        self.assertEqual(s, 200, b)
+        self.assertIn("supported", b)
+        s, b = self.call("/api/startup", "POST", {"enabled": True})
+        if b.get("supported"):
+            self.assertEqual(s, 200, b)
+        else:
+            self.assertEqual(s, 400, b)
 
     def test_08_supabase_cloud(self):
         adm = self.__class__.adm

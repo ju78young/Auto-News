@@ -136,6 +136,7 @@
               <button type="button" data-export="csv">CSV 다운로드</button>
               <button type="button" data-export="xml">XML 다운로드</button>
               <button type="button" data-export="txt">TXT 다운로드</button>
+              <button type="button" data-export="maxnine">송출 XML (MaxNine) 다운로드</button>
               <hr>
               <button type="button" data-export-folder="1">송출 폴더로 지금 내보내기</button>
             </div>
@@ -147,6 +148,8 @@
       </div>
 
       <div class="newstabs" id="cue-news-tabs"></div>
+      <div class="cuehead" id="cue-headline"></div>
+      <div class="cuestaff" id="cue-staff-line"></div>
       <div class="cuesummary" id="cue-summary"></div>
 
       <div class="docker">
@@ -171,6 +174,16 @@
               <span>목표 방송시간(분:초)</span>
               <input id="cue-target" placeholder="15:00" inputmode="numeric">
             </label>
+            <div class="staffgrid">
+              <label class="field"><span>작성자</span>
+                <input id="cue-staff-writer" placeholder="예: 김데스크" maxlength="40" autocomplete="off"></label>
+              <label class="field"><span>아나운서</span>
+                <input id="cue-staff-anchor" placeholder="예: 이앵커" maxlength="40" autocomplete="off"></label>
+              <label class="field"><span>기술감독 (TD)</span>
+                <input id="cue-staff-td" placeholder="예: 박기술" maxlength="40" autocomplete="off"></label>
+              <label class="field"><span>뉴스 PD</span>
+                <input id="cue-staff-pd" placeholder="예: 최피디" maxlength="40" autocomplete="off"></label>
+            </div>
           </div>
           <div id="rundown-list" class="rundown-list"></div>
           <p id="rundown-empty" class="empty hidden">아직 편성된 기사가 없습니다. 왼쪽에서 기사를 눌러 담으세요.</p>
@@ -241,8 +254,19 @@
           <h2 class="h2">송출용 큐시트 자동 저장</h2>
           <p class="hint">큐시트를 저장·확정할 때마다 아래 폴더에 최신본(cuesheet_latest.*)과 날짜별 파일(cue_YYYY-MM-DD.*)을 자동으로 만듭니다. 사내 네트워크 공유 폴더(\\서버\공유)도 지정할 수 있습니다.</p>
           <label class="field"><span>송출 폴더 경로</span>
-            <input id="set-export-dir" placeholder="예: C:\\Broadcast\\Cuesheet 또는 \\\\192.168.0.10\\share\\cuesheet">
+            <input id="set-export-dir" placeholder="예: C:\\MaxNine\\NewsTaker\\Sch 또는 \\\\송출PC-IP\\Sch">
           </label>
+          <div class="pathguide">
+            <div class="pg-row"><span class="pg-when">같은 PC에 MaxNine이 있을 때</span>
+              <code>C:\MaxNine\NewsTaker\Sch</code></div>
+            <div class="pg-row"><span class="pg-when">송출 PC가 따로 있을 때</span>
+              <span class="pg-how">송출 PC의 Sch 폴더를 <b>네트워크 공유(읽기/쓰기)</b>로 연 뒤
+                <code>\\송출PC-IP\Sch</code> 입력 → <b>[경로 확인]</b></span></div>
+            <div class="pg-row"><span class="pg-when">저장 결과</span>
+              <span class="pg-how">큐시트 확정 시 <b>오늘 날짜 폴더(YYYYMMDD)</b> 안에
+                <code>&lt;프로그램명&gt;_&lt;날짜&gt;_&lt;시간&gt;_90.xml</code> 이 자동 저장되며,
+                MaxNine <b>[큐시트 열기]</b>에서 불러와 우측 CMS 클립을 끌어다 넣으면 됩니다.</span></div>
+          </div>
           <div class="row">
             <button type="button" class="btn tiny" id="set-dir-test">경로 확인</button>
             <button type="button" class="btn tiny" id="set-dir-save">경로 저장</button>
@@ -254,6 +278,7 @@
             <label class="check"><input type="checkbox" value="csv" checked> CSV</label>
             <label class="check"><input type="checkbox" value="xml" checked> XML</label>
             <label class="check"><input type="checkbox" value="txt" checked> TXT</label>
+            <label class="check"><input type="checkbox" value="maxnine" checked> 송출 XML (MaxNine) — CMS가 읽는 큐시트</label>
           </div>
           <p id="set-export-result" class="hint tiny"></p>
         </div>

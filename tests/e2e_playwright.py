@@ -225,6 +225,14 @@ def main():
                 dp.fill("#cue-target", "10:00")
                 dp.press("#cue-target", "Tab")
                 dp.wait_for_timeout(400)
+                # 제작진(작성자·아나운서·기술감독·뉴스PD) — 인쇄·내보내기에도 나간다
+                for sel, value in (("#cue-staff-writer", "김데스크"), ("#cue-staff-anchor", "이앵커"),
+                                   ("#cue-staff-td", "박기술"), ("#cue-staff-pd", "최피디")):
+                    dp.fill(sel, value)
+                    dp.press(sel, "Tab")
+                    dp.wait_for_timeout(350)
+                expect(dp.locator("#cue-staff-line")).to_contain_text("박기술")
+                expect(dp.locator("#cue-headline")).to_contain_text("뉴스투데이")
                 # 승인 기사 3건 담기
                 picks = dp.locator("#pick-list .pickitem")
                 expect(picks.first).to_be_visible()
@@ -258,8 +266,24 @@ def main():
                 assert text.splitlines()[0].startswith("뉴스,순번"), text.splitlines()[0]
                 assert "뉴스투데이" in text.splitlines()[1], text.splitlines()[1]
                 assert "ON AIR" in text
+                assert "박기술" in text and "최피디" in text, text[:400]
                 dp.wait_for_timeout(300)
             step("PC: CSV 내보내기", desktop_export_csv)
+
+            def desktop_export_maxnine():
+                dp.click("#cue-export-menu")
+                with dp.expect_download() as dl:
+                    dp.click('#cue-export-pop button[data-export="maxnine"]')
+                name = dl.value.suggested_filename
+                assert name.endswith(".xml"), name
+                text = open(dl.value.path(), encoding="utf-8").read()
+                assert text.startswith("<CUESHEET>"), text[:80]
+                assert text.endswith("</CUESHEET>"), text[-40:]
+                assert "<TITLE>뉴스투데이</TITLE>" in text
+                assert "<NUM>1</NUM>" in text and "<TYPE>" in text
+                assert "SKIP" not in text
+                dp.wait_for_timeout(200)
+            step("PC: MaxNine 송출 XML 내보내기", desktop_export_maxnine)
 
             def desktop_confirm():
                 dp.on("dialog", lambda dlg: dlg.accept())
@@ -283,6 +307,7 @@ def main():
                 pg.goto(base + "/print.html?date=" + today_str() + "&news=news2", wait_until="networkidle")
                 expect(pg.locator("table")).to_be_visible()
                 expect(pg.locator(".head h1")).to_contain_text("뉴스투데이")
+                expect(pg.locator(".head .sub.staff")).to_contain_text("기술감독(TD) 박기술")
                 pg.screenshot(path=os.path.join(SHOTS, "14_print.png"), full_page=True)
                 pg.close()
             step("PC: 인쇄(PDF) 보기", desktop_print)
@@ -294,6 +319,7 @@ def main():
                 expect(pg.locator(".item").first).to_be_visible()
                 expect(pg.locator("#pnews")).to_contain_text("뉴스투데이")
                 expect(pg.locator("#pstatus")).to_contain_text("확정")
+                expect(pg.locator("#pstaff")).to_contain_text("박기술")
                 pg.screenshot(path=os.path.join(SHOTS, "15_prompter.png"))
                 # 자동 스크롤
                 before = pg.evaluate("window.scrollY")
@@ -369,6 +395,73 @@ def main():
                 dp.click("#modal-ok")
                 dp.wait_for_timeout(800)
                 expect(dp.locator("#user-list .urow", has_text="최기자").locator(".role")).to_have_text("기자")
+            def desktop_status_window():
+                pg = d.new_page()
+                pg.set_viewport_size({"width": 560, "height": 470})
+                pg.goto(base + "/status.html", wait_until="networkidle")
+                expect(pg.locator("#local")).to_contain_text("127.0.0.1")
+                expect(pg.locator("#lan")).to_be_visible()
+                expect(pg.locator("#open")).to_contain_text("뉴스 데스크 열기")
+                expect(pg.locator("#quit")).to_be_visible()
+                expect(pg.locator(".note")).to_contain_text("닫아도 서버는 계속 실행")
+                pg.screenshot(path=os.path.join(SHOTS, "16_status_window.png"))
+                pg.close()
+            step("PC: 서버 상태 창(주소·열기·종료 버튼)", desktop_status_window)
+
+            def desktop_prompter_keys():
+                pg = d.new_page()
+                pg.set_viewport_size({"width": 1440, "height": 900})
+                pg.goto(base + "/prompter.html?date=" + today_str() + "&news=news2", wait_until="networkidle")
+                expect(pg.locator(".item").first).to_be_visible()
+                idx = lambda: pg.evaluate("Number(document.body.dataset.activeIndex || -1)")
+                pg.evaluate("window.scrollTo(0, 0)")
+                pg.wait_for_timeout(600)
+                start = idx()
+                assert start >= 0, "현재 꼭지 표시를 읽지 못했습니다"
+                # 넘패드 6 = 다음 기사, 넘패드 4 = 이전 기사 (숫자 6/4 도 함께)
+                pg.keyboard.press("Numpad6")
+                pg.wait_for_timeout(600)
+                after_next = idx()
+                assert after_next == start + 1, ("numpad6", start, after_next)
+                pg.keyboard.press("Numpad4")
+                pg.wait_for_timeout(600)
+                assert idx() == start, ("numpad4", idx())
+                pg.keyboard.press("Digit6")
+                pg.wait_for_timeout(600)
+                assert idx() == start + 1, ("digit6", idx())
+                # 넘패드 0 / 5 = 재생·일시정지
+                pg.keyboard.press("Numpad5")
+                pg.wait_for_timeout(300)
+                expect(pg.locator("#pplay")).to_have_text("❚❚")
+                pg.keyboard.press("Numpad0")
+                pg.wait_for_timeout(300)
+                expect(pg.locator("#pplay")).to_have_text("▶")
+                # 단축키 변경 — [키 지정] 뒤 F8 을 누르면 '다음 기사'가 F8 로 동작한다
+                pg.click("#pkeys")
+                expect(pg.locator("#keysheet")).to_be_visible()
+                pg.screenshot(path=os.path.join(SHOTS, "17_prompter_keys.png"))
+                pg.locator('#ks-list [data-bind="next"]').click()
+                pg.keyboard.press("F8")
+                pg.wait_for_timeout(400)
+                stored = pg.evaluate("localStorage.getItem('nd.p.keys')") or ""
+                assert "F8" in stored, stored
+                expect(pg.locator('#ks-list [data-act="next"]')).to_contain_text("F8")
+                pg.click("#ks-close")
+                expect(pg.locator("#keysheet")).to_be_hidden()
+                before = idx()
+                pg.keyboard.press("F8")
+                pg.wait_for_timeout(600)
+                assert idx() == before + 1, ("F8", before, idx())
+                # 기본값 복원
+                pg.click("#pkeys")
+                pg.click("#ks-reset")
+                pg.wait_for_timeout(300)
+                assert not (pg.evaluate("localStorage.getItem('nd.p.keys')") or ""), "초기화 실패"
+                pg.screenshot(path=os.path.join(SHOTS, "18_prompter_keys_reset.png"))
+                pg.click("#ks-close")
+                pg.close()
+            step("PC: 프롬프터 단축키(넘패드·방향키·키 변경)", desktop_prompter_keys)
+
             step("PC: 사용자 추가·역할(기자/관리자) 변경", desktop_user_mgmt)
 
             def mobile_prompter():

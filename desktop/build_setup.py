@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Windows 설치파일(NSIS) 빌드.
 
-  python3 desktop/build_setup.py --version 1.1.0
-  python3 desktop/build_setup.py --version 1.1.0 --portable dist/NewsDesk_Portable_v1.1.0.zip
+  python3 desktop/build_setup.py --version 1.1.1
+  python3 desktop/build_setup.py --version 1.1.1 --portable dist/NewsDesk_Portable_v1.1.1.zip
 
 먼저 build_pc.py 로 포터블 패키지를 만들어 두면 그 내용을 그대로 설치합니다.
 (없으면 새로 빌드합니다.)
@@ -59,6 +59,11 @@ BrandingText "${{APPNAME}} ${{APPVERSION}}"
 !define MUI_UNICON "{icon}"
 !define MUI_ABORTWARNING
 
+; 설치 마지막 화면에서 바로 실행 — 콘솔 창 없는 실행기(pythonw + launcher.py)
+!define MUI_FINISHPAGE_RUN
+!define MUI_FINISHPAGE_RUN_TEXT "지금 뉴스 데스크 실행 (창 없이 서버만 켜집니다)"
+!define MUI_FINISHPAGE_RUN_FUNCTION LaunchNewsDesk
+
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
@@ -69,16 +74,27 @@ BrandingText "${{APPNAME}} ${{APPVERSION}}"
 
 !insertmacro MUI_LANGUAGE "Korean"
 
+Function LaunchNewsDesk
+  ; pythonw.exe = 콘솔 창 없이. 실행기가 서버를 띄우고 상태 창을 연다.
+  Exec '"$INSTDIR\runtime\pythonw.exe" "$INSTDIR\app\launcher.py"'
+FunctionEnd
+
 Section "설치" SecMain
   SetOutPath "$INSTDIR"
+  ; 실행 중이면 잠긴 파일(파이썬 DLL 등)은 건너뛴다 — 같은 판 런타임이면 그대로 동작
+  SetOverwrite try
   File /r "{stage}\\*.*"
+  SetOverwrite on
 
   WriteUninstaller "$INSTDIR\\Uninstall.exe"
   CreateDirectory "$SMPROGRAMS\\뉴스 데스크"
-  CreateShortCut "$SMPROGRAMS\\뉴스 데스크\\뉴스 데스크.lnk" "$INSTDIR\\runtime\\python.exe" '"$INSTDIR\\app\\server.py" --docs "$INSTDIR\\app\\docs"' "$INSTDIR\\app\\app.ico" 0
+  ; 바로가기는 검은 콘솔 대신 창 없는 실행기(pythonw + launcher.py)를 띄운다.
+  ; → 콘솔 창이 없고, 상태 창을 실수로 닫아도 서버는 계속 실행된다.
+  CreateShortCut "$SMPROGRAMS\\뉴스 데스크\\뉴스 데스크.lnk" "$INSTDIR\\runtime\\pythonw.exe" '"$INSTDIR\\app\\launcher.py"' "$INSTDIR\\app\\app.ico" 0 SW_SHOWNORMAL "" "뉴스 데스크 — 기사·큐시트·프롬프터"
+  CreateShortCut "$SMPROGRAMS\\뉴스 데스크\\뉴스 데스크 (콘솔·디버그).lnk" "$INSTDIR\\run_newsdesk.bat" "" "$INSTDIR\\app\\app.ico" 0 SW_SHOWNORMAL "" "로그를 보며 점검할 때"
   CreateShortCut "$SMPROGRAMS\\뉴스 데스크\\사용 설명.lnk" "$INSTDIR\\README.txt"
   CreateShortCut "$SMPROGRAMS\\뉴스 데스크\\제거.lnk" "$INSTDIR\\Uninstall.exe"
-  CreateShortCut "$DESKTOP\\뉴스 데스크.lnk" "$INSTDIR\\runtime\\python.exe" '"$INSTDIR\\app\\server.py" --docs "$INSTDIR\\app\\docs"' "$INSTDIR\\app\\app.ico" 0
+  CreateShortCut "$DESKTOP\\뉴스 데스크.lnk" "$INSTDIR\\runtime\\pythonw.exe" '"$INSTDIR\\app\\launcher.py"' "$INSTDIR\\app\\app.ico" 0 SW_SHOWNORMAL "" "뉴스 데스크 — 기사·큐시트·프롬프터"
 
   WriteRegStr HKCU "Software\\NewsDesk" "InstallDir" "$INSTDIR"
   WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\NewsDesk" "DisplayName" "${{APPNAME}}"
@@ -96,9 +112,12 @@ SectionEnd
 Section "Uninstall"
   Delete "$DESKTOP\\뉴스 데스크.lnk"
   Delete "$SMPROGRAMS\\뉴스 데스크\\뉴스 데스크.lnk"
+  Delete "$SMPROGRAMS\\뉴스 데스크\\뉴스 데스크 (콘솔·디버그).lnk"
   Delete "$SMPROGRAMS\\뉴스 데스크\\사용 설명.lnk"
   Delete "$SMPROGRAMS\\뉴스 데스크\\제거.lnk"
   RMDir "$SMPROGRAMS\\뉴스 데스크"
+  ; 상태 창의 [Windows 시작 시 자동 실행]으로 등록한 값도 지운다
+  DeleteRegValue HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Run" "NewsDesk"
 
   ; 프로그램 파일만 지우고 data\ 는 남긴다(기사·큐시트 보존)
   RMDir /r "$INSTDIR\\runtime"
@@ -131,7 +150,7 @@ def build_portable_if_needed(version: str, dist: str) -> str:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="뉴스 데스크 Windows 설치파일 빌드(NSIS)")
-    ap.add_argument("--version", default="1.1.0")
+    ap.add_argument("--version", default="1.1.1")
     ap.add_argument("--out", default=os.path.join(ROOT, "dist"))
     ap.add_argument("--portable", default="", help="사용할 포터블 ZIP (없으면 자동 빌드)")
     ap.add_argument("--keep", action="store_true", help="중간 산출물 유지")

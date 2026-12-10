@@ -36,7 +36,13 @@
 - 큐시트와 **실시간 연동**(8초 주기 자동 새로고침) — 데스크가 순서를 바꾸거나 SKIP 처리하면 그대로 반영
 - 큰 글씨, 글씨 크기·자동 스크롤 속도 조절, 재생/일시정지, **좌우 반전(거울)**
 - 앵커 멘트/본문 구분 강조, 배지(R/S/T/SB)·속보·클립 표시
-- **꼭지 바로 점프**, 단축키: `Space` 재생/일시정지, `↑/↓` 속도, `N/P` 다음/이전 꼭지, `M` 거울
+- **꼭지 바로 점프**
+- **단축키(넘패드 지원)**: 넘패드가 있는 키보드로 조종하는 아나운서·TD 를 위해 숫자 키패드를 함께 받습니다.
+  · 이전 기사 `4`·`넘패드4`·`←`·`P`·`PageUp` / 다음 기사 `6`·`넘패드6`·`→`·`N`·`PageDown`
+  · 속도 빠르게 `8`·`넘패드8`·`↑`·`+` / 느리게 `2`·`넘패드2`·`↓`·`-`
+  · 재생·일시정지 `5`·`0`·`넘패드5`·`넘패드0`·`Space`·`Enter` · 거울 `M`
+- **[단축키] 버튼 → 키 변경**: 동작마다 `[키 지정]` 을 누르고 원하는 키(넘패드·펑션키·일반키)를 누르면
+  그 브라우저(`localStorage`)에 저장되어 그 키로 동작합니다. `[기본값 복원]` 도 있습니다.
 
 ### 4. 공지사항
 - 데스크·기자 모두 작성, **중요 공지 상단 고정**, 작성자·시간 표시
@@ -289,13 +295,13 @@ Playwright 실행에는 브라우저 라이브러리가 필요합니다(Linux �
 
 ```bash
 # 포터블 ZIP (파이썬 런타임 포함)
-python3 desktop/build_pc.py --version 1.1.0
+python3 desktop/build_pc.py --version 1.1.1
 
 # 개인용(로고 미리 적용) — 공개 배포물에는 절대 포함하지 않음
-python3 desktop/build_pc.py --version 1.1.0 --brand-logo path/to/logo.png --personal
+python3 desktop/build_pc.py --version 1.1.1 --brand-logo path/to/logo.png --personal
 
 # Windows 설치파일 (NSIS 필요)
-python3 desktop/build_setup.py --version 1.1.0
+python3 desktop/build_setup.py --version 1.1.1
 ```
 
 릴리즈 자산 이름 규칙: `NewsDesk_Portable_v<버전>.zip`, `NewsDesk_Setup_v<버전>.exe`

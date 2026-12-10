@@ -24,6 +24,7 @@ body { font-family: system-ui, -apple-system, "Malgun Gothic", "Apple SD Gothic 
 .head .titles { flex: 1; }
 .head h1 { margin: 0; font-size: 21px; letter-spacing: -.4px; }
 .head .sub { color: #4a5563; font-size: 12px; margin-top: 3px; }
+.head .sub.staff { font-size: 12.5px; font-weight: 700; color: #1c2430; letter-spacing: .01em; }
 .head .stamp { text-align: right; font-size: 11.5px; color: #4a5563; }
 .head .stamp b { display: block; font-size: 15px; color: #101722; }
 
