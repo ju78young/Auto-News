@@ -9,6 +9,12 @@
 
 > **외부 의존성 0** — CDN·외부 폰트·외부 JS 라이브러리를 쓰지 않습니다. 인터넷이 막힌 사내망에서도 그대로 동작합니다.
 
+> **v1.2.1 실행 방식 변경(중요)** — PC에서 **[뉴스 데스크]**를 누르면 작은 서버 상태 창이나 브라우저 탭이 아니라
+> **뉴스 데스크 본 화면이 주소창·탭 없는 전용 프로그램 창**(화면에 맞춘 큰 창, 앱 아이콘)으로 **바로** 열립니다.
+> 창을 닫아도 사내망 중계 서버는 계속 돌고, 다시 누르면 중복 서버 없이 창만 다시 열립니다.
+> 서버 상태·사내망 주소·[주소 복사]·[웹 브라우저로 열기]·[서버 완전 종료]는 **설정 → [서버 상태 · 사내망 접속]** 으로 옮겼고,
+> 상단의 **`사내망 로컬`** 배지를 누르면 그 자리로 갑니다.
+
 > **v1.2.0 새 기능** — 기사 자막/수퍼 칸과 `[예상시간 적용]`, **동시 편집 잠금(🔒 김기자 편집 중)**,
 > **데스킹 요청 → 승인/반려** 워크플로와 **엠바고(보도유예)**, **기획·이슈 보드와 취재/차량 배차표**,
 > 큐시트 **비기사 항목(타이틀·CM)**, **방송 완료 확정**, **소니 큐시트 XML**(`<날짜>_<프로그램>_cuesheet.xml`),
@@ -168,13 +174,16 @@ data/
 
 ### A. 포터블 ZIP (설치 불필요, 권장)
 1. `NewsDesk_Portable_vX.zip` 압축 해제
-2. `run_newsdesk.bat` 더블클릭
-3. 콘솔에 표시되는 주소 확인
+2. `run_newsdesk_silent.vbs` 더블클릭 (창 없이) 또는 `run_newsdesk.bat` (콘솔·디버그)
+3. **뉴스 데스크 본 화면이 전용 창으로 바로 열립니다**(주소창·탭 없음). 주소는 창 안에서 확인합니다.
    ```
    이 PC에서 :  http://127.0.0.1:8765
-   사내망에서:  http://192.168.0.12:8765
+   사내망에서:  http://192.168.0.12:8765   (설정 → 서버 상태 · 사내망 접속)
    ```
 4. 처음 한 번 **관리자 비밀번호(4자 이상)** 를 만들고, 기자 이름+PIN(4자리)을 등록합니다.
+
+> 창을 X 로 닫아도 서버는 계속 실행됩니다. 끌 때는 설정 → [서버 완전 종료].
+> Edge/Chrome 을 찾지 못하면 기본 브라우저 탭으로 엽니다.
 
 > 포터블 패키지에는 Windows용 Python 런타임이 들어 있어 별도 설치가 필요 없습니다.
 
@@ -309,9 +318,10 @@ python3 desktop/server.py --port 8765 --no-browser
 ## 테스트
 
 ```bash
-python3 tests/test_units.py      # 저장소·권한·시간계산·내보내기·드라이브·Supabase 동기화·업데이트 (30개)
-python3 tests/test_api.py        # 실제 서버 API 통합 + Supabase 연동 (8개)
-python3 tests/e2e_playwright.py  # 폰 390×844 / PC 1440×900 화면 19단계 (Playwright)
+python3 tests/test_units.py      # 저장소·권한·시간계산·내보내기·드라이브·Supabase 동기화·업데이트 (39개)
+python3 tests/test_api.py        # 실제 서버 API 통합 + Supabase 연동 (11개)
+python3 tests/test_launcher.py   # 실행기·전용 창·서버 종료 (12개)
+python3 tests/e2e_playwright.py  # 폰 390×844 / PC 1440×900 화면 27단계 (Playwright)
 python3 tests/e2e_cloud.py       # Supabase 클라우드 모드 13단계 (모의 PostgREST + Playwright)
 ```
 `tests/mock_supabase.py` 는 실제 Supabase 없이 표 동작을 흉내 내는 테스트용 서버입니다
@@ -324,13 +334,13 @@ Playwright 실행에는 브라우저 라이브러리가 필요합니다(Linux �
 
 ```bash
 # 포터블 ZIP (파이썬 런타임 포함)
-python3 desktop/build_pc.py --version 1.2.0
+python3 desktop/build_pc.py --version 1.2.1
 
 # 개인용(로고 미리 적용) — 공개 배포물에는 절대 포함하지 않음
-python3 desktop/build_pc.py --version 1.2.0 --brand-logo path/to/logo.png --personal
+python3 desktop/build_pc.py --version 1.2.1 --brand-logo path/to/logo.png --personal
 
 # Windows 설치파일 (NSIS 필요)
-python3 desktop/build_setup.py --version 1.2.0
+python3 desktop/build_setup.py --version 1.2.1
 ```
 
 릴리즈 자산 이름 규칙: `NewsDesk_Portable_v<버전>.zip`, `NewsDesk_Setup_v<버전>.exe`

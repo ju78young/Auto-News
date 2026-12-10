@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """포터블 실행 패키지 빌드 (Windows, 설치 불필요).
 
-  python3 desktop/build_pc.py --version 1.2.0
-  python3 desktop/build_pc.py --version 1.2.0 --brand-logo logo.png --personal
+  python3 desktop/build_pc.py --version 1.2.1
+  python3 desktop/build_pc.py --version 1.2.1 --brand-logo logo.png --personal
 
 만들어지는 것:
   dist/NewsDesk_Portable_v<버전>.zip
@@ -81,16 +81,17 @@ def copy_app(stage: str) -> None:
 
 LAUNCHER = r"""@echo off
 chcp 65001 >nul
-title 뉴스 데스크 서버
+title 뉴스 데스크 (콘솔·디버그)
 cd /d "%~dp0"
 if not exist "data" mkdir "data"
 echo ================================================================
-echo   뉴스 데스크 서버를 시작합니다. 이 창을 닫으면 서버가 꺼집니다.
+echo   뉴스 데스크를 시작합니다 — 뉴스 데스크 본 화면이 전용 창으로 열립니다.
+echo   이 창은 로그 보기용입니다. 닫아도 서버는 계속 실행됩니다.
 echo ================================================================
-runtime\python.exe "app\server.py" --docs "app\docs" %*
+runtime\python.exe "app\launcher.py" --console %*
 set RC=%ERRORLEVEL%
 echo.
-echo 서버가 종료되었습니다. (코드 %RC%)
+echo 실행기가 종료되었습니다. (코드 %RC%)
 pause
 """
 
@@ -100,16 +101,18 @@ README_TXT = """뉴스 데스크 — 기사·큐시트·프롬프터·송출 리
 [처음 실행]
 1. run_newsdesk_silent.vbs 를 더블클릭하세요. (검은 콘솔 창 없이 실행됩니다)
    · 콘솔에서 로그를 보며 점검하려면 run_newsdesk.bat 을 쓰세요.
-2. 작은 '서버 상태' 창이 뜹니다 — 이 PC 주소 / 사내망 주소 / [뉴스 데스크 열기] / [서버 종료]
-   · 이 창을 X 로 닫아도 서버는 계속 실행됩니다. 다시 보려면 같은 파일을 다시 누르세요.
-   · 서버를 끌 때만 [서버 종료] 버튼을 누르세요(확인 창이 한 번 더 뜹니다).
-3. 브라우저에서 주소로 접속하세요.
+2. 뉴스 데스크 본 화면이 **전용 창**(주소창·탭 없는 큰 프로그램 창)으로 바로 열립니다.
+   · 창을 X 로 닫아도 서버는 계속 실행됩니다. 다시 보려면 같은 파일을 다시 누르세요.
+   · 서버를 끌 때만 설정 → [서버 상태 · 사내망 접속] → [서버 완전 종료]를 누르세요.
+3. 다른 PC·폰에서도 보려면 같은 화면의 '사내망에서' 주소를 브라우저에 입력하세요.
      이 PC에서 :  http://127.0.0.1:8765
      사내망에서:  http://192.168.x.x:8765
 4. 처음 한 번 관리자 비밀번호(4자 이상)를 만드세요.
 5. 사내망의 다른 PC·태블릿·폰은 '사내망에서' 주소로 접속하면 됩니다.
    (Windows 방화벽에서 이 포트의 인바운드 허용이 필요할 수 있습니다.)
 
+* 서버 상태·사내망 주소·[주소 복사]·[웹 브라우저로 열기]·[서버 완전 종료]는
+  뉴스 데스크 → 설정 → [서버 상태 · 사내망 접속] 안에 있습니다.
 * 문제가 생기면 이 폴더의 data\\server.log 를 여세요. 마지막 오류가 남아 있습니다.
 * 데이터는 이 폴더의 data\\ 에 저장됩니다. 통째로 복사하면 백업입니다.
 * 프로그램 업데이트: 설정 → 프로그램 업데이트 → [업데이트 확인]
@@ -169,7 +172,7 @@ def verify_runtime(runtime: str) -> None:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="뉴스 데스크 포터블 패키지 빌드")
-    ap.add_argument("--version", default="1.2.0")
+    ap.add_argument("--version", default="1.2.1")
     ap.add_argument("--out", default=os.path.join(ROOT, "dist"))
     ap.add_argument("--brand-logo", default="")
     ap.add_argument("--brand-label", default="")

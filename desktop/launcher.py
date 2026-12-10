@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
-"""뉴스 데스크 실행기 — 콘솔 창 없이 서버를 띄우고 작은 상태 창을 연다.
+"""뉴스 데스크 실행기 — 콘솔 창 없이 서버를 띄우고 **뉴스 데스크 본 화면**을 전용 창으로 연다.
 
 `runtime\\pythonw.exe app\\launcher.py` 로 실행한다(바탕화면 아이콘·설치 완료 후 자동 실행).
 
 * 검은 콘솔 창이 뜨지 않는다(pythonw). 로그는 `data\\server.log` 에 쌓인다.
-* 서버를 띄운 뒤 상태 창(`/status.html`)을 Edge/Chrome 의 앱 창(--app)으로 연다.
-  → 주소창·탭이 없는 작은 창. 서버 주소·사내망 주소·[뉴스 데스크 열기]·[서버 종료] 버튼.
-* 상태 창을 X 로 닫아도 **서버는 계속 실행**된다(실수로 방송 데스크 업무가 끊기지 않게).
+* 서버를 띄운 뒤 **뉴스 데스크 본 화면**(`http://127.0.0.1:포트/`)을 Edge/Chrome 의 앱 창(--app)
+  으로 연다 → 주소창·탭이 없는 큰 프로그램 창(화면에 맞춰 1440×900 근처, 앱 아이콘).
+  작은 '서버 상태' 창은 기본으로 열지 않는다(설정 탭의 [서버 상태 · 사내망 접속]으로 옮겼다).
+* 창을 X 로 닫아도 **서버는 계속 실행**된다(실수로 방송 데스크 업무가 끊기지 않게).
   다시 보려면 바탕화면의 [뉴스 데스크] 아이콘을 다시 누르면 된다 — 이미 실행 중이면
-  상태 창만 다시 열어 준다.
-* 서버 종료는 상태 창의 [서버 종료] 버튼(POST /api/shutdown, 이 PC에서만)으로만 된다.
+  중복 서버 없이 본 화면 창만 다시 열어 준다.
+* 브라우저(Edge/Chrome)를 찾지 못하면 기본 브라우저 탭으로 연다.
+* 서버 종료는 설정 → [서버 완전 종료](POST /api/shutdown, 이 PC에서만)로만 된다.
 * 문제가 생기면 `data\\server.log` 에 남기고 Windows 알림 팝업으로 알린다.
-* 콘솔에서 로그를 보며 점검하려면 `run_newsdesk.bat` 을 쓴다(같은 서버, 디버그용).
+* 콘솔에서 로그를 보며 점검하려면 `run_newsdesk.bat` 을 쓴다(같은 실행기, --console).
 """
 from __future__ import annotations
 
@@ -29,14 +31,20 @@ import webbrowser
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 LOG_NAME = "server.log"
 LOG_MAX_BYTES = 2_000_000
-STATUS_SIZE = (560, 470)
 
-# Windows 에 기본으로 있는 브라우저(앱 창 = 주소창 없는 작은 창)
+# 전용 창 크기 — 화면이 작으면 화면에 맞춰 줄인다.
+APP_WINDOW_SIZE = (1440, 900)
+MIN_APP_WINDOW = (1024, 640)
+STATUS_SIZE = (560, 470)          # 상태 창(필요할 때만: --status)
+
+# Windows 에 기본으로 있는 브라우저(앱 창 = 주소창·탭 없는 프로그램 창)
 BROWSERS = (
     r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
     r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
     r"C:\Program Files\Google\Chrome\Application\chrome.exe",
     r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+    os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\Edge\Application\msedge.exe"),
+    os.path.expandvars(r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe"),
 )
 
 
@@ -101,32 +109,93 @@ def find_app_browser() -> str | None:
     if os.name != "nt":
         return None
     for path in BROWSERS:
-        if os.path.exists(path):
+        if path and os.path.exists(path):
             return path
     return None
 
 
-def open_status_window(url: str, size: tuple[int, int] = STATUS_SIZE) -> bool:
-    """상태 창을 앱 창으로 연다. 브라우저를 못 찾으면 기본 브라우저 탭으로."""
-    exe = find_app_browser()
-    if exe:
-        flags = 0
-        if os.name == "nt":
-            DETACHED_PROCESS, CREATE_NEW_PROCESS_GROUP = 0x00000008, 0x00000200
-            flags = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+def screen_work_area() -> tuple[int, int] | None:
+    """화면 크기(Windows). 알 수 없으면 None."""
+    if os.name != "nt":
+        return None
+    try:
+        import ctypes
+        user32 = ctypes.windll.user32
         try:
-            subprocess.Popen(
-                [exe, f"--app={url}", f"--window-size={size[0]},{size[1]}",
-                 "--window-position=140,100", "--no-first-run"],
-                creationflags=flags, close_fds=True,
-            )
-            return True
-        except OSError:
+            user32.SetProcessDPIAware()      # 고해상도(125%·150%)에서도 실제 픽셀
+        except Exception:
             pass
+        width, height = int(user32.GetSystemMetrics(0)), int(user32.GetSystemMetrics(1))
+        if width > 200 and height > 200:
+            return width, height
+    except Exception:
+        pass
+    return None
+
+
+def app_window_size(screen: tuple[int, int] | None = None) -> tuple[int, int]:
+    """전용 창 크기 — 기본 1440×900, 화면이 작으면 화면의 92%까지 줄인다."""
+    screen = screen or screen_work_area()
+    if not screen:
+        return APP_WINDOW_SIZE
+    sw, sh = screen
+    width = max(MIN_APP_WINDOW[0], min(sw - 40, int(sw * 0.92), APP_WINDOW_SIZE[0]))
+    height = max(MIN_APP_WINDOW[1], min(sh - 80, int(sh * 0.90), APP_WINDOW_SIZE[1]))
+    return width, height
+
+
+def app_window_command(exe: str, url: str, size: tuple[int, int] | None = None,
+                       screen: tuple[int, int] | None = None) -> list[str]:
+    """Edge/Chrome 를 '앱 창'(주소창·탭 없음)으로 띄우는 명령줄."""
+    width, height = size or app_window_size(screen)
+    args = [exe, f"--app={url}", f"--window-size={width},{height}"]
+    area = screen if screen is not None else screen_work_area()
+    if area:
+        x = max(0, (area[0] - width) // 2)
+        y = max(0, (area[1] - height) // 2 - 20)
+        args.append(f"--window-position={x},{y}")
+    args += ["--no-first-run", "--no-default-browser-check"]
+    return args
+
+
+def _spawn(args: list[str]) -> bool:
+    flags = 0
+    if os.name == "nt":
+        DETACHED_PROCESS, CREATE_NEW_PROCESS_GROUP = 0x00000008, 0x00000200
+        flags = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+    try:
+        subprocess.Popen(args, creationflags=flags, close_fds=True)
+        return True
+    except OSError:
+        return False
+
+
+def open_app_window(url: str, size: tuple[int, int] | None = None,
+                    browser: str | None = None, screen: tuple[int, int] | None = None) -> bool:
+    """본 화면을 전용 프로그램 창으로 연다. 브라우저를 못 찾으면 기본 브라우저 탭으로."""
+    exe = browser if browser is not None else find_app_browser()
+    if exe:
+        if _spawn(app_window_command(exe, url, size, screen)):
+            return True
     try:
         return bool(webbrowser.open(url))
     except Exception:
         return False
+
+
+def open_status_window(url: str, size: tuple[int, int] = STATUS_SIZE) -> bool:
+    """작은 서버 상태 창(호환용, --status). 본 화면은 open_app_window 를 쓴다."""
+    return open_app_window(url, size=size)
+
+
+def wait_and_open(port: int, url: str, timeout: float = 20.0) -> None:
+    """서버가 응답하기 시작하면 창을 연다(너무 일찍 열어 오류 페이지가 뜨지 않게)."""
+    end = time.time() + timeout
+    while time.time() < end:
+        if server_alive(port, timeout=0.6):
+            break
+        time.sleep(0.2)
+    open_app_window(url)
 
 
 def start_server(args):
@@ -148,19 +217,26 @@ def start_server(args):
 
 
 def run(args) -> int:
+    main_url_of = (lambda p: f"http://127.0.0.1:{p}/status.html") if args.status \
+        else (lambda p: f"http://127.0.0.1:{p}/")
+
     port = find_running(args.port)
     if port:
-        print(f"[실행기] 이미 실행 중입니다(포트 {port}) — 상태 창만 다시 엽니다.", flush=True)
-        if not args.no_status_window:
-            open_status_window(f"http://127.0.0.1:{port}/status.html")
+        print(f"[실행기] 이미 실행 중입니다(포트 {port}) — 창만 다시 엽니다.", flush=True)
+        if not args.no_window:
+            open_app_window(main_url_of(port))
         return 0
 
     app, httpd, thread, port = start_server(args)
-    print(f"[실행기] 서버 시작: http://127.0.0.1:{port} (host={app.host})", flush=True)
-    if not args.no_status_window:
-        threading.Timer(0.8, lambda: open_status_window(f"http://127.0.0.1:{port}/status.html")).start()
+    url = main_url_of(port)
+    print(f"[실행기] 서버 시작: http://127.0.0.1:{port} (host={app.host}) → 창 열기: {url}", flush=True)
+    # 설정 화면의 [전용 창으로 열기]가 실행기와 같은 프로세스에서 창을 열 수 있게 연결한다.
+    app.open_window = lambda: open_app_window(main_url_of(app.port))
+    if not args.no_window:
+        threading.Thread(target=wait_and_open, args=(port, url), name="newsdesk-window",
+                         daemon=True).start()
     try:
-        # 서버가 살아 있는 동안 계속 실행. [서버 종료] 버튼이 오면 shutdown_requested 가 선다.
+        # 서버가 살아 있는 동안 계속 실행. [서버 완전 종료] 버튼이 오면 shutdown_requested 가 선다.
         while not app.shutdown_requested.wait(1.0):
             if not thread.is_alive():
                 raise RuntimeError("서버가 예기치 않게 멈췄습니다.")
@@ -168,7 +244,7 @@ def run(args) -> int:
         print("[실행기] Ctrl+C — 서버를 종료합니다.", flush=True)
     finally:
         app.request_shutdown(0.0)
-        # 진행 중인 응답([서버 종료] 결과)이 나갈 때까지 기다린 뒤 닫는다
+        # 진행 중인 응답([서버 완전 종료] 결과)이 나갈 때까지 기다린 뒤 닫는다
         thread.join(timeout=5)
         try:
             httpd.server_close()
@@ -179,7 +255,7 @@ def run(args) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(description="뉴스 데스크 실행기(콘솔 없이 서버 + 상태 창)")
+    ap = argparse.ArgumentParser(description="뉴스 데스크 실행기(콘솔 없이 서버 + 전용 창)")
     ap.add_argument("--port", type=int, default=int(os.environ.get("NEWSDESK_PORT", "8765")))
     ap.add_argument("--host", default=os.environ.get("NEWSDESK_HOST", "0.0.0.0"),
                     help="0.0.0.0 = 사내망 공개(기본), 127.0.0.1 = 이 PC만")
@@ -187,7 +263,9 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--docs", default=default_docs_dir())
     ap.add_argument("--demo", action="store_true", help="오프라인 모드로 시작")
     ap.add_argument("--local-only", action="store_true", help="이 PC에서만 접속 허용")
-    ap.add_argument("--no-status-window", action="store_true", help="상태 창을 열지 않음")
+    ap.add_argument("--no-window", "--no-status-window", dest="no_window", action="store_true",
+                    help="창을 열지 않음(서버만)")
+    ap.add_argument("--status", action="store_true", help="본 화면 대신 작은 서버 상태 창을 연다")
     ap.add_argument("--console", action="store_true", help="로그를 화면에도 보기(디버그)")
     return ap
 

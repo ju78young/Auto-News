@@ -382,12 +382,14 @@ class ApiTest(unittest.TestCase):
         self.assertNotIn("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.ey", sql)
 
     def test_07b_launcher_api(self):
-        # 상태 페이지가 읽는 값
+        # 실행기·설정 화면이 읽는 값
         s, b = self.call("/api/status")
         self.assertEqual(s, 200, b)
-        self.assertEqual(b["version"], "1.2.0")
+        self.assertEqual(b["version"], "1.2.1")
         self.assertIn("lan", b["server"])
         self.assertIn("stats", b)
+        self.assertTrue(b["local_client"])            # 이 PC(127.0.0.1)에서 연 화면
+        self.assertFalse(b["can_open_window"])         # server.py 단독 실행 → 실행기 창 없음
         # 시작프로그램: 이 PC(리눅스)에서는 미지원으로 알려 준다
         s, b = self.call("/api/startup")
         self.assertEqual(s, 200, b)
@@ -397,6 +399,15 @@ class ApiTest(unittest.TestCase):
             self.assertEqual(s, 200, b)
         else:
             self.assertEqual(s, 400, b)
+        # 실행기로 시작하지 않았으면 [전용 창으로 열기]는 안내만 한다(서버는 그대로)
+        s, b = self.call("/api/open-window", "POST", {})
+        self.assertEqual(s, 400, b)
+        self.assertEqual(b["error"], "no_launcher")
+        self.assertEqual(self.call("/api/health")[0], 200)
+        # 정적 파일: 전용 창 아이콘(favicon.ico)도 서버가 제공한다
+        s, raw, _ = self.call("/favicon.ico", raw=True)
+        self.assertEqual(s, 200)
+        self.assertGreater(len(raw), 1000)
 
     def test_08_supabase_cloud(self):
         adm = self.__class__.adm

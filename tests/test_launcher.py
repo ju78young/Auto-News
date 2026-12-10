@@ -1,8 +1,9 @@
-"""실행기(launcher.py) 테스트 — 콘솔 없는 실행, 상태 창 페이지, 서버 종료/시작프로그램.
+"""실행기(launcher.py) 테스트 — 콘솔 없는 실행, 본 화면 전용 창, 서버 종료/시작프로그램.
 
-핵심 약속:
-  * 실행기가 서버를 띄우고, /status.html(상태 창)이 열린다.
-  * 상태 창을 닫는 것(X)만으로는 서버가 꺼지지 않는다 → 종료는 /api/shutdown 으로만.
+핵심 약속(v1.2.1):
+  * 실행기가 서버를 띄우고 **본 화면**(/)**을 전용 앱 창(--app)으로 연다(작은 상태 창 아님).
+  * 이미 실행 중이면 중복 서버 없이 본 화면 창만 다시 연다.
+  * 창을 닫는 것(X)만으로는 서버가 꺼지지 않는다 → 종료는 /api/shutdown 으로만.
   * 오류는 data\\server.log 에 남는다.
 
 실행: python3 tests/test_launcher.py
@@ -18,6 +19,7 @@ import sys
 import tempfile
 import time
 import unittest
+import urllib.error
 import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -92,12 +94,15 @@ class LauncherTest(unittest.TestCase):
         with urllib.request.urlopen(self.base + "/api/health", timeout=5) as r:
             health = json.loads(r.read().decode("utf-8"))
         self.assertEqual(health["app"], "NewsDesk")
-        self.assertEqual(health["version"], "1.2.0")
+        self.assertEqual(health["version"], "1.2.1")
         with urllib.request.urlopen(self.base + "/api/status", timeout=5) as r:
             status = json.loads(r.read().decode("utf-8"))
         self.assertIn("local_url", status["server"]["lan"])
         for key in ("articles", "cuesheets", "notices", "users"):
             self.assertIn(key, status["stats"])
+        # 실행기에서 열었으므로 이 PC 화면이고, 전용 창을 다시 열 수 있다
+        self.assertTrue(status["local_client"])
+        self.assertTrue(status["can_open_window"])
 
     def test_03_already_running_detected(self):
         # 두 번째 실행은 새 서버를 만들지 않고 "이미 실행 중"으로 판단해야 한다
@@ -142,6 +147,58 @@ class LauncherTest(unittest.TestCase):
         finally:
             launcher.webbrowser.open = original
         self.assertEqual(opened, ["http://127.0.0.1:1/status.html"])
+
+    # ------------------------------------------------------------ v1.2.1 본 화면 전용 창
+    def test_08_app_window_command(self):
+        """Edge/Chrome 를 주소창·탭 없는 앱 창(--app)으로 띄우는 명령줄."""
+        args = launcher.app_window_command(
+            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+            "http://127.0.0.1:8765/", screen=(1920, 1080))
+        self.assertEqual(args[0], r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")
+        self.assertIn("--app=http://127.0.0.1:8765/", args)
+        self.assertNotIn("--app=http://127.0.0.1:8765/status.html", args)
+        size = [a for a in args if a.startswith("--window-size=")]
+        self.assertEqual(len(size), 1)
+        width, height = (int(v) for v in size[0].split("=", 1)[1].split(","))
+        self.assertGreaterEqual(width, 1024)
+        self.assertGreaterEqual(height, 640)
+        self.assertGreaterEqual(width, 1400)      # 큰 화면에서는 1440 근처의 큰 창
+
+    def test_09_app_window_size_fits_screen(self):
+        """화면이 작으면 화면 안에 들어오게 줄인다(작은 노트북 1366×768)."""
+        width, height = launcher.app_window_size(screen=(1366, 768))
+        self.assertLessEqual(width, 1366)
+        self.assertLessEqual(height, 768)
+        self.assertGreaterEqual(width, 1024)
+        self.assertEqual(launcher.app_window_size(screen=(1920, 1080)), (1440, 900))
+        if os.name != "nt":
+            self.assertEqual(launcher.app_window_size(), launcher.APP_WINDOW_SIZE)
+
+    def test_10_open_main_window_fallback(self):
+        """본 화면(/)이 전용 창으로 열린다 — 브라우저가 없으면 기본 브라우저로."""
+        opened = []
+        original = launcher.webbrowser.open
+        launcher.webbrowser.open = lambda url, *a, **k: opened.append(url) or True
+        try:
+            self.assertTrue(launcher.open_app_window("http://127.0.0.1:8765/"))
+        finally:
+            launcher.webbrowser.open = original
+        self.assertEqual(opened, ["http://127.0.0.1:8765/"])
+
+    def test_11_open_window_api(self):
+        """/api/open-window 는 실행기에 연결된 창 열기를 부른다(이 PC에서만)."""
+        req = urllib.request.Request(self.base + "/api/open-window", data=b"{}", method="POST",
+                                     headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                body = json.loads(r.read().decode("utf-8"))
+            self.assertTrue(body["ok"])
+        except urllib.error.HTTPError as exc:
+            # 헤드리스 환경이라 창을 못 띄워도 서버는 살아 있어야 한다(안내 메시지)
+            self.assertEqual(exc.code, 500)
+            self.assertEqual(json.loads(exc.read().decode("utf-8"))["error"], "open_failed")
+        with urllib.request.urlopen(self.base + "/api/health", timeout=5) as r:
+            self.assertEqual(json.loads(r.read().decode("utf-8"))["app"], "NewsDesk")
 
     def test_99_shutdown_stops_server(self):
         """/api/shutdown 은 서버를 정상 종료한다(창 닫기와 다르다)."""

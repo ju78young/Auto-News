@@ -12,7 +12,7 @@
 
   const CFG_KEY = 'nd.cloud';           // { url, key }
   const CACHE_KEY = 'nd.cloud.cache';   // 마지막으로 받은 데이터(오프라인 대비)
-  const VERSION = '1.2.0';
+  const VERSION = '1.2.1';
   const PBKDF2_ITER = 120000;
   const DEFAULT_POLL_SEC = 12;
 

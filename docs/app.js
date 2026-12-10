@@ -177,6 +177,62 @@
     if ($('#lan-all')) {
       $('#lan-all').innerHTML = (lan.lan_urls || []).map((u, i) => `<li>${i === 0 ? '▶ ' : '· '}${esc(u)}</li>`).join('');
     }
+    renderServerPanel();
+  }
+
+  /* ─────────── 서버 상태 · 사내망 접속(설정 탭) ─────────── */
+  function uptimeText(startedIso) {
+    if (!startedIso) return '';
+    const t = Date.parse(startedIso);
+    if (!t) return '';
+    const mins = Math.max(0, Math.floor((Date.now() - t) / 60000));
+    if (mins < 1) return '방금 시작';
+    if (mins < 60) return mins + '분째 실행 중';
+    return Math.floor(mins / 60) + '시간 ' + (mins % 60) + '분째 실행 중';
+  }
+
+  function renderServerPanel() {
+    if (!$('#srv-state')) return;
+    const s = S.status;
+    const st = (s && s.server) || null;
+    const isServer = API.mode === 'server';
+    const local = !!(s && s.local_client);
+    const dot = $('#srv-dot');
+    if (dot) dot.classList.toggle('off', !st);
+    if ($('#srv-state')) $('#srv-state').textContent = st ? '서버 실행 중' : '서버에 연결되지 않았습니다';
+    if ($('#srv-meta')) {
+      if (st) {
+        const mt = { drive: '구글 드라이브 동기화', supabase: '클라우드(Supabase) 동기화', local: '이 PC에만 저장' }[s.sync_mode] || '';
+        $('#srv-meta').textContent = [`포트 ${st.port}`, mt, st.started_at ? '시작 ' + hhmm(st.started_at) : '', uptimeText(st.started_at)]
+          .filter(Boolean).join(' · ');
+      } else {
+        $('#srv-meta').textContent = '이 PC에서 [뉴스 데스크]를 다시 실행하면 서버가 다시 켜집니다.';
+      }
+    }
+    if ($('#srv-shutdown')) $('#srv-shutdown').classList.toggle('hidden', !(isServer && local && st));
+    if ($('#srv-open-app')) {
+      const canOpen = !!(s && s.can_open_window);
+      $('#srv-open-app').classList.toggle('hidden', !(isServer && canOpen));
+      $('#srv-open-app').disabled = !st;
+    }
+    if ($('#srv-open-web')) $('#srv-open-web').disabled = !st;
+    if ($('#lan-copy')) $('#lan-copy').disabled = !st;
+    if ($('#srv-rep-meta')) {
+      $('#srv-rep-meta').textContent = st ? [`포트 ${st.port}`, uptimeText(st.started_at)].filter(Boolean).join(' · ') : '';
+    }
+  }
+
+  async function renderStartup() {
+    const wrap = $('#srv-startup-wrap');
+    if (!wrap || API.mode !== 'server') return;
+    try {
+      const s = await API.startupState();
+      const local = !!(S.status && S.status.local_client);
+      wrap.classList.toggle('hidden', !(s.supported && local));
+      if ($('#srv-startup')) $('#srv-startup').checked = !!s.enabled;
+    } catch (e) {
+      wrap.classList.add('hidden');
+    }
   }
 
   async function loadBranding() {
@@ -291,6 +347,22 @@
       toast(name + ' 님 등록 완료');
     }));
     $('#logout').addEventListener('click', () => signOut());
+
+    // 상단 '사내망 로컬' 배지 — 누르면 설정의 [서버 상태 · 사내망 접속]으로 바로 간다
+    const modeChip = $('#mode-chip');
+    if (modeChip) {
+      const goServer = () => {
+        switchView('settings');
+        setTimeout(() => {
+          const el = isAdmin() ? $('#panel-lan-admin') : $('#panel-lan-reporter');
+          if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 80);
+      };
+      modeChip.addEventListener('click', goServer);
+      modeChip.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); goServer(); }
+      });
+    }
   }
 
   /* ─────────────────────────── 내비 ─────────────────────────── */
@@ -1231,11 +1303,12 @@
       if (el) el.classList.toggle('hidden', !isServer);
     });
     if (isServer) renderDrive();
+    if (isServer) await renderStartup();
     if ($('#panel-sync')) $('#panel-sync').classList.toggle('hidden', API.mode === 'cloud');
     if ($('#panel-admin-pw')) $('#panel-admin-pw').classList.toggle('hidden', !builtinAdmin);
     if ($('#panel-my-pin')) $('#panel-my-pin').classList.toggle('hidden', builtinAdmin || !isAdmin());
-    if ($('#app-version')) $('#app-version').textContent = 'v' + ((S.status && S.status.version) || '1.2.0');
-    if ($('#app-ver')) $('#app-ver').textContent = 'v' + ((S.status && S.status.version) || '1.2.0');
+    if ($('#app-version')) $('#app-version').textContent = 'v' + ((S.status && S.status.version) || '1.2.1');
+    if ($('#app-ver')) $('#app-ver').textContent = 'v' + ((S.status && S.status.version) || '1.2.1');
     await refreshStatus();
     if (!isAdmin()) return;
     S.settings = await API.getSettings().catch(() => null);
@@ -1405,6 +1478,44 @@ NEWSDESK_GOOGLE_CLIENT_ID / NEWSDESK_GOOGLE_CLIENT_SECRET 환경변수를 설정
       if (navigator.clipboard) navigator.clipboard.writeText(url).then(() => toast('주소를 복사했습니다.')).catch(() => toast(url));
       else toast(url);
     });
+
+    // [웹 브라우저로 열기] — 일반 탭으로 열기(다른 PC·폰에서는 그 주소 그대로)
+    $('#srv-open-web').addEventListener('click', () => {
+      const url = location.origin + '/';
+      window.open(url, '_blank', 'noopener');
+      toast('웹 브라우저로 열었습니다: ' + url);
+    });
+
+    // [전용 창으로 열기] — 실행기(launcher)가 같은 프로세스에서 앱 창을 다시 연다
+    $('#srv-open-app').addEventListener('click', guard(async () => {
+      const r = await API.openAppWindow();
+      toast((r && r.message) || '전용 창을 열었습니다.');
+    }));
+
+    // [서버 완전 종료] — 이 PC에서만 보인다. 사내망 전체가 끊기므로 한 번 더 확인
+    $('#srv-shutdown').addEventListener('click', guard(async () => {
+      const ok = await confirmBox('뉴스 데스크 서버를 완전히 종료할까요?\n\n' +
+        '사내망의 다른 PC·폰·프롬프터가 모두 끊깁니다.\n' +
+        '(창을 그냥 닫는 것만으로는 서버가 꺼지지 않습니다.)', '서버 종료');
+      if (!ok) return;
+      try { await API.shutdownServer(); } catch (e) { /* 종료 중 연결이 끊길 수 있다 */ }
+      S.status = null;
+      renderServerPanel();
+      if ($('#srv-state')) $('#srv-state').textContent = '서버를 종료했습니다';
+      if ($('#srv-meta')) $('#srv-meta').textContent = '다시 켜려면 바탕화면의 [뉴스 데스크] 아이콘을 누르세요.';
+      toast('서버를 종료했습니다. 다시 켜려면 [뉴스 데스크] 아이콘을 누르세요.');
+    }));
+
+    $('#srv-startup').addEventListener('change', guard(async (e) => {
+      const on = e.target.checked;
+      try {
+        await API.setStartup(on);
+        toast(on ? 'Windows 시작 시 자동 실행으로 등록했습니다.' : '자동 실행을 해제했습니다.');
+      } catch (err) {
+        e.target.checked = !on;
+        toast(err.message || '설정을 저장하지 못했습니다.');
+      }
+    }));
 
     $('#set-logo-input').addEventListener('change', () => {
       const f = $('#set-logo-input').files[0];

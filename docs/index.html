@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0f1b2d">
 <title>뉴스 데스크 — 기사·큐시트·프롬프터</title>
+<link rel="icon" href="favicon.ico" sizes="any">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="stylesheet" href="styles.css">
@@ -113,7 +114,7 @@
   <header class="topbar">
     <div class="brand-sm"><span class="logo sm"><svg class="ic" width="16" height="16"><use href="#i-articles"/></svg></span><span class="name">뉴스 데스크</span><span id="app-ver" class="ver"></span></div>
     <div class="top-right">
-      <span id="mode-chip" class="chip"></span>
+      <span id="mode-chip" class="chip mode-btn" role="button" tabindex="0" title="서버 상태·사내망 접속 주소 보기"></span>
       <span id="who" class="who"></span>
       <button class="btn tiny ghost" id="logout" type="button"><svg class="ic"><use href="#i-close"/></svg>나가기</button>
     </div>
@@ -351,13 +352,32 @@
         </div>
 
         <div class="panel" id="panel-lan-admin">
-          <h2 class="h2">사내망 접속 주소</h2>
+          <h2 class="h2">서버 상태 · 사내망 접속</h2>
           <p class="hint">이 PC가 중계 서버입니다. 사내망의 다른 PC·프롬프터·태블릿은 아래 주소로 접속합니다.</p>
-          <div class="lanbox">
-            <div id="lan-primary" class="lanurl">-</div>
-            <button type="button" class="btn tiny" id="lan-copy">주소 복사</button>
+
+          <div class="srvbox" id="srv-box">
+            <div class="srvhead">
+              <span class="srvdot" id="srv-dot"></span>
+              <div class="srvtext">
+                <strong id="srv-state">서버 상태 확인 중…</strong>
+                <span class="hint tiny" id="srv-meta"></span>
+              </div>
+            </div>
+            <div class="lanbox">
+              <div id="lan-primary" class="lanurl">-</div>
+              <button type="button" class="btn tiny" id="lan-copy">주소 복사</button>
+            </div>
+            <ul id="lan-all" class="lanlist"></ul>
+            <div class="row wrap srvbtns">
+              <button type="button" class="btn tiny" id="srv-open-web">웹 브라우저로 열기</button>
+              <button type="button" class="btn tiny" id="srv-open-app">전용 창으로 열기</button>
+              <button type="button" class="btn tiny danger" id="srv-shutdown">서버 완전 종료</button>
+            </div>
+            <label class="check" id="srv-startup-wrap"><input type="checkbox" id="srv-startup"> Windows 시작 시 자동 실행</label>
           </div>
-          <ul id="lan-all" class="lanlist"></ul>
+
+          <p class="hint tiny">이 PC에서 <b>[뉴스 데스크]</b>를 누르면 이 화면이 <b>전용 창</b>(주소창·탭 없음)으로 바로 열립니다.
+            창을 닫아도 서버는 계속 돌아갑니다 — 끌 때만 <b>[서버 완전 종료]</b>를 누르세요.</p>
           <p class="hint tiny">방화벽에서 이 포트를 허용해야 다른 PC에서 접속됩니다. (Windows Defender 방화벽 → 인바운드 규칙)</p>
         </div>
 
@@ -515,6 +535,7 @@
         <div class="panel" id="panel-lan-reporter">
           <h2 class="h2">사내망 접속 주소</h2>
           <div id="lan-primary-rep" class="lanurl">-</div>
+          <p class="hint tiny" id="srv-rep-meta"></p>
           <p class="hint tiny">같은 주소를 폰·태블릿 브라우저에서 열면 기사 작성과 프롬프터를 그대로 쓸 수 있습니다.</p>
         </div>
       </div>

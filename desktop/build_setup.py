@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Windows 설치파일(NSIS) 빌드.
 
-  python3 desktop/build_setup.py --version 1.2.0
-  python3 desktop/build_setup.py --version 1.2.0 --portable dist/NewsDesk_Portable_v1.2.0.zip
+  python3 desktop/build_setup.py --version 1.2.1
+  python3 desktop/build_setup.py --version 1.2.1 --portable dist/NewsDesk_Portable_v1.2.1.zip
 
 먼저 build_pc.py 로 포터블 패키지를 만들어 두면 그 내용을 그대로 설치합니다.
 (없으면 새로 빌드합니다.)
@@ -61,7 +61,7 @@ BrandingText "${{APPNAME}} ${{APPVERSION}}"
 
 ; 설치 마지막 화면에서 바로 실행 — 콘솔 창 없는 실행기(pythonw + launcher.py)
 !define MUI_FINISHPAGE_RUN
-!define MUI_FINISHPAGE_RUN_TEXT "지금 뉴스 데스크 실행 (창 없이 서버만 켜집니다)"
+!define MUI_FINISHPAGE_RUN_TEXT "지금 뉴스 데스크 실행 (뉴스 데스크 화면이 전용 창으로 열립니다)"
 !define MUI_FINISHPAGE_RUN_FUNCTION LaunchNewsDesk
 
 !insertmacro MUI_PAGE_WELCOME
@@ -75,7 +75,7 @@ BrandingText "${{APPNAME}} ${{APPVERSION}}"
 !insertmacro MUI_LANGUAGE "Korean"
 
 Function LaunchNewsDesk
-  ; pythonw.exe = 콘솔 창 없이. 실행기가 서버를 띄우고 상태 창을 연다.
+  ; pythonw.exe = 콘솔 창 없이. 실행기가 서버를 띄우고 뉴스 데스크 본 화면을 전용 창으로 연다.
   Exec '"$INSTDIR\runtime\pythonw.exe" "$INSTDIR\app\launcher.py"'
 FunctionEnd
 
@@ -89,7 +89,8 @@ Section "설치" SecMain
   WriteUninstaller "$INSTDIR\\Uninstall.exe"
   CreateDirectory "$SMPROGRAMS\\뉴스 데스크"
   ; 바로가기는 검은 콘솔 대신 창 없는 실행기(pythonw + launcher.py)를 띄운다.
-  ; → 콘솔 창이 없고, 상태 창을 실수로 닫아도 서버는 계속 실행된다.
+  ; → 뉴스 데스크 본 화면이 주소창·탭 없는 전용 창으로 바로 열리고,
+  ;   그 창을 실수로 닫아도 서버는 계속 실행된다.
   CreateShortCut "$SMPROGRAMS\\뉴스 데스크\\뉴스 데스크.lnk" "$INSTDIR\\runtime\\pythonw.exe" '"$INSTDIR\\app\\launcher.py"' "$INSTDIR\\app\\app.ico" 0 SW_SHOWNORMAL "" "뉴스 데스크 — 기사·큐시트·프롬프터"
   CreateShortCut "$SMPROGRAMS\\뉴스 데스크\\뉴스 데스크 (콘솔·디버그).lnk" "$INSTDIR\\run_newsdesk.bat" "" "$INSTDIR\\app\\app.ico" 0 SW_SHOWNORMAL "" "로그를 보며 점검할 때"
   CreateShortCut "$SMPROGRAMS\\뉴스 데스크\\사용 설명.lnk" "$INSTDIR\\README.txt"
@@ -116,7 +117,7 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\\뉴스 데스크\\사용 설명.lnk"
   Delete "$SMPROGRAMS\\뉴스 데스크\\제거.lnk"
   RMDir "$SMPROGRAMS\\뉴스 데스크"
-  ; 상태 창의 [Windows 시작 시 자동 실행]으로 등록한 값도 지운다
+  ; 설정의 [Windows 시작 시 자동 실행]으로 등록한 값도 지운다
   DeleteRegValue HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Run" "NewsDesk"
 
   ; 프로그램 파일만 지우고 data\ 는 남긴다(기사·큐시트 보존)
@@ -150,7 +151,7 @@ def build_portable_if_needed(version: str, dist: str) -> str:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="뉴스 데스크 Windows 설치파일 빌드(NSIS)")
-    ap.add_argument("--version", default="1.2.0")
+    ap.add_argument("--version", default="1.2.1")
     ap.add_argument("--out", default=os.path.join(ROOT, "dist"))
     ap.add_argument("--portable", default="", help="사용할 포터블 ZIP (없으면 자동 빌드)")
     ap.add_argument("--keep", action="store_true", help="중간 산출물 유지")

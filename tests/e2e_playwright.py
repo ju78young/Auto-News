@@ -481,8 +481,33 @@ def main():
                 expect(dp.locator("#cue-news-tabs")).to_contain_text("모닝와이드 (평일)")
             step("PC: 설정(사내망 주소·뉴스 제목 변경)", desktop_settings)
 
+            def desktop_server_panel():
+                """v1.2.1 — 설정 탭의 [서버 상태 · 사내망 접속] 묶음과 상단 배지 이동."""
+                dp.click('#mainnav button[data-view="settings"]')
+                expect(dp.locator("#panel-lan-admin")).to_be_visible()
+                expect(dp.locator("#srv-state")).to_have_text("서버 실행 중")
+                expect(dp.locator("#srv-meta")).to_contain_text("포트")
+                expect(dp.locator("#lan-primary")).to_contain_text("http://")
+                expect(dp.locator("#lan-copy")).to_be_visible()
+                dp.click("#lan-copy")                       # 주소 복사 토스트
+                # 이 PC 화면이므로 [서버 완전 종료]가 보인다 — 실제로 누르지는 않는다(테스트 서버가 꺼진다)
+                expect(dp.locator("#srv-shutdown")).to_be_visible()
+                expect(dp.locator("#srv-open-web")).to_be_visible()
+                # 실행기 없이 띄운 테스트 서버 → [전용 창으로 열기]는 숨김
+                expect(dp.locator("#srv-open-app")).to_be_hidden()
+                # 상단 '사내망 로컬' 배지를 누르면 설정의 서버 섹션으로 이동
+                dp.click('#mainnav button[data-view="articles"]')
+                dp.click("#mode-chip")
+                dp.wait_for_timeout(500)
+                expect(dp.locator("#view-settings")).to_be_visible()
+                expect(dp.locator("#srv-state")).to_be_in_viewport()
+                dp.locator("#panel-lan-admin").screenshot(
+                    path=os.path.join(SHOTS, "43_settings_server_panel.png"))
+                dp.screenshot(path=os.path.join(SHOTS, "44_settings_server_panel_full.png"))
+            step("PC: 설정 서버 상태·사내망 접속(배지 이동·종료 버튼)", desktop_server_panel)
+
             def desktop_logo():
-                logo = "/workspace/work/news-desk-app/tests/assets/logo_test.png"
+                logo = os.path.join(ROOT, "tests", "assets", "logo_test.png")
                 dp.set_input_files("#set-logo-input", logo)
                 dp.wait_for_timeout(900)
                 assert dp.locator("#logo-preview img").count() == 1

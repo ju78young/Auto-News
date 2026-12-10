@@ -327,6 +327,20 @@ main { flex: 1; padding: 14px 14px calc(64px + var(--safe-b)); max-width: 1320px
 .lanbox .btn { background: rgba(255,255,255,.14); border-color: transparent; color: #fff; }
 .lanlist { list-style: none; padding: 0; margin: 8px 0 0; color: var(--muted); font-size: 12.5px; }
 .lanlist li { padding: 2px 0; font-variant-numeric: tabular-nums; }
+
+/* 서버 상태 · 사내망 접속 */
+.srvbox { display: grid; gap: 10px; }
+.srvhead { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: #fbfcfe; }
+.srvdot { flex: none; width: 11px; height: 11px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 4px var(--ok-soft); }
+.srvdot.off { background: var(--danger); box-shadow: 0 0 0 4px var(--danger-soft); }
+.srvtext { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.srvtext strong { font-size: 14px; }
+.srvbtns { margin-top: 2px; }
+#srv-shutdown { margin-left: auto; }
+/* 상단 배지로 이동할 때 제목이 고정 상단바에 가리지 않게 */
+#panel-lan-admin, #panel-lan-reporter { scroll-margin-top: 104px; }
+.topbar .chip.mode-btn { border: 0; font: inherit; cursor: pointer; display: inline-flex; align-items: center; }
+.topbar .chip.mode-btn:hover { background: rgba(255,255,255,.22); }
 .formats { display: flex; gap: 12px; flex-wrap: wrap; }
 .userlist { margin-top: 10px; border-top: 1px solid var(--line-2); }
 .urow { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line-2); font-size: 13.5px; }

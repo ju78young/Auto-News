@@ -36,7 +36,7 @@ import store as store_mod   # noqa: E402
 import supabase as supabase_mod   # noqa: E402
 import updater       # noqa: E402
 
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 APP_NAME = "NewsDesk"
 KST = timezone(timedelta(hours=9))
 DATE_RX = r"\d{4}-\d{2}-\d{2}"
@@ -121,6 +121,7 @@ class App:
         self._update_cache: dict | None = None
         self._update_checked_at = 0.0
         self.httpd = None                     # 실행기(launcher)·main 이 연결한다
+        self.open_window = None               # 실행기가 연결한다(전용 창 다시 열기)
         self.shutdown_requested = threading.Event()
         if demo:
             self.store.settings["demo_mode"] = True
@@ -129,13 +130,30 @@ class App:
 
     # ------------------------------------------------------------ 종료·시작프로그램
     def attach_server(self, httpd) -> None:
-        """HTTP 서버를 연결한다(상태 창의 [서버 종료] 처리에 쓴다)."""
+        """HTTP 서버를 연결한다(설정의 [서버 완전 종료] 처리에 쓴다)."""
         self.httpd = httpd
 
-    def request_shutdown(self, delay: float = 0.4) -> None:
-        """서버 정상 종료 — 상태 창의 [서버 종료] 버튼에서만 부른다.
+    def open_main_window(self) -> dict:
+        """실행기(launcher)로 띄운 경우에만: 뉴스 데스크 전용 창을 다시 연다.
 
-        [서버 종료] 응답이 브라우저에 먼저 도착하도록 잠깐 기다렸다가 멈춘다.
+        서버만 따로(`server.py`) 띄웠을 때는 열 수 있는 창이 없다 → 안내만 한다.
+        """
+        opener = self.open_window
+        if not callable(opener):
+            raise ApiError(400, "no_launcher",
+                           "실행기([뉴스 데스크] 아이콘·run_newsdesk.bat)로 시작했을 때만 창을 열 수 있습니다.")
+        try:
+            opened = bool(opener())
+        except Exception as exc:  # pragma: no cover - 브라우저 실행 실패
+            raise ApiError(500, "open_failed", f"창을 열지 못했습니다: {exc}")
+        if not opened:
+            raise ApiError(500, "open_failed", "창을 열지 못했습니다. 바탕화면의 [뉴스 데스크] 아이콘을 눌러 보세요.")
+        return {"ok": True, "message": "뉴스 데스크 창을 열었습니다."}
+
+    def request_shutdown(self, delay: float = 0.4) -> None:
+        """서버 정상 종료 — 설정의 [서버 완전 종료] 버튼에서만 부른다.
+
+        [서버 완전 종료] 응답이 브라우저에 먼저 도착하도록 잠깐 기다렸다가 멈춘다.
         """
         self.shutdown_requested.set()
         httpd = self.httpd
@@ -520,11 +538,14 @@ class Handler(BaseHTTPRequestHandler):
     def api_status(self, ctx):
         payload = ctx["app"].status()
         payload["me"] = ctx.get("actor")
+        # 이 PC(서버가 도는 컴퓨터)에서 연 화면인가 — [서버 완전 종료]·[전용 창] 노출 판단
+        payload["local_client"] = bool(is_local_ip(ctx.get("ip")))
+        payload["can_open_window"] = callable(getattr(ctx["app"], "open_window", None))
         return payload
 
     @route("POST", r"/api/shutdown")
     def api_shutdown(self, ctx):
-        """이 PC에서만: 서버를 정상 종료한다(상태 창의 [서버 종료]).
+        """이 PC에서만: 서버를 정상 종료한다(설정 → [서버 완전 종료]).
 
         창을 닫는 것(X)만으로는 여기에 오지 않으므로, 실수로 서버가 꺼지지 않는다.
         """
@@ -533,6 +554,14 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(403, "local_only", "서버 종료는 이 PC(127.0.0.1)에서만 할 수 있습니다.")
         ctx["app"].request_shutdown()
         return {"ok": True, "message": "서버를 종료합니다."}
+
+    @route("POST", r"/api/open-window")
+    def api_open_window(self, ctx):
+        """이 PC에서만: 뉴스 데스크 전용 창을 다시 연다(실행기로 시작했을 때)."""
+        ip = str(ctx.get("ip") or "")
+        if not is_local_ip(ip):
+            raise ApiError(403, "local_only", "창 열기는 이 PC(127.0.0.1)에서만 할 수 있습니다.")
+        return ctx["app"].open_main_window()
 
     @route("GET", r"/api/startup")
     def api_startup_get(self, ctx):

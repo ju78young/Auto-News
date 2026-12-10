@@ -8,7 +8,7 @@
   const $ = (s, r) => (r || document).querySelector(s);
   const all = (name) => Array.from(document.querySelectorAll('[data-nat="' + name + '"]'));
   const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  let state = { server: '', google: { configured: false, connected: false, email: '' }, version: '1.2.0' };
+  let state = { server: '', google: { configured: false, connected: false, email: '' }, version: '1.2.1' };
 
   const PANEL = `
   <div class="panel" data-nat="panel">
