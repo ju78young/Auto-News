@@ -671,3 +671,18 @@ body[data-logo-tone="light"] #logo-preview .logo-img { filter: brightness(0) opa
 .kind.k-주요 단신, .kind.k-단신 { background: #eef7ea; color: #2f6b1f; border-color: #cfe5c6; }
 .kind.k-타이틀, .kind.k-기타 { background: #f2f4f7; color: #5c6673; border-color: #e1e6ed; }
 .ritem .line1 .readpick + .badge { margin-left: 1px; }
+.readpick select:disabled { opacity: 1; color: inherit; }
+#view-cuesheet.readonly .readpick select, #view-cuesheet.readonly .rstatus { pointer-events: none; }
+
+/* v1.2.0 — 폰에서 편성표 행이 뭉개지지 않게: 진행 아이콘은 1줄, 제목은 다음 줄, 조작은 아래 줄 */
+@media (max-width: 720px) {
+  .ritem { grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 9px 10px; }
+  .ritem .handle { display: none; }
+  .ritem .main { min-width: 0; }
+  .ritem .line1 { flex-wrap: wrap; gap: 4px 5px; }
+  .ritem .line1 .rtitle { flex: 1 1 100%; white-space: normal; overflow: visible; font-size: 13.5px; }
+  .ritem .line2 { padding-left: 0; gap: 6px; }
+  .ritem .ctl { grid-column: 1; justify-content: flex-start; flex-wrap: nowrap; overflow-x: auto; margin-top: 5px; width: 100%; }
+  .ritem select.rstatus { flex: 0 0 auto; min-width: 78px; }
+  .readpick select { max-width: 86px; }
+}

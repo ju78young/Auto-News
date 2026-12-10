@@ -732,12 +732,12 @@
     '단신': { icon: 'i-brief', label: '단신' },
   };
 
-  function readPicker(it) {
+  function readPicker(it, disabled) {
     const cur = it.read || '';
     const meta = READ_META[cur] || READ_META[''];
     return `<span class="readpick r-${cur || 'none'}" title="진행/읽기 — ${meta.label}">
       <svg class="ic"><use href="#${meta.icon}"/></svg>
-      <select data-act="read" aria-label="진행 아이콘">
+      <select data-act="read" aria-label="진행 아이콘" ${disabled ? 'disabled' : ''}>
         ${Object.keys(READ_META).map(k => `<option value="${k}" ${k === cur ? 'selected' : ''}>${READ_META[k].label}</option>`).join('')}
       </select>
     </span>`;
@@ -823,7 +823,7 @@
         <div class="main">
           <div class="line1">
             <span class="num">${String(i + 1).padStart(2, '0')}</span>
-            ${readPicker(it)}
+            ${readPicker(it, ro || locked)}
             <span class="badge ${esc(it.badge || '–')}">${esc(it.badge || '–')}</span>
             ${kindBadge(it)}
             <span class="rtitle">${it.breaking ? '<span class="chip breaking">속보</span> ' : ''}${esc(it.title)}</span>
@@ -842,7 +842,7 @@
         </div>
         <div class="ctl">
           <button class="iconbtn bolt ${it.breaking ? 'on' : ''}" data-act="breaking" title="긴급 속보 표시"><svg class="ic"><use href="#i-bolt"/></svg></button>
-          <select class="rstatus" data-act="status" data-st="${esc(it.status)}" ${locked ? 'disabled' : ''}>
+          <select class="rstatus" data-act="status" data-st="${esc(it.status)}" ${(locked || ro) ? 'disabled' : ''}>
             ${ITEM_STATUS.map(s => `<option ${s === it.status ? 'selected' : ''}>${s}</option>`).join('')}
           </select>
           <button class="iconbtn" data-act="up" title="위로"><svg class="ic"><use href="#i-up"/></svg></button>
