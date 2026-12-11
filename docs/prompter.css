@@ -204,8 +204,8 @@ body.light .item .cc span { color: #1f4f8a; border-color: #b8d3f2; background: #
 .item .readchip, .item .kindchip {
   font-size: 13px; font-weight: 800; padding: 2px 8px; border-radius: 6px; border: 1px solid transparent;
 }
-.item .readchip.r-male { background: #173a6b; color: #cfe1ff; border-color: #2b5390; }
-.item .readchip.r-female { background: #5c1f3d; color: #ffd3e6; border-color: #8a3560; }
-.item .readchip.r-both { background: #362a63; color: #ddd2ff; border-color: #5a4a92; }
+.item .readchip.r-male, .item .readchip.r-male_vcr { background: #173a6b; color: #cfe1ff; border-color: #2b5390; }
+.item .readchip.r-female, .item .readchip.r-female_vcr { background: #5c1f3d; color: #ffd3e6; border-color: #8a3560; }
+.item .readchip.r-both, .item .readchip.r-both_vcr { background: #362a63; color: #ddd2ff; border-color: #5a4a92; }
 .item .readchip.r-vcr { background: #e9edf3; color: #17202c; border-color: #e9edf3; }
 .item .kindchip { background: rgba(120, 180, 255, .14); color: #9fd0ff; border-color: rgba(120, 180, 255, .35); }

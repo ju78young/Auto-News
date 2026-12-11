@@ -37,7 +37,8 @@ def mmss(sec: int) -> str:
     return f"{sec // 60:02d}:{sec % 60:02d}"
 
 
-READ_TEXT = {"male": "남자앵커", "female": "여자앵커", "both": "투샷", "vcr": "VCR"}
+READ_TEXT = {"male": "남자앵커", "female": "여자앵커", "both": "투샷", "vcr": "VCR",
+             "male_vcr": "남자앵커+VCR", "female_vcr": "여자앵커+VCR", "both_vcr": "투샷+VCR"}
 
 
 def read_text(it: dict) -> str:
@@ -46,8 +47,11 @@ def read_text(it: dict) -> str:
 
 
 def comment_with_read(it: dict) -> str:
-    """소니 XML <comment> — 기존 태그를 그대로 쓰면서 읽는 사람을 앞에 표시한다."""
-    label = read_text(it)
+    """소니 XML <comment> — 기존 태그를 그대로 쓰면서 읽는 사람을 앞에 표시한다.
+
+    비기사 항목(타이틀·광고)의 'VCR 完' 표시는 읽는 사람이 아니므로 붙이지 않는다.
+    """
+    label = "" if it.get("custom") else read_text(it)
     note = str(it.get("note") or "")
     return (f"[{label}] " + note).strip() if label else note
 

@@ -312,6 +312,22 @@ def main():
                 dp.locator("#rundown-list .ritem").nth(1).locator('select[data-act="read"]').select_option("vcr")
                 dp.wait_for_timeout(600)
                 expect(dp.locator("#rundown-list .ritem").nth(1).locator(".readpick.r-vcr")).to_be_visible()
+                # v1.2.2 — 앵커+VCR 조합 · AUDIO · P · S
+                dp.locator("#rundown-list .ritem").first.locator('select[data-act="read"]').select_option("both_vcr")
+                dp.wait_for_timeout(600)
+                expect(dp.locator("#rundown-list .ritem").first.locator(".readpick.r-both_vcr")).to_be_visible()
+                dp.locator("#rundown-list .ritem").first.locator('select[data-act="audio"]').select_option("a_vcr_r")
+                dp.wait_for_timeout(600)
+                expect(dp.locator("#rundown-list .ritem").first.locator("select[data-act=\"audio\"]")).to_have_value("a_vcr_r")
+                dp.locator("#rundown-list .ritem").first.locator("button[data-act=\"prompter\"]").click()
+                dp.wait_for_timeout(600)
+                dp.locator("#rundown-list .ritem").first.locator('input[data-act="slate"]').fill("13")
+                dp.locator("#rundown-list .ritem").first.locator('input[data-act="slate"]').press("Tab")
+                dp.wait_for_timeout(700)
+                expect(dp.locator("#rundown-list .ritem").first.locator('input[data-act="slate"]')).to_have_value("13")
+                # 뒤 단계(소니 XML)가 남자앵커 표시를 기대하므로 되돌려 둔다
+                dp.locator("#rundown-list .ritem").first.locator('select[data-act="read"]').select_option("male")
+                dp.wait_for_timeout(600)
                 # 비기사 프리셋 — 전타이틀(5초) 원클릭
                 dp.click("#cue-add-custom")
                 expect(dp.locator("#cue-preset-pop")).to_be_visible()
@@ -319,7 +335,7 @@ def main():
                 dp.wait_for_timeout(700)
                 expect(dp.locator("#rundown-list .kind.k-전타이틀")).to_have_count(1)
                 dp.screenshot(path=os.path.join(SHOTS, "12a_desktop_read_presets.png"))
-            step("PC: 진행 아이콘(남/여/투샷/VCR)·비기사 프리셋", desktop_cue_read_presets)
+            step("PC: 진행 아이콘(남/여/투샷·VCR 조합)·AUDIO·P·S·비기사 프리셋", desktop_cue_read_presets)
 
             def desktop_cue_custom():
                 dp.click("#cue-add-custom")
@@ -415,14 +431,41 @@ def main():
             def desktop_print():
                 pg = d.new_page()
                 pg.goto(base + "/print.html?date=" + today_str() + "&news=news2", wait_until="networkidle")
-                expect(pg.locator("table")).to_be_visible()
-                expect(pg.locator(".head h1")).to_contain_text("뉴스투데이")
-                expect(pg.locator(".head .sub.staff")).to_contain_text("기술감독(TD) 박기술")
-                assert pg.locator("table .rbadge").count() >= 1
-                assert pg.locator("table .kindbadge").count() >= 1
+                expect(pg.locator("table.cs-table")).to_be_visible()
+                expect(pg.locator(".cs-title")).to_contain_text("뉴스투데이")
+                expect(pg.locator(".cs-staff")).to_contain_text("TD:박기술")
+                # 사진 양식 — 10개 열 · 한 장 28줄 · 결재란 3칸
+                heads = pg.locator("table.cs-table thead th").all_inner_texts()
+                assert [h.replace(" ", "").replace("\xa0", "") for h in heads] == ["NO", "소요", "누적", "제목", "VIDEO", "AUDIO", "기자", "비고", "P", "S"], heads
+                assert pg.locator("table.cs-table tbody tr").count() == 28
+                assert pg.locator(".cs-sign th").all_inner_texts() == ["담당", "팀장", "국장"]
+                expect(pg.locator(".cs-meta")).to_contain_text("Page: 1 / 1")
+                assert pg.locator("table.cs-table .aicon").count() >= 1
+                assert pg.locator("table.cs-table .atxt").count() >= 1
                 pg.screenshot(path=os.path.join(SHOTS, "14_print.png"), full_page=True)
+                pg.pdf(path=os.path.join(SHOTS, "14_print.pdf"), format="A4", print_background=True)
                 pg.close()
-            step("PC: 인쇄(PDF) 보기", desktop_print)
+            step("PC: 인쇄(PDF) 보기 — 사진 양식 10열·28줄", desktop_print)
+
+            def desktop_print_pages():
+                """28줄을 넘으면 다음 장으로 — 머리말 반복·Page 2/2·빈 줄 번호 이어짐."""
+                items = [{"id": f"it_p{i}", "article_id": "", "title": "시험 항목 " + str(i),
+                          "type": "기타", "duration_sec": 10, "status": "대기"} for i in range(1, 34)]
+                status, _ = api.call("/api/cuesheets/" + today_str() + "/news4", "PUT", {"items": items}, adm)
+                assert status == 200, status
+                pg = d.new_page()
+                pg.goto(base + "/print.html?date=" + today_str() + "&news=news4", wait_until="networkidle")
+                expect(pg.locator("article.page")).to_have_count(2)
+                expect(pg.locator("article.page").nth(1).locator(".cs-meta")).to_contain_text("Page: 2 / 2")
+                assert pg.locator("article.page").nth(1).locator("table.cs-table tbody tr").count() == 28
+                rows2 = pg.locator("article.page").nth(1).locator("table.cs-table tbody tr")
+                second_first_no = rows2.first.locator("td").first.inner_text()
+                assert second_first_no.strip() == "29", second_first_no
+                last_blank_no = rows2.last.locator("td").first.inner_text()
+                assert last_blank_no.strip() == "56", last_blank_no
+                pg.screenshot(path=os.path.join(SHOTS, "14b_print_pages.png"), full_page=True)
+                pg.close()
+            step("PC: 인쇄 2장 분할(Page 2/2·줄번호 이어짐)", desktop_print_pages)
 
             def desktop_prompter():
                 pg = d.new_page()

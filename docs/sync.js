@@ -120,6 +120,9 @@
     async setCueRead(date, news, itemId, read) {
       return (await this._json(`/api/cuesheets/${date}/${news}/items/${itemId}/read`, 'POST', { read })).cuesheet;
     },
+    async setCueMarks(date, news, itemId, patch) {
+      return (await this._json(`/api/cuesheets/${date}/${news}/items/${itemId}/marks`, 'POST', patch)).cuesheet;
+    },
     async cuePresets() { return this._json('/api/cue-presets', 'GET'); },
     async confirmCue(date, news) { return (await this._json(`/api/cuesheets/${date}/${news}/confirm`, 'POST', {})).cuesheet; },
     async unlockCue(date, news) { return (await this._json(`/api/cuesheets/${date}/${news}/unlock`, 'POST', {})).cuesheet; },
@@ -218,8 +221,27 @@
     const BADGE = { '리포트': 'R', '단신': 'S', '대담': 'T', '스팟': 'SB', '인터뷰': 'I', '영상': 'V', '기타': '–' };
     const ITEM_STATUS = ['대기', '준비', 'ON AIR', '완료', 'SKIP'];
     const CUSTOM_TYPES = ['전타이틀', '후타이틀', '광고', 'CM', '오늘의 영상', '주요 단신', '단신', '타이틀', '기타'];
-    const READ_LABELS = { '': '없음', male: '남자 앵커', female: '여자 앵커', both: '남+여 투샷', vcr: '완제품 VCR' };
-    const READ_SHORT = { '': '', male: '남', female: '여', both: '투샷', vcr: 'VCR' };
+    const READ_LABELS = { '': '없음', male: '남자 앵커', female: '여자 앵커', both: '남+여 투샷', vcr: 'VCR 完(완제품)',
+      male_vcr: '남자 앵커 + VCR', female_vcr: '여자 앵커 + VCR', both_vcr: '남+여 투샷 + VCR' };
+    const READ_SHORT = { '': '', male: '남', female: '여', both: '투샷', vcr: 'VCR 完',
+      male_vcr: '남+VCR', female_vcr: '여+VCR', both_vcr: '투샷+VCR' };
+    const READ_ANCHOR = { male: 'male', female: 'female', both: 'both',
+      male_vcr: 'male', female_vcr: 'female', both_vcr: 'both' };
+    const AUDIO_LABELS = { '': '없음', a: 'A (멘트)', a_s: 'A S (멘트·단신)', a_r: 'A R (멘트·리포트)',
+      a_t: 'A T (멘트·대담)', a_i: 'A I (멘트·인터뷰)', a_sb: 'A SB (멘트·스팟)', a_v: 'A V (멘트·영상)',
+      a_vcr: 'A/VCR (멘트+영상)', a_vcr_r: 'A/VCR R (멘트+영상·리포트)', vcr: 'VCR 完 (완제품)' };
+    const AUDIO_TEXT = { '': '', a: 'A', a_s: 'A S', a_r: 'A R', a_t: 'A T', a_i: 'A I', a_sb: 'A SB',
+      a_v: 'A V', a_vcr: 'A/VCR', a_vcr_r: 'A/VCR R', vcr: 'VCR 完' };
+    const AUDIO_BY_TYPE = { '리포트': 'a_vcr_r', '단신': 'a_s', '대담': 'a_t', '인터뷰': 'a_i',
+      '스팟': 'a_sb', '영상': 'a_vcr', '기타': 'a' };
+    const VCR_ITEM_TYPES = ['전타이틀', '후타이틀', '타이틀', '광고', 'CM', '오늘의 영상'];
+    function defaultMarks(type, custom, read, audio) {
+      const baseRead = custom ? (VCR_ITEM_TYPES.includes(type) ? 'vcr' : '') : '';
+      const baseAudio = custom ? (VCR_ITEM_TYPES.includes(type) ? 'vcr' : '') : (AUDIO_BY_TYPE[type] || 'a');
+      return { read: read === undefined ? baseRead : read,
+               audio: audio === undefined ? baseAudio : audio,
+               prompter: !custom };
+    }
     const PRESETS = [
       { type: '전타이틀', label: '전타이틀', duration_sec: 5 },
       { type: '후타이틀', label: '후타이틀', duration_sec: 5 },
@@ -327,14 +349,21 @@
       let total = 0, used = 0;
       doc.items = (doc.items || []).map((it, i) => {
         const custom = !it.article_id;
+        const hasRead = Object.prototype.hasOwnProperty.call(it, 'read') && Object.prototype.hasOwnProperty.call(READ_LABELS, it.read);
+        const hasAudio = Object.prototype.hasOwnProperty.call(it, 'audio') && Object.prototype.hasOwnProperty.call(AUDIO_TEXT, it.audio);
+        const marks = defaultMarks(it.type, custom, hasRead ? it.read : undefined, hasAudio ? it.audio : undefined);
         const o = { ...it, order: i + 1, article_id: it.article_id || '', custom,
           badge: custom ? '–' : (BADGE[it.type] || '–'),
-          read: Object.prototype.hasOwnProperty.call(READ_LABELS, it.read) ? it.read : '',
+          read: marks.read, audio: marks.audio,
+          prompter: it.prompter === undefined || it.prompter === null ? marks.prompter : !!it.prompter,
+          slate: String(it.slate || '').slice(0, 6),
           subtitles: custom ? [] : cleanSubtitles(it.subtitles),
           embargo_at: it.embargo_at || '', clip_id: it.clip_id || '', note: it.note || '',
           duration_sec: Number(it.duration_sec) || 0, start_offset: total };
         o.subtitle_count = o.subtitles.length;
         o.read_label = READ_LABELS[o.read]; o.read_short = READ_SHORT[o.read];
+        o.video_anchor = READ_ANCHOR[o.read] || ''; o.video_vcr = /vcr/.test(o.read);
+        o.audio_text = AUDIO_TEXT[o.audio] || '';
         o.start_text = mmss(total); o.duration_text = mmss(o.duration_sec); total += o.duration_sec;
         if (o.status !== 'SKIP') used += o.duration_sec;
         return o;
@@ -378,7 +407,7 @@
         const d = db();
         const extra = opts.statusExtra ? (opts.statusExtra(d) || {}) : {};
         return {
-          app: 'NewsDesk', version: opts.version || '1.2.1', mode: api.mode, first_run: false,
+          app: 'NewsDesk', version: opts.version || '1.2.2', mode: api.mode, first_run: false,
           server: { host: '0.0.0.0', port: 0, lan: { local_url: location.href, lan_urls: [], primary_lan_url: null } },
           settings: d.settings, drive: d.settings.drive, sync: { last_sync: null },
           stats: { articles: d.articles.length, cuesheets: d.cuesheets.length, notices: d.notices.length, users: d.users.length },
@@ -588,7 +617,10 @@
                          author: raw.author || base.author || '', duration_sec: Number(raw.duration_sec || base.duration_sec || 0),
                          status: ITEM_STATUS.includes(raw.status) ? raw.status : (base.status || '대기'),
                          breaking: raw.breaking !== undefined ? !!raw.breaking : !!base.breaking, note: raw.note || base.note || '',
-                         read: READ_LABELS.hasOwnProperty(raw.read) ? raw.read : (base.read || '') };
+                         read: READ_LABELS.hasOwnProperty(raw.read) ? raw.read : base.read,
+                         audio: AUDIO_TEXT.hasOwnProperty(raw.audio) ? raw.audio : base.audio,
+                         prompter: raw.prompter !== undefined ? !!raw.prompter : base.prompter,
+                         slate: raw.slate !== undefined ? String(raw.slate || '').slice(0, 6) : base.slate };
               }
               return null;
             }
@@ -596,7 +628,10 @@
                      duration_sec: a.duration_sec, status: ITEM_STATUS.includes(raw.status) ? raw.status : '대기',
                      breaking: raw.breaking !== undefined ? !!raw.breaking : !!base.breaking, note: raw.note || '',
                      subtitles: cleanSubtitles(a.subtitles), embargo_at: a.embargo_at || '', clip_id: a.clip_id || '',
-                     read: READ_LABELS.hasOwnProperty(raw.read) ? raw.read : (base.read || '') };
+                     read: READ_LABELS.hasOwnProperty(raw.read) ? raw.read : base.read,
+                     audio: AUDIO_TEXT.hasOwnProperty(raw.audio) ? raw.audio : base.audio,
+                     prompter: raw.prompter !== undefined ? !!raw.prompter : base.prompter,
+                     slate: raw.slate !== undefined ? String(raw.slate || '').slice(0, 6) : base.slate };
           }).filter(Boolean);
         }
         c.status = 'draft'; c.locked = false; c.updated_at = nowISO(); c.rev++;
@@ -632,12 +667,23 @@
       async setCueRead(date, news, itemId, read) {
         mustAdmin(); const d = db(); const c = await this._cue(date, news, true);
         const it = c.items.find(x => x.id === itemId);
-        if (it) it.read = READ_LABELS.hasOwnProperty(read) ? read : '';
+        if (it) it.read = Object.prototype.hasOwnProperty.call(READ_LABELS, read) ? read : '';
+        c.updated_at = nowISO(); c.rev++; save(d); return normalizeCue(c);
+      },
+      async setCueMarks(date, news, itemId, patch) {
+        mustAdmin(); const d = db(); const c = await this._cue(date, news, true);
+        const it = c.items.find(x => x.id === itemId);
+        if (!it) throw new ApiError('큐시트 항목을 찾을 수 없습니다.', 404);
+        if (patch.read !== undefined && Object.prototype.hasOwnProperty.call(READ_LABELS, patch.read)) it.read = patch.read;
+        if (patch.audio !== undefined && Object.prototype.hasOwnProperty.call(AUDIO_TEXT, patch.audio)) it.audio = patch.audio;
+        if (patch.prompter !== undefined) it.prompter = !!patch.prompter;
+        if (patch.slate !== undefined) it.slate = String(patch.slate || '').slice(0, 6);
         c.updated_at = nowISO(); c.rev++; save(d); return normalizeCue(c);
       },
       async cuePresets() {
         return { presets: PRESETS,
-                 read: Object.keys(READ_LABELS).map(k => ({ value: k, label: READ_LABELS[k], short: READ_SHORT[k] })) };
+                 read: Object.keys(READ_LABELS).map(k => ({ value: k, label: READ_LABELS[k], short: READ_SHORT[k] })),
+                 audio: Object.keys(AUDIO_TEXT).map(k => ({ value: k, label: AUDIO_LABELS[k], text: AUDIO_TEXT[k] })) };
       },
       async toggleCueBreaking(date, news, itemId) {
         mustAdmin(); const d = db(); const c = await this._cue(date, news, true);
@@ -679,6 +725,9 @@
                    subtitles: it.custom ? [] : cleanSubtitles(a.subtitles || it.subtitles),
                    embargo_at: a.embargo_at || it.embargo_at || '',
                    read: it.read || '', read_label: READ_LABELS[it.read || ''], read_short: READ_SHORT[it.read || ''],
+                   audio: it.audio || '', audio_text: AUDIO_TEXT[it.audio || ''],
+                   video_anchor: READ_ANCHOR[it.read || ''] || '', video_vcr: /vcr/.test(it.read || ''),
+                   prompter: !!it.prompter, slate: it.slate || '',
                    duration_text: mmss(it.duration_sec), start_text: mmss(it.start_offset),
                    breaking: !!it.breaking };
         });
@@ -852,7 +901,7 @@
       async driveConnect() { throw new ApiError('데모 모드에서는 구글 연결을 쓸 수 없습니다. PC 서버에서 연결하세요.', 400); },
       async driveSync() { throw new ApiError('데모 모드에서는 동기화할 드라이브가 없습니다.', 400); },
       async driveDisconnect() { throw new ApiError('데모 모드입니다.', 400); },
-      async checkUpdate() { return { current: opts.version || '1.2.1', latest: opts.version || '1.2.1', update_available: false, demo: true }; },
+      async checkUpdate() { return { current: opts.version || '1.2.2', latest: opts.version || '1.2.2', update_available: false, demo: true }; },
       async applyUpdate() { throw new ApiError('데모 모드에서는 업데이트할 수 없습니다.', 400); },
       async startupState() { return { supported: false, enabled: false, command: '' }; },
       async setStartup() { throw new ApiError('서버로 실행할 때만 설정할 수 있습니다.', 400); },

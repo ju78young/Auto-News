@@ -385,7 +385,7 @@ class ApiTest(unittest.TestCase):
         # 실행기·설정 화면이 읽는 값
         s, b = self.call("/api/status")
         self.assertEqual(s, 200, b)
-        self.assertEqual(b["version"], "1.2.1")
+        self.assertEqual(b["version"], "1.2.2")
         self.assertIn("lan", b["server"])
         self.assertIn("stats", b)
         self.assertTrue(b["local_client"])            # 이 PC(127.0.0.1)에서 연 화면

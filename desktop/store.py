@@ -49,11 +49,32 @@ CUSTOM_PRESETS = [
     {"type": "오늘의 영상", "label": "오늘의 영상", "duration_sec": 30, "icon": "video-today"},
     {"type": "주요 단신", "label": "주요 단신", "duration_sec": 30, "icon": "brief"},
 ]
-# 진행/읽기 아이콘 — 누가 읽는지(남자·여자 앵커, 투샷, 완제품 VCR, 없음)
-READ_OPTIONS = ["", "male", "female", "both", "vcr"]
-READ_LABELS = {"": "없음", "male": "남자 앵커", "female": "여자 앵커",
-               "both": "남+여 투샷", "vcr": "완제품 VCR"}
-READ_SHORT = {"": "", "male": "남", "female": "여", "both": "투샷", "vcr": "VCR"}
+# VIDEO 칸 아이콘 — 누가 읽는지(남자·여자 앵커, 투샷)에 완제품 VCR 을 겹쳐 고른다.
+# 인쇄 양식의 VIDEO 칸은 앵커 그림 + 'VCR', 완제품만 있으면 'VCR 完' 로 보인다.
+READ_OPTIONS = ["", "male", "female", "both", "vcr", "male_vcr", "female_vcr", "both_vcr"]
+READ_LABELS = {"": "없음", "male": "남자 앵커", "female": "여자 앵커", "both": "남+여 투샷",
+               "vcr": "VCR 完(완제품)", "male_vcr": "남자 앵커 + VCR", "female_vcr": "여자 앵커 + VCR",
+               "both_vcr": "남+여 투샷 + VCR"}
+READ_SHORT = {"": "", "male": "남", "female": "여", "both": "투샷", "vcr": "VCR",
+              "male_vcr": "남+VCR", "female_vcr": "여+VCR", "both_vcr": "투샷+VCR"}
+# VIDEO 칸에서 그림으로 그릴 앵커 — '' 이면 앵커 없이 VCR 만
+READ_ANCHOR = {"male": "male", "female": "female", "both": "both",
+               "male_vcr": "male", "female_vcr": "female", "both_vcr": "both"}
+# AUDIO 칸 — 멘트(A)·영상(A/VCR)·완제품(VCR 完)에 기사 종류 글자를 붙여 보여 준다.
+# 사진 양식 그대로: A / A S / A/VCR R / VCR 完
+AUDIO_OPTIONS = ["", "a", "a_s", "a_r", "a_t", "a_i", "a_sb", "a_v", "a_vcr", "a_vcr_r", "vcr"]
+AUDIO_LABELS = {"": "없음", "a": "A (멘트)", "a_s": "A S (멘트·단신)", "a_r": "A R (멘트·리포트)",
+                "a_t": "A T (멘트·대담)", "a_i": "A I (멘트·인터뷰)", "a_sb": "A SB (멘트·스팟)",
+                "a_v": "A V (멘트·영상)", "a_vcr": "A/VCR (멘트+영상)",
+                "a_vcr_r": "A/VCR R (멘트+영상·리포트)", "vcr": "VCR 完 (완제품)"}
+AUDIO_TEXT = {"": "", "a": "A", "a_s": "A S", "a_r": "A R", "a_t": "A T", "a_i": "A I",
+              "a_sb": "A SB", "a_v": "A V", "a_vcr": "A/VCR", "a_vcr_r": "A/VCR R", "vcr": "VCR 完"}
+# 기사 종류·비기사 종류별 AUDIO 기본값 — 사진 양식의 관행(리포트는 A/VCR R, 단신은 A S)
+AUDIO_BY_TYPE = {"리포트": "a_vcr_r", "단신": "a_s", "대담": "a_t", "인터뷰": "a_i",
+                 "스팟": "a_sb", "영상": "a_vcr", "기타": "a"}
+# 타이틀·광고처럼 영상만 나가는 비기사 항목은 VIDEO·AUDIO 모두 'VCR 完'
+VCR_ITEM_TYPES = ("전타이틀", "후타이틀", "타이틀", "광고", "CM", "오늘의 영상")
+SLATE_MAX = 6          # S 칸(서브·슬레이트 번호) 글자 수
 # 기사 편집 잠금 유지 시간(초) — 화면이 60초마다 다시 잡는다
 LOCK_TTL_SEC = 180
 # 기획 보드 상태
@@ -186,6 +207,41 @@ def mmss(sec: int) -> str:
 
 def badge_for_type(type_: str) -> str:
     return TYPE_BADGE.get(type_ or "", "–")
+
+
+def default_marks(type_: str, custom: bool, read: str | None = None, audio: str | None = None) -> dict:
+    """새 행의 VIDEO/AUDIO/P 기본값.
+
+    기사는 종류에 맞춰 AUDIO 글자를 정하고(리포트 A/VCR R · 단신 A S), 프롬프터(P)를 켠다.
+    타이틀·광고·오늘의 영상은 영상만 나가므로 'VCR 完'.
+    read·audio 가 None 이면 '정해진 적 없음' — 종류 기본값을 쓴다. 빈 문자열('')은 '없음'으로 고른 값이다.
+    """
+    type_ = type_ or ""
+    if custom:
+        base_read = "vcr" if type_ in VCR_ITEM_TYPES else ""
+        base_audio = "vcr" if type_ in VCR_ITEM_TYPES else ""
+        prompter = False
+    else:
+        base_read = ""
+        base_audio = AUDIO_BY_TYPE.get(type_, "a")
+        prompter = True
+    return {
+        "read": base_read if read is None else read,
+        "audio": base_audio if audio is None else audio,
+        "prompter": prompter,
+    }
+
+
+def video_text(read: str) -> str:
+    """VIDEO 칸에 함께 찍는 글자 — 앵커만 있으면 '', VCR 이 붙으면 'VCR'."""
+    read = read or ""
+    if read == "vcr":
+        return "VCR"
+    return "VCR" if read.endswith("_vcr") else ""
+
+
+def audio_text(audio: str) -> str:
+    return AUDIO_TEXT.get(audio or "", "")
 
 
 def _read_json(path: str, default):
@@ -961,10 +1017,11 @@ class Store:
                     except (TypeError, ValueError):
                         pass
                 if "air_time" in patch:
-                    # 방송 시각 HHmm (예: 0820, 2000) — 맥스나인 큐시트 파일명·헤더에 쓰인다
+                    # 방송 시각 — 시작 HHmm(예: 0820) 또는 시작-끝 HHmmHHmm(예: 17101730).
+                    # 큐시트 인쇄 머리말의 '방송일: … 17:10-17:30' 에 쓰인다.
                     digits = "".join(ch for ch in str(patch["air_time"] or "") if ch.isdigit())
-                    if digits and len(digits) != 4:
-                        raise ValidationError("방송 시각은 HHmm 4자리(예: 0820)로 입력하세요.")
+                    if digits and len(digits) not in (4, 8):
+                        raise ValidationError("방송 시각은 HHmm 4자리(예: 0820) 또는 시작-끝 8자리(예: 17101730)로 입력하세요.")
                     p["air_time"] = digits
                 if "active" in patch:
                     p["active"] = bool(patch["active"])
@@ -1062,10 +1119,23 @@ class Store:
             it["type"] = it.get("type") or ""
             it["article_id"] = str(it.get("article_id") or "")
             it["custom"] = not it["article_id"]
-            it["read"] = it.get("read") if it.get("read") in READ_OPTIONS else ""
+            had_read = "read" in it and it.get("read") in READ_OPTIONS
+            had_audio = "audio" in it and it.get("audio") in AUDIO_OPTIONS
+            # VIDEO/AUDIO/P/S — 저장된 값이 없는 옛 큐시트에는 종류에 맞는 기본값을 채운다
+            marks = default_marks(it.get("type", ""), it["custom"],
+                                  it.get("read") if had_read else None,
+                                  it.get("audio") if had_audio else None)
+            it["read"] = marks["read"]
             it["read_label"] = READ_LABELS[it["read"]]
             it["read_short"] = READ_SHORT[it["read"]]
             it["badge"] = "–" if it["custom"] else badge_for_type(it.get("type", ""))
+            it["audio"] = marks["audio"]
+            it["audio_text"] = audio_text(it["audio"])
+            it["video_anchor"] = READ_ANCHOR.get(it["read"], "")
+            it["video_vcr"] = bool(video_text(it["read"]))
+            raw_prompter = it.get("prompter")
+            it["prompter"] = marks["prompter"] if raw_prompter is None else bool(raw_prompter)
+            it["slate"] = str(it.get("slate") or "").strip()[:SLATE_MAX]
             it["breaking"] = bool(it.get("breaking"))
             it["subtitles"] = _clean_subtitles(it.get("subtitles")) if not it["custom"] else []
             it["subtitle_count"] = len(it["subtitles"])
@@ -1138,8 +1208,22 @@ class Store:
             "note": str(base.get("note", ""))[:300],
             "subtitles": _clean_subtitles(art.get("subtitles")),
             "embargo_at": str(art.get("embargo_at") or ""),
-            "read": base.get("read") if base.get("read") in READ_OPTIONS else "",
+            **self._marks_from(base),
         }
+
+    @staticmethod
+    def _marks_from(base: dict) -> dict:
+        """VIDEO/AUDIO/P/S — 사용자가 고른 값만 내용에 넣는다(나머지는 normalize 가 기본값으로 채운다)."""
+        out = {}
+        if base.get("read") in READ_OPTIONS:
+            out["read"] = base["read"]
+        if base.get("audio") in AUDIO_OPTIONS:
+            out["audio"] = base["audio"]
+        if base.get("prompter") is not None:
+            out["prompter"] = bool(base["prompter"])
+        if base.get("slate"):
+            out["slate"] = str(base["slate"])[:SLATE_MAX]
+        return out
 
     def _cue_custom_item(self, raw: dict, base: dict | None = None) -> dict:
         """비기사 아이템(타이틀·CM·단신·기타) — 기사 없이 제목·길이만으로 편성한다."""
@@ -1165,7 +1249,10 @@ class Store:
             "clip_id": str(raw.get("clip_id") or base.get("clip_id") or "")[:80],
             "note": str(raw.get("note") or base.get("note") or "")[:300],
             "subtitles": [], "embargo_at": "",
-            "read": (raw.get("read") if raw.get("read") in READ_OPTIONS else base.get("read")) or "",
+            **self._marks_from({**base, **({"read": raw["read"]} if raw.get("read") in READ_OPTIONS else {}),
+                                **({"audio": raw["audio"]} if raw.get("audio") in AUDIO_OPTIONS else {}),
+                                **({"prompter": raw["prompter"]} if "prompter" in raw else {}),
+                                **({"slate": raw["slate"]} if "slate" in raw else {})}),
         }
 
     def save_cuesheet(self, date: str, news_id: str | None, payload: dict, actor: dict) -> dict:
@@ -1195,14 +1282,15 @@ class Store:
                             base = old_by_id.get(raw.get("id")) or {}
                             merged = dict(base)
                             for k in ("title", "type", "duration_sec", "status", "note",
-                                      "breaking", "author", "clip_id", "read"):
+                                      "breaking", "author", "clip_id", "read", "audio",
+                                      "prompter", "slate"):
                                 if k in raw:
                                     merged[k] = raw[k]
                             items.append(self._cue_custom_item(merged, base))
                         continue  # 이미 지워진 기사는 조용히 제외
                     base = old_by_id.get(raw.get("id")) or old_by_article.get(article_id) or {}
                     merged = dict(base)
-                    for k in ("status", "note", "breaking", "read"):
+                    for k in ("status", "note", "breaking", "read", "audio", "prompter", "slate"):
                         if k in raw:
                             merged[k] = raw[k]
                     if raw.get("duration_sec") not in (None, ""):
@@ -1301,9 +1389,9 @@ class Store:
             return self._write_cue(doc, actor)
 
     def set_item_read(self, date: str, news_id: str | None, item_id: str, read: str, actor: dict) -> dict:
-        """행별 진행/읽기 아이콘 — 남자·여자 앵커, 투샷, 완제품(VCR), 없음."""
+        """행별 VIDEO 칸 — 남자·여자 앵커, 투샷, 완제품(VCR), 앵커+VCR, 없음."""
         if read not in READ_OPTIONS:
-            raise ValidationError("읽기 아이콘은 " + "/".join(k or "없음" for k in READ_OPTIONS) + " 중 하나입니다.")
+            raise ValidationError("VIDEO 아이콘은 " + "/".join(k or "없음" for k in READ_OPTIONS) + " 중 하나입니다.")
         with self.lock:
             doc = self.get_cuesheet(date, news_id, create=True)
             self._cue_writable(doc, actor)
@@ -1312,6 +1400,38 @@ class Store:
                 if it["id"] == item_id:
                     it["read"] = read
                     found = True
+            if not found:
+                raise NotFound("큐시트 항목을 찾을 수 없습니다.")
+            return self._write_cue(doc, actor)
+
+    def set_item_marks(self, date: str, news_id: str | None, item_id: str, patch: dict, actor: dict) -> dict:
+        """행별 VIDEO(read)·AUDIO(audio)·P(prompter)·S(slate) 표시를 한 번에 고친다."""
+        if not isinstance(patch, dict):
+            raise ValidationError("표시 값은 객체여야 합니다.")
+        read = patch.get("read")
+        audio = patch.get("audio")
+        if read is not None and read not in READ_OPTIONS:
+            raise ValidationError("VIDEO 아이콘은 " + "/".join(k or "없음" for k in READ_OPTIONS) + " 중 하나입니다.")
+        if audio is not None and audio not in AUDIO_OPTIONS:
+            raise ValidationError("AUDIO 표시는 " + "/".join(k or "없음" for k in AUDIO_OPTIONS) + " 중 하나입니다.")
+        if not any(k in patch for k in ("read", "audio", "prompter", "slate")):
+            raise ValidationError("바꿀 표시(read·audio·prompter·slate)가 없습니다.")
+        with self.lock:
+            doc = self.get_cuesheet(date, news_id, create=True)
+            self._cue_writable(doc, actor)
+            found = False
+            for it in doc["items"]:
+                if it["id"] != item_id:
+                    continue
+                if read is not None:
+                    it["read"] = read
+                if audio is not None:
+                    it["audio"] = audio
+                if "prompter" in patch:
+                    it["prompter"] = bool(patch.get("prompter"))
+                if "slate" in patch:
+                    it["slate"] = str(patch.get("slate") or "").strip()[:SLATE_MAX]
+                found = True
             if not found:
                 raise NotFound("큐시트 항목을 찾을 수 없습니다.")
             return self._write_cue(doc, actor)
@@ -1415,6 +1535,9 @@ class Store:
                 "custom": bool(it.get("custom")),
                 "read": it.get("read", ""), "read_label": it.get("read_label", ""),
                 "read_short": it.get("read_short", ""),
+                "audio": it.get("audio", ""), "audio_text": it.get("audio_text", ""),
+                "video_anchor": it.get("video_anchor", ""), "video_vcr": bool(it.get("video_vcr")),
+                "prompter": bool(it.get("prompter")), "slate": it.get("slate", ""),
                 "subtitles": it.get("subtitles") or [],
                 "embargo_at": it.get("embargo_at", ""),
                 "anchor": art.get("anchor", ""), "body": art.get("body", ""),

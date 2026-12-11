@@ -671,9 +671,42 @@ body[data-logo-tone="light"] #logo-preview .logo-img { filter: brightness(0) opa
 .readpick.r-male { background: #e8efff; border-color: #c9d9ff; color: #1b4fb8; }
 .readpick.r-female { background: #fdeaf2; border-color: #f5cbdd; color: #a8306f; }
 .readpick.r-both { background: #efe9ff; border-color: #dcd1fb; color: #5539a8; }
+.readpick.r-male_vcr { background: #e8efff; border-color: #c9d9ff; color: #1b4fb8; }
+.readpick.r-female_vcr { background: #fdeaf2; border-color: #f5cbdd; color: #a8306f; }
+.readpick.r-both_vcr { background: #efe9ff; border-color: #dcd1fb; color: #5539a8; }
 .readpick.r-vcr { background: #1f2b3a; border-color: #1f2b3a; color: #fff; }
 .readpick.r-vcr option { color: #101722; }
 .readpick.r-none { background: #f6f8fb; color: #98a2af; }
+.readpick .vtxt { font-size: 9.5px; font-weight: 900; letter-spacing: .2px; margin-left: -1px; }
+
+/* v1.2.2 — 큐시트 인쇄 양식의 AUDIO · P · S 칸을 화면에서도 고친다 */
+.audiopick select {
+  border: 1px solid var(--line); background: #fff; color: #16233a; border-radius: 7px;
+  padding: 3px 16px 3px 7px; font-size: 11.5px; font-weight: 800; appearance: none; -webkit-appearance: none;
+  background-image: linear-gradient(45deg, transparent 50%, #8a94a2 50%), linear-gradient(135deg, #8a94a2 50%, transparent 50%);
+  background-position: calc(100% - 9px) 55%, calc(100% - 6px) 55%;
+  background-size: 3px 3px, 3px 3px; background-repeat: no-repeat;
+}
+.audiopick.a-a, .audiopick.a-a_s, .audiopick.a-a_r, .audiopick.a-a_t, .audiopick.a-a_i,
+.audiopick.a-a_sb, .audiopick.a-a_v { }
+.audiopick.a-vcr select, .audiopick.a-a_vcr select, .audiopick.a-a_vcr_r select { background-color: #eef1f6; border-color: #d3dae4; }
+.audiopick select:disabled, .slatebox input:disabled, .pchip:disabled { opacity: .75; }
+.marks { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; padding-left: 4px; }
+.pchip {
+  border: 1px solid var(--line); background: #fff; color: #b3bcc8; border-radius: 6px;
+  font-size: 11px; font-weight: 900; padding: 3px 7px; cursor: pointer; line-height: 1.2;
+}
+.pchip.on { background: #16233a; border-color: #16233a; color: #fff; }
+.pchip:disabled { cursor: default; }
+.slatebox {
+  display: inline-flex; align-items: center; gap: 3px; border: 1px solid var(--line); background: #fff;
+  border-radius: 6px; padding: 0 5px; font-size: 10.5px; font-weight: 800; color: #7c8796;
+}
+.slatebox input {
+  border: 0; width: 30px; padding: 3px 0; font-size: 12px; font-weight: 800; color: #16233a;
+  text-align: center; background: transparent; font-variant-numeric: tabular-nums;
+}
+.slatebox input:focus { outline: 1px solid #1b57d6; border-radius: 4px; }
 .kind {
   display: inline-flex; align-items: center; gap: 3px; padding: 2px 7px; border-radius: 6px;
   font-size: 11px; font-weight: 800; border: 1px solid transparent; white-space: nowrap; flex: 0 0 auto;

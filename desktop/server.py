@@ -36,7 +36,7 @@ import store as store_mod   # noqa: E402
 import supabase as supabase_mod   # noqa: E402
 import updater       # noqa: E402
 
-VERSION = "1.2.1"
+VERSION = "1.2.2"
 APP_NAME = "NewsDesk"
 KST = timezone(timedelta(hours=9))
 DATE_RX = r"\d{4}-\d{2}-\d{2}"
@@ -789,12 +789,22 @@ class Handler(BaseHTTPRequestHandler):
             ctx["params"]["date"], ctx["params"]["news"], ctx["params"]["item"],
             str(ctx["body"].get("read") or ""), actor)}
 
+    @route("POST", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")/items/(?P<item>[A-Za-z0-9_\-]+)/marks")
+    def api_cue_item_marks(self, ctx):
+        """행 표시(VIDEO·AUDIO·P·S)를 한 번에 — 큐시트 인쇄 양식의 아이콘 줄."""
+        actor = need_admin(ctx)
+        return {"cuesheet": ctx["app"].store.set_item_marks(
+            ctx["params"]["date"], ctx["params"]["news"], ctx["params"]["item"],
+            ctx["body"] if isinstance(ctx["body"], dict) else {}, actor)}
+
     @route("GET", r"/api/cue-presets")
     def api_cue_presets(self, ctx):
         need_auth(ctx)
         return {"presets": store_mod.CUSTOM_PRESETS,
                 "read": [{"value": k, "label": store_mod.READ_LABELS[k],
-                          "short": store_mod.READ_SHORT[k]} for k in store_mod.READ_OPTIONS]}
+                          "short": store_mod.READ_SHORT[k]} for k in store_mod.READ_OPTIONS],
+                "audio": [{"value": k, "label": store_mod.AUDIO_LABELS[k],
+                           "text": store_mod.AUDIO_TEXT[k]} for k in store_mod.AUDIO_OPTIONS]}
 
     @route("POST", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")/confirm")
     def api_cue_confirm(self, ctx):

@@ -340,7 +340,8 @@
   function render() {
     const items = script.items || [];
     if (!items.length) return renderEmpty();
-    const READ = { male: '남자 앵커', female: '여자 앵커', both: '남+여 투샷', vcr: 'VCR 완제품' };
+    const READ = { male: '남자 앵커', female: '여자 앵커', both: '남+여 투샷', vcr: 'VCR 완제품',
+                   male_vcr: '남자 앵커·VCR', female_vcr: '여자 앵커·VCR', both_vcr: '투샷·VCR' };
     $('#jump').innerHTML = items.map((it, i) => `
       <button type="button" data-idx="${i}" class="${it.status === 'ON AIR' ? 'onair' : ''}">
         <b>${String(it.order).padStart(2, '0')}</b> ${esc(it.title)}

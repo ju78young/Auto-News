@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """포터블 실행 패키지 빌드 (Windows, 설치 불필요).
 
-  python3 desktop/build_pc.py --version 1.2.1
-  python3 desktop/build_pc.py --version 1.2.1 --brand-logo logo.png --personal
+  python3 desktop/build_pc.py --version 1.2.2
+  python3 desktop/build_pc.py --version 1.2.2 --brand-logo logo.png --brand-channel UBC --personal
 
 만들어지는 것:
   dist/NewsDesk_Portable_v<버전>.zip
@@ -150,6 +150,27 @@ def make_branding(stage: str, logo_path: str, label: str = "") -> None:
     log(f"[brand] 기본 로고 적용: {os.path.basename(logo_path)} ({len(raw)} bytes)")
 
 
+def make_channel(stage: str, name: str) -> None:
+    """개인용 빌드의 기본 채널 이름 — 인쇄 머리말이 'UBC 뉴스 (오후)' 처럼 찍힌다.
+
+    settings.json 은 저장된 키만 덮어쓰므로 channel_title 한 줄만 넣어도 안전하다.
+    """
+    data_dir = os.path.join(stage, "data")
+    os.makedirs(data_dir, exist_ok=True)
+    path = os.path.join(data_dir, "settings.json")
+    doc = {}
+    if os.path.exists(path):
+        try:
+            with open(path, encoding="utf-8") as f:
+                doc = json.load(f) or {}
+        except (json.JSONDecodeError, OSError):
+            doc = {}
+    doc["channel_title"] = name
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(doc, f, ensure_ascii=False, indent=2)
+    log(f"[brand] 기본 채널 이름: {name}")
+
+
 def verify_runtime(runtime: str) -> None:
     """내장 파이썬 런타임이 실행기(pythonw + launcher.py)를 돌릴 수 있는지 확인한다.
 
@@ -172,10 +193,11 @@ def verify_runtime(runtime: str) -> None:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="뉴스 데스크 포터블 패키지 빌드")
-    ap.add_argument("--version", default="1.2.1")
+    ap.add_argument("--version", default="1.2.2")
     ap.add_argument("--out", default=os.path.join(ROOT, "dist"))
     ap.add_argument("--brand-logo", default="")
     ap.add_argument("--brand-label", default="")
+    ap.add_argument("--brand-channel", default="", help="개인용 기본 채널 이름(예: UBC) — 인쇄 머리말에 붙는다")
     ap.add_argument("--personal", action="store_true", help="개인/사내용 빌드(로고 포함). 공개 배포 금지")
     ap.add_argument("--no-runtime", action="store_true", help="파이썬 런타임 없이 소스만(개발 확인용)")
     ap.add_argument("--skip-download", action="store_true")
@@ -183,6 +205,9 @@ def main(argv=None) -> int:
 
     if args.brand_logo and not args.personal:
         log("오류: 로고가 들어간 빌드는 개인용입니다. --personal 을 함께 지정하세요.")
+        return 2
+    if args.brand_channel and not args.personal:
+        log("오류: 채널 이름 기본값도 개인용 빌드에만 넣습니다. --personal 을 함께 지정하세요.")
         return 2
 
     work = tempfile.mkdtemp(prefix="nd_build_")
@@ -217,6 +242,8 @@ def main(argv=None) -> int:
         f.write(args.version + "\n")
     if args.brand_logo:
         make_branding(stage, args.brand_logo, args.brand_label)
+    if args.brand_channel:
+        make_channel(stage, args.brand_channel)
 
     os.makedirs(args.out, exist_ok=True)
     suffix = "_Personal" if args.personal else ""

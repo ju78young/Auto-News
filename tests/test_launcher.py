@@ -1,6 +1,6 @@
 """실행기(launcher.py) 테스트 — 콘솔 없는 실행, 본 화면 전용 창, 서버 종료/시작프로그램.
 
-핵심 약속(v1.2.1):
+핵심 약속(v1.2.2):
   * 실행기가 서버를 띄우고 **본 화면**(/)**을 전용 앱 창(--app)으로 연다(작은 상태 창 아님).
   * 이미 실행 중이면 중복 서버 없이 본 화면 창만 다시 연다.
   * 창을 닫는 것(X)만으로는 서버가 꺼지지 않는다 → 종료는 /api/shutdown 으로만.
@@ -94,7 +94,7 @@ class LauncherTest(unittest.TestCase):
         with urllib.request.urlopen(self.base + "/api/health", timeout=5) as r:
             health = json.loads(r.read().decode("utf-8"))
         self.assertEqual(health["app"], "NewsDesk")
-        self.assertEqual(health["version"], "1.2.1")
+        self.assertEqual(health["version"], "1.2.2")
         with urllib.request.urlopen(self.base + "/api/status", timeout=5) as r:
             status = json.loads(r.read().decode("utf-8"))
         self.assertIn("local_url", status["server"]["lan"])

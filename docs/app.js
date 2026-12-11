@@ -733,7 +733,7 @@
       <div class="prow" data-pid="${esc(p.id)}">
         <input value="${esc(p.name)}" data-pact="name" aria-label="뉴스 이름">
         <input value="${esc(p.air_time || '')}" data-pact="airtime" class="airtime"
-               placeholder="방송시각 0820" inputmode="numeric" maxlength="4" aria-label="방송 시각 HHmm">
+               placeholder="방송시각 0820" inputmode="numeric" maxlength="9" aria-label="방송 시간 HHmm 또는 HHmmHHmm">
         <span class="pid">${esc(p.id)}</span>
         <button class="btn tiny ghost" data-pact="del">삭제</button>
       </div>`).join('') || '<p class="hint">등록된 뉴스가 없습니다.</p>';
@@ -747,10 +747,15 @@
       }));
       $('[data-pact="airtime"]', row).addEventListener('change', guard(async (e) => {
         const digits = (e.target.value || '').replace(/\D/g, '');
-        if (digits && digits.length !== 4) return toast('방송 시각은 0820처럼 4자리로 입력하세요.');
+        if (digits && digits.length !== 4 && digits.length !== 8) {
+          return toast('방송 시각은 0820(시작) 또는 17101730(시작-끝)처럼 적어 주세요.');
+        }
         await API.updateProgram(pid, { air_time: digits });
         await loadPrograms();
-        toast(digits ? '방송 시각을 ' + digits.slice(0, 2) + ':' + digits.slice(2) + ' 으로 저장했습니다.' : '방송 시각을 지웠습니다.');
+        const shown = digits.length === 8
+          ? digits.slice(0, 2) + ':' + digits.slice(2, 4) + '-' + digits.slice(4, 6) + ':' + digits.slice(6)
+          : digits ? digits.slice(0, 2) + ':' + digits.slice(2) : '';
+        toast(digits ? '방송 시간을 ' + shown + ' 으로 저장했습니다.' : '방송 시간을 지웠습니다.');
       }));
       $('[data-pact="del"]', row).addEventListener('click', guard(async () => {
         const ok = await confirmBox('이 뉴스를 지울까요?\n이 뉴스로 만든 큐시트가 있으면 지울 수 없습니다.', '삭제');
@@ -787,13 +792,22 @@
     await loadPicker();
   });
 
-  const READ_META = {
-    male: { icon: 'i-anchor-m', label: '남자 앵커' },
-    female: { icon: 'i-anchor-f', label: '여자 앵커' },
-    both: { icon: 'i-two', label: '남+여 투샷' },
-    vcr: { icon: 'i-vcr', label: '완제품 VCR' },
-    '': { icon: 'i-read-none', label: '없음' },
+  const VIDEO_META = {
+    '': { icon: 'i-read-none', label: '없음', short: '—' },
+    male: { icon: 'i-anchor-m', label: '남자 앵커', short: '남' },
+    female: { icon: 'i-anchor-f', label: '여자 앵커', short: '여' },
+    both: { icon: 'i-two', label: '남+여 투샷', short: '투샷' },
+    vcr: { icon: 'i-vcr', label: 'VCR 完', short: 'VCR 完' },
+    male_vcr: { icon: 'i-anchor-m', label: '남자 앵커 + VCR', short: '남+VCR', vcr: true },
+    female_vcr: { icon: 'i-anchor-f', label: '여자 앵커 + VCR', short: '여+VCR', vcr: true },
+    both_vcr: { icon: 'i-two', label: '남+여 투샷 + VCR', short: '투샷+VCR', vcr: true },
   };
+  /* AUDIO 칸 — 사진 양식 그대로 A / A S / A/VCR R / VCR 完 */
+  const AUDIO_TEXT = { '': '', a: 'A', a_s: 'A S', a_r: 'A R', a_t: 'A T', a_i: 'A I', a_sb: 'A SB',
+    a_v: 'A V', a_vcr: 'A/VCR', a_vcr_r: 'A/VCR R', vcr: 'VCR 完' };
+  const AUDIO_NAME = { '': '없음', a: 'A (멘트)', a_s: 'A S (단신)', a_r: 'A R (리포트 멘트)',
+    a_t: 'A T (대담)', a_i: 'A I (인터뷰)', a_sb: 'A SB (스팟)', a_v: 'A V (영상)',
+    a_vcr: 'A/VCR (멘트+영상)', a_vcr_r: 'A/VCR R (리포트)', vcr: 'VCR 完 (완제품)' };
   const KIND_META = {
     '전타이틀': { icon: 'i-title-in', label: '전타이틀' },
     '후타이틀': { icon: 'i-title-out', label: '후타이틀' },
@@ -806,12 +820,32 @@
 
   function readPicker(it, disabled) {
     const cur = it.read || '';
-    const meta = READ_META[cur] || READ_META[''];
-    return `<span class="readpick r-${cur || 'none'}" title="진행/읽기 — ${meta.label}">
+    const meta = VIDEO_META[cur] || VIDEO_META[''];
+    return `<span class="readpick r-${cur || 'none'}" title="VIDEO — ${meta.label}">
       <svg class="ic"><use href="#${meta.icon}"/></svg>
-      <select data-act="read" aria-label="진행 아이콘" ${disabled ? 'disabled' : ''}>
-        ${Object.keys(READ_META).map(k => `<option value="${k}" ${k === cur ? 'selected' : ''}>${READ_META[k].label}</option>`).join('')}
+      <select data-act="read" aria-label="VIDEO 아이콘" ${disabled ? 'disabled' : ''}>
+        ${Object.keys(VIDEO_META).map(k => `<option value="${k}" ${k === cur ? 'selected' : ''}>${VIDEO_META[k].short}</option>`).join('')}
       </select>
+    </span>`;
+  }
+
+  /* 행 표시 — AUDIO(사진 양식의 A/A·VCR 글자) · P(프롬프터) · S(서브·슬레이트 번호) */
+  function audioPicker(it, disabled) {
+    const cur = it.audio || '';
+    return `<span class="audiopick a-${cur || 'none'}" title="AUDIO — ${AUDIO_NAME[cur] || '없음'}">
+      <select data-act="audio" aria-label="AUDIO 표시" ${disabled ? 'disabled' : ''}>
+        ${Object.keys(AUDIO_TEXT).map(k => `<option value="${k}" ${k === cur ? 'selected' : ''}>${AUDIO_TEXT[k] || 'AUDIO'}</option>`).join('')}
+      </select>
+    </span>`;
+  }
+
+  function marksLine(it, disabled) {
+    return `<span class="marks">
+      ${audioPicker(it, disabled)}
+      <button type="button" class="pchip ${it.prompter ? 'on' : ''}" data-act="prompter" title="프롬프터(P) 표시" ${disabled ? 'disabled' : ''}>P</button>
+      <label class="slatebox" title="S — 서브·슬레이트 번호">S
+        <input data-act="slate" value="${esc(it.slate || '')}" inputmode="numeric" maxlength="6"
+               placeholder="0" ${disabled ? 'disabled' : ''}></label>
     </span>`;
   }
 
@@ -896,7 +930,6 @@
           <div class="line1">
             <span class="num">${String(i + 1).padStart(2, '0')}</span>
             ${readPicker(it, ro || locked)}
-            <span class="badge ${esc(it.badge || '–')}">${esc(it.badge || '–')}</span>
             ${kindBadge(it)}
             <span class="rtitle">${it.breaking ? '<span class="chip breaking">속보</span> ' : ''}${esc(it.title)}</span>
             ${it.embargo_at ? `<span class="chip embargo"><svg class="ic"><use href="#i-clock"/></svg>${esc(embargoText(it.embargo_at))}</span>` : ''}
@@ -906,10 +939,10 @@
             <span class="mono">${mmss(start)}</span>
             <span>·</span>
             <span class="mono">${mmss(it.duration_sec)}</span>
-            <span>·</span>
-            <span>${esc(it.author || '')}</span>
+            ${it.author ? `<span>·</span><span>${esc(it.author)}</span>` : ''}
             ${it.clip_id ? `<span>· 클립 ${esc(it.clip_id)}</span>` : ''}
             <span>· ${esc(it.status)}</span>
+            ${marksLine(it, ro || locked)}
           </div>
         </div>
         <div class="ctl">
@@ -1039,6 +1072,10 @@
       } else if (act === 'breaking') {
         S.cue = await API.toggleCueBreaking(S.cueDate, currentNews(), itemId);
         renderCue();
+      } else if (act === 'prompter') {
+        const it = (S.cue.items || []).find(x => x.id === itemId) || {};
+        S.cue = await API.setCueMarks(S.cueDate, currentNews(), itemId, { prompter: !it.prompter });
+        renderCue();
       }
     }));
     $('#rundown-list').addEventListener('change', guard(async (e) => {
@@ -1046,6 +1083,20 @@
       if (readSel) {
         const itemId = readSel.closest('.ritem').dataset.item;
         S.cue = await API.setCueRead(S.cueDate, currentNews(), itemId, readSel.value);
+        renderCue();
+        return;
+      }
+      const audioSel = e.target.closest('select[data-act="audio"]');
+      if (audioSel) {
+        const itemId = audioSel.closest('.ritem').dataset.item;
+        S.cue = await API.setCueMarks(S.cueDate, currentNews(), itemId, { audio: audioSel.value });
+        renderCue();
+        return;
+      }
+      const slateInp = e.target.closest('input[data-act="slate"]');
+      if (slateInp) {
+        const itemId = slateInp.closest('.ritem').dataset.item;
+        S.cue = await API.setCueMarks(S.cueDate, currentNews(), itemId, { slate: slateInp.value.trim() });
         renderCue();
         return;
       }
@@ -1307,8 +1358,8 @@
     if ($('#panel-sync')) $('#panel-sync').classList.toggle('hidden', API.mode === 'cloud');
     if ($('#panel-admin-pw')) $('#panel-admin-pw').classList.toggle('hidden', !builtinAdmin);
     if ($('#panel-my-pin')) $('#panel-my-pin').classList.toggle('hidden', builtinAdmin || !isAdmin());
-    if ($('#app-version')) $('#app-version').textContent = 'v' + ((S.status && S.status.version) || '1.2.1');
-    if ($('#app-ver')) $('#app-ver').textContent = 'v' + ((S.status && S.status.version) || '1.2.1');
+    if ($('#app-version')) $('#app-version').textContent = 'v' + ((S.status && S.status.version) || '1.2.2');
+    if ($('#app-ver')) $('#app-ver').textContent = 'v' + ((S.status && S.status.version) || '1.2.2');
     await refreshStatus();
     if (!isAdmin()) return;
     S.settings = await API.getSettings().catch(() => null);
