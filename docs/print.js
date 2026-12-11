@@ -57,7 +57,7 @@
     return `${String(PRINTED_AT.getMonth() + 1).padStart(2, '0')}월${String(PRINTED_AT.getDate()).padStart(2, '0')}일 `
       + `${String(PRINTED_AT.getHours()).padStart(2, '0')}:${String(PRINTED_AT.getMinutes()).padStart(2, '0')}`;
   }
-  /* 프로그램 제목 — 채널 이름이 프로그램명과 다르면 앞에 붙인다(개인용 'UBC' 설정 → 'UBC 뉴스 (오후)') */
+  /* 프로그램 제목 — 채널 이름이 프로그램명과 다르면 앞에 붙인다(사내 채널 설정 → '<채널> 뉴스 (오후)') */
   function programTitle(script) {
     const name = String(script.news_name || '').trim();
     const ch = String(script.channel || '').trim();

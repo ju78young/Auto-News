@@ -2,7 +2,7 @@
 """포터블 실행 패키지 빌드 (Windows, 설치 불필요).
 
   python3 desktop/build_pc.py --version 1.2.2
-  python3 desktop/build_pc.py --version 1.2.2 --brand-logo logo.png --brand-channel UBC --personal
+  python3 desktop/build_pc.py --version 1.2.2 --brand-logo logo.png --brand-channel '우리방송' --personal
 
 만들어지는 것:
   dist/NewsDesk_Portable_v<버전>.zip
@@ -151,7 +151,7 @@ def make_branding(stage: str, logo_path: str, label: str = "") -> None:
 
 
 def make_channel(stage: str, name: str) -> None:
-    """개인용 빌드의 기본 채널 이름 — 인쇄 머리말이 'UBC 뉴스 (오후)' 처럼 찍힌다.
+    """개인용 빌드의 기본 채널 이름 — 인쇄 머리말이 '<채널> 뉴스 (오후)' 처럼 찍힌다.
 
     settings.json 은 저장된 키만 덮어쓰므로 channel_title 한 줄만 넣어도 안전하다.
     """
@@ -197,7 +197,7 @@ def main(argv=None) -> int:
     ap.add_argument("--out", default=os.path.join(ROOT, "dist"))
     ap.add_argument("--brand-logo", default="")
     ap.add_argument("--brand-label", default="")
-    ap.add_argument("--brand-channel", default="", help="개인용 기본 채널 이름(예: UBC) — 인쇄 머리말에 붙는다")
+    ap.add_argument("--brand-channel", default="", help="개인용 기본 채널 이름 — 인쇄 머리말에 붙는다")
     ap.add_argument("--personal", action="store_true", help="개인/사내용 빌드(로고 포함). 공개 배포 금지")
     ap.add_argument("--no-runtime", action="store_true", help="파이썬 런타임 없이 소스만(개발 확인용)")
     ap.add_argument("--skip-download", action="store_true")

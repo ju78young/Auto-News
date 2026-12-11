@@ -768,7 +768,7 @@ class SupabaseSyncTest(unittest.TestCase):
     def test_notice_and_meta_roundtrip(self):
         admin = {"id": "admin", "name": "데스크", "role": "admin"}
         self.store.create_notice({"title": "브리핑", "body": "10:30", "pinned": True}, admin)
-        self.store.update_settings({"channel_title": "UBC 뉴스", "read_cps": 5.5}, admin)
+        self.store.update_settings({"channel_title": "테스트 채널", "read_cps": 5.5}, admin)
         result = self.sync.sync()
         self.assertTrue(result["ok"], result)
         notices = self.mock.rows("nd_notices")
@@ -777,7 +777,7 @@ class SupabaseSyncTest(unittest.TestCase):
         meta = {r["key"]: r for r in self.mock.rows("nd_meta")}
         for key in ("users", "programs", "admin", "settings"):
             self.assertIn(key, meta)
-        self.assertEqual(meta["settings"]["data"]["channel_title"], "UBC 뉴스")
+        self.assertEqual(meta["settings"]["data"]["channel_title"], "테스트 채널")
         self.assertEqual([u["name"] for u in meta["users"]["data"]["users"]], ["김기자"])
         self.assertNotIn("anon_key", json.dumps(meta["settings"]["data"], ensure_ascii=False))
 
