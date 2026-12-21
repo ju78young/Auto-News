@@ -50,7 +50,7 @@
     $('#v-app').classList.add('hidden');
     $('#v-login').classList.remove('hidden');
     let users = [];
-    try { users = await API.publicUsers(); } catch (e) { users = []; }
+    try { const r = await API.publicUsers(); users = (r && r.users) || (Array.isArray(r) ? r : []); } catch (e) { users = []; }
     const sel = $('#v-user');
     sel.innerHTML = users.length ? users.map(u => `<option value="${esc(u.name)}">${esc(u.name)}</option>`).join('')
       : '<option value="">계정 없음</option>';
