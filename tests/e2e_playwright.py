@@ -443,7 +443,7 @@ def main():
                 assert pg.locator("table.cs-table .aicon").count() >= 1
                 assert pg.locator("table.cs-table .atxt").count() >= 1
                 pg.screenshot(path=os.path.join(SHOTS, "14_print.png"), full_page=True)
-                pg.pdf(path=os.path.join(SHOTS, "14_print.pdf"), format="A4", print_background=True)
+                pg.pdf(path=os.path.join(SHOTS, "14_print.pdf"), width="257mm", height="364mm", print_background=True)
                 pg.close()
             step("PC: 인쇄(PDF) 보기 — 사진 양식 10열·28줄", desktop_print)
 

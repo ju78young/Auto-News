@@ -4,7 +4,7 @@
   · 표준 아이콘 5그룹 30종 + 남앵커(A-M)·여앵커(A-F)·투샷(2S) 캐릭터 이미지 배지
   · UBC-CueSheet 코드/번호 매핑, MaxNine EXT3~5 · 소니 <comment> 아이콘 태그, FLOAT 행 제외
   · BACK-TIMING 역산 타이머(FLOAT 제외 · BREAK 포함 · ±3초 정상)
-  · 원고 수정 이력·되돌리기, 비상 스냅샷(A4 HTML/JSON) · 방송 10분 전 자동 스냅샷
+  · 원고 수정 이력·되돌리기, 비상 스냅샷(B4 HTML/JSON) · 방송 10분 전 자동 스냅샷
   · 역할/세부 권한(RBAC) — 관리자·데스크·기자·편집/송출·앵커/PD·보기 전용
   · 로컬 SQLite 캐시, 템플릿·아카이브·수신함, LiveCG/Shortmaker 훅, 커스텀 아이콘
   · UBC 어댑터 모의 DB 저장·방송완료 확정·XML 내보내기, 태블릿 뷰어 체크·메모 API
@@ -695,6 +695,37 @@ class DocsV200Test(unittest.TestCase):
         for p in ("static/assets/ubc_logo.png", "docs/assets/ubc_logo.png", "docs/assets/ubc_wordmark_dark.png"):
             self.assertTrue(os.path.isfile(os.path.join(ROOT, p)), p)
             self.assertGreater(os.path.getsize(os.path.join(ROOT, p)), 1000)
+
+    def test_print_b4_paper_and_badge_gap(self):
+        # 인쇄 기본 규격은 B4(257×364mm) — A4 는 상단 선택 옵션일 뿐
+        css = open(os.path.join(ROOT, "docs", "print.css"), encoding="utf-8").read()
+        self.assertIn("@page { size: 257mm 364mm;", css)
+        self.assertIn("--pw: 257mm; --ph: 364mm; --pih: 347mm; --k: 1", css)
+        self.assertIn("body.paper-a4 { --pw: 210mm; --ph: 297mm; --pih: 280mm;", css)
+        self.assertIn("width: var(--pw); height: var(--ph)", css)
+        self.assertNotIn("size: A4 portrait", css)
+        # 제목 칸 배지 — 테두리·안쪽 여백·margin-right, 배지 그룹과 제목 사이 간격
+        v2 = open(os.path.join(ROOT, "docs", "print_v2.css"), encoding="utf-8").read()
+        self.assertIn(".cs-table td.title .pbadges", v2)
+        self.assertIn("margin-right: calc(1.8mm * var(--k));", v2)
+        self.assertIn(".cs-table td.title .pb", v2)
+        self.assertIn("border: .5pt solid #111;", v2)
+        self.assertIn("padding: calc(.25mm * var(--k)) calc(1mm * var(--k));", v2)
+        self.assertIn("margin-right: calc(.8mm * var(--k));", v2)
+        self.assertNotIn("tr.title .pb", v2)
+        pr = open(os.path.join(ROOT, "docs", "print.html"), encoding="utf-8").read()
+        self.assertIn('id="ppaper"', pr)
+        self.assertIn('value="b4" selected', pr)
+        self.assertIn("B4 (257×364mm)", pr)
+        prjs = open(os.path.join(ROOT, "docs", "print.js"), encoding="utf-8").read()
+        self.assertIn("qs.get('paper') === 'a4' ? 'a4' : 'b4'", prjs)
+        self.assertIn("class=\"pbadges\"", prjs)
+        self.assertIn("size: 210mm 297mm", prjs)
+        # 비상 스냅샷 HTML 도 B4 @page
+        store_py = open(os.path.join(ROOT, "desktop", "store.py"), encoding="utf-8").read()
+        self.assertIn("@page{size:257mm 364mm;margin:10mm}", store_py)
+        self.assertIn(".page{width:257mm;min-height:364mm;", store_py)
+        self.assertNotIn("size:A4 portrait", store_py)
 
 
 if __name__ == "__main__":

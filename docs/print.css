@@ -1,16 +1,21 @@
-/* 큐시트 인쇄(PDF) — A4 세로 한 장에 28줄, 방송 현장 양식 그대로
-   화면은 종이 미리보기, @media print 는 종이에 그대로 찍히게 한다. */
-@page { size: A4 portrait; margin: 9mm 9mm 8mm; }
+/* 큐시트 인쇄(PDF) — B4(257×364mm, JIS B4 세로) 한 장에 28줄, 방송 현장 양식 그대로
+   화면은 종이 미리보기, @media print 는 종이에 그대로 찍히게 한다.
+   기본 용지는 B4 이고, 화면 상단에서 A4 로 바꿀 수 있다(body.paper-a4 — 글씨·여백을 0.817 배로 줄인다). */
+@page { size: 257mm 364mm; margin: 9mm 9mm 8mm; }
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; background: #e7ebf1; color: #000; }
 body {
   font-family: "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", "Nanum Gothic", system-ui, sans-serif;
   -webkit-print-color-adjust: exact; print-color-adjust: exact;
+  /* B4 기준 치수. --k 는 글씨·여백 배율(1), --rowh 는 표 한 줄 높이 */
+  --pw: 257mm; --ph: 364mm; --pih: 347mm; --k: 1; --rowh: 10.05mm;
 }
+body.paper-a4 { --pw: 210mm; --ph: 297mm; --pih: 280mm; --k: .817; --rowh: 8.1mm; }
 
 /* ── 화면 위 조작 줄(인쇄에는 나오지 않는다) ── */
 .bar { position: sticky; top: 0; z-index: 5; background: #0f1b2d; padding: 8px 12px; }
-.bar-in { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; color: #dfe7f3; font-size: 13px; max-width: 210mm; margin: 0 auto; }
+.bar-in { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; color: #dfe7f3; font-size: 13px; max-width: var(--pw); margin: 0 auto; }
+.bar label { white-space: nowrap; }
 .bar input, .bar select, .bar button {
   border: 1px solid #33445c; background: #16233a; color: #fff; border-radius: 8px; padding: 6px 9px; font-size: 13px;
 }
@@ -25,89 +30,102 @@ body {
 
 /* ── 종이 한 장 ── */
 .page {
-  width: 210mm; height: 297mm; padding: 9mm 9mm 8mm; background: #fff;
+  width: var(--pw); height: var(--ph); padding: 9mm 9mm 8mm; background: #fff;
   box-shadow: 0 2px 14px rgba(16, 23, 34, .18); display: flex; flex-direction: column; overflow: hidden;
 }
 
 /* 머리말 — 제목(좌) · 결재란(우) · 방송일/인쇄일/Page(아래 한 줄) */
 .cs-head {
-  display: grid; grid-template-columns: minmax(0, 1fr) 56mm; column-gap: 6mm; row-gap: 1.5mm;
-  padding-bottom: 1.6mm; margin-bottom: 1.6mm;
+  display: grid; grid-template-columns: minmax(0, 1fr) calc(68mm * var(--k));
+  column-gap: calc(7mm * var(--k)); row-gap: calc(1.8mm * var(--k));
+  padding-bottom: calc(2mm * var(--k)); margin-bottom: calc(2mm * var(--k));
 }
 .cs-titlebar { grid-column: 1; grid-row: 1; align-self: end; min-width: 0; }
 .cs-title {
   font-family: "Nanum Myeongjo", "Batang", "바탕", "Noto Serif KR", "Noto Serif CJK KR", serif;
-  font-size: 22pt; font-weight: 700; letter-spacing: -.4pt; margin: 0 0 1.4mm; line-height: 1.1;
+  font-size: calc(27pt * var(--k)); font-weight: 700; letter-spacing: -.4pt; margin: 0 0 calc(1.7mm * var(--k)); line-height: 1.1;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.cs-staff { display: flex; gap: 5mm; justify-content: flex-end; font-size: 10pt; font-weight: 700; white-space: nowrap; }
-.cs-staff b { font-weight: 700; margin-right: .6mm; }
-.cs-headline { font-size: 8.5pt; color: #333; margin-top: .8mm; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cs-staff { display: flex; gap: calc(6mm * var(--k)); justify-content: flex-end; font-size: calc(12pt * var(--k)); font-weight: 700; white-space: nowrap; }
+.cs-staff b { font-weight: 700; margin-right: calc(.7mm * var(--k)); }
+.cs-headline { font-size: calc(10.2pt * var(--k)); color: #333; margin-top: calc(.9mm * var(--k)); text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-.cs-sign { grid-column: 2; grid-row: 1; align-self: start; width: 56mm; }
+.cs-sign { grid-column: 2; grid-row: 1; align-self: start; width: calc(68mm * var(--k)); }
 .cs-sign table { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .cs-sign th, .cs-sign td { border: .7pt solid #000; text-align: center; font-weight: 700; }
-.cs-sign th { font-size: 10pt; height: 6.8mm; }
-.cs-sign td { height: 11.5mm; }
+.cs-sign th { font-size: calc(11.5pt * var(--k)); height: calc(8mm * var(--k)); }
+.cs-sign td { height: calc(13.5mm * var(--k)); }
 
 .cs-meta {
-  grid-column: 1 / -1; grid-row: 2; display: flex; align-items: baseline; gap: 6mm;
-  font-size: 10pt; border-top: .7pt solid #000; padding-top: 1.3mm; margin-top: .6mm;
+  grid-column: 1 / -1; grid-row: 2; display: flex; align-items: baseline; gap: calc(6.5mm * var(--k));
+  font-size: calc(11.5pt * var(--k)); border-top: .8pt solid #000; padding-top: calc(1.5mm * var(--k)); margin-top: calc(.8mm * var(--k));
 }
 .cs-meta .air { flex: 1 1 auto; font-weight: 700; white-space: nowrap; }
 .cs-meta .air::first-letter { font-weight: 700; }
 .cs-meta .prt { white-space: nowrap; }
-.cs-meta .pg { white-space: nowrap; min-width: 18mm; text-align: right; }
+.cs-meta .pg { white-space: nowrap; min-width: calc(20mm * var(--k)); text-align: right; }
 
 /* ── 표 ── */
 .cs-table { width: 100%; border-collapse: collapse; table-layout: fixed; border: .8pt solid #000; flex: 1 1 auto; }
-.cs-table col.w-no { width: 7mm; }
-.cs-table col.w-dur { width: 11mm; }
-.cs-table col.w-cum { width: 11mm; }
-.cs-table col.w-title { width: 72mm; }
-.cs-table col.w-video { width: 19mm; }
-.cs-table col.w-audio { width: 19mm; }
-.cs-table col.w-writer { width: 15mm; }
-.cs-table col.w-note { width: 24mm; }
-.cs-table col.w-p { width: 6.5mm; }
-.cs-table col.w-s { width: 7.5mm; }
+/* B4(257mm) 안쪽 폭 239mm 기준 — 합 239mm */
+.cs-table col.w-no { width: 8mm; }
+.cs-table col.w-dur { width: 12mm; }
+.cs-table col.w-cum { width: 12mm; }
+.cs-table col.w-title { width: 95mm; }
+.cs-table col.w-video { width: 22mm; }
+.cs-table col.w-audio { width: 22mm; }
+.cs-table col.w-writer { width: 17mm; }
+.cs-table col.w-note { width: 33mm; }
+.cs-table col.w-p { width: 8mm; }
+.cs-table col.w-s { width: 8.5mm; }
+/* A4(210mm) 안쪽 폭 192mm 기준 — 합 192mm */
+body.paper-a4 .cs-table col.w-no { width: 7mm; }
+body.paper-a4 .cs-table col.w-dur { width: 11mm; }
+body.paper-a4 .cs-table col.w-cum { width: 11mm; }
+body.paper-a4 .cs-table col.w-title { width: 72mm; }
+body.paper-a4 .cs-table col.w-video { width: 19mm; }
+body.paper-a4 .cs-table col.w-audio { width: 19mm; }
+body.paper-a4 .cs-table col.w-writer { width: 15mm; }
+body.paper-a4 .cs-table col.w-note { width: 24mm; }
+body.paper-a4 .cs-table col.w-p { width: 6.5mm; }
+body.paper-a4 .cs-table col.w-s { width: 7.5mm; }
 
 .cs-table th, .cs-table td { border: .6pt solid #000; }
 .cs-table thead th {
-  height: 7mm; padding: 0 1mm; font-size: 10pt; font-weight: 700; text-align: center;
-  background: #ececec; letter-spacing: -.2pt; white-space: nowrap;
+  height: calc(8.6mm * var(--k)); padding: 0 calc(1.2mm * var(--k)); font-size: calc(12pt * var(--k)); font-weight: 700;
+  text-align: center; background: #ececec; letter-spacing: -.2pt; white-space: nowrap;
 }
-.cs-table tbody tr { height: 8.15mm; }
-.cs-table tbody td { padding: 0 1.2mm; font-size: 9.5pt; vertical-align: middle; overflow: hidden; }
+.cs-table tbody tr { height: var(--rowh); }
+.cs-table tbody td { padding: 0 calc(1.4mm * var(--k)); font-size: calc(11pt * var(--k)); vertical-align: middle; overflow: hidden; }
 .cs-table td.c { text-align: center; }
 .cs-table td.t { text-align: center; }
 .cs-table td.mono { font-variant-numeric: tabular-nums; white-space: nowrap; letter-spacing: -.2pt; }
 .cs-table td.dim { color: #000; }
 .cs-table td.title {
   font-family: "Nanum Myeongjo", "Batang", "바탕", "Noto Serif KR", "Noto Serif CJK KR", serif;
-  font-weight: 700; font-size: 10pt; white-space: nowrap; text-overflow: ellipsis; letter-spacing: -.3pt;
+  font-weight: 700; font-size: calc(12.5pt * var(--k)); white-space: nowrap; text-overflow: ellipsis; letter-spacing: -.3pt;
 }
-.cs-table td.note { padding: 0 1mm; text-align: left; }
+.cs-table td.note { padding: 0 calc(1.2mm * var(--k)); text-align: left; }
 .cs-table td.note .notebox {
-  font-size: 8.2pt; line-height: 1.18; white-space: normal; word-break: keep-all; text-align: left;
+  font-size: calc(9.4pt * var(--k)); line-height: 1.2; white-space: normal; word-break: keep-all; text-align: left;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
-.cs-table td.wr { font-size: 9pt; white-space: nowrap; }
-.cs-table td.p, .cs-table td.s { font-weight: 700; font-size: 10pt; }
+.cs-table td.wr { font-size: calc(10.5pt * var(--k)); white-space: nowrap; }
+.cs-table td.p, .cs-table td.s { font-weight: 700; font-size: calc(11.5pt * var(--k)); }
 .cs-table td.vid, .cs-table td.aud { white-space: nowrap; }
 .cs-table tr.blank td { color: #000; }
 .cs-table tr.onair td { background: #f3f3f3; }
 .cs-table tr.skip td { color: #666; }
-.brk { font-weight: 800; font-size: 9pt; margin-right: .8mm; }
+.brk { font-weight: 800; font-size: calc(10.5pt * var(--k)); margin-right: calc(1.4mm * var(--k)); }
 
 /* VIDEO / AUDIO 칸 */
-.aicon { width: 6.4mm; height: 6.4mm; display: inline-block; vertical-align: middle; }
-.vcr { font-weight: 800; font-size: 9pt; letter-spacing: .2pt; margin-left: .6mm; }
+.aicon { width: calc(7.4mm * var(--k)); height: calc(7.4mm * var(--k)); display: inline-block; vertical-align: middle; }
+.vcr { font-weight: 800; font-size: calc(10.5pt * var(--k)); letter-spacing: .2pt; margin-left: calc(.7mm * var(--k)); }
 .kan {
-  display: inline-block; margin-left: .7mm; border: .7pt solid #000; border-radius: .8mm;
-  font-size: 7.6pt; font-weight: 800; line-height: 1; padding: .5mm .6mm; vertical-align: middle;
+  display: inline-block; margin-left: calc(.8mm * var(--k)); border: .7pt solid #000; border-radius: .9mm;
+  font-size: calc(9pt * var(--k)); font-weight: 800; line-height: 1; padding: calc(.5mm * var(--k)) calc(.7mm * var(--k)); vertical-align: middle;
 }
-.atxt { font-weight: 800; font-size: 10pt; letter-spacing: .2pt; }
+.atxt { font-weight: 800; font-size: calc(11.5pt * var(--k)); letter-spacing: .2pt; }
 
 /* ── 인쇄 ── */
 @media print {
@@ -116,7 +134,7 @@ body {
   .pages { display: block; padding: 0; gap: 0; }
   .pages > .page { zoom: 1; }
   .page {
-    width: 100%; height: 280mm; padding: 0; margin: 0; box-shadow: none;
+    width: 100%; height: var(--pih); padding: 0; margin: 0; box-shadow: none;
     break-after: page; page-break-after: always;
   }
   .page:last-child { break-after: auto; page-break-after: auto; }

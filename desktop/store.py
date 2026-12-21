@@ -2863,7 +2863,7 @@ class Store:
 
     def create_snapshot(self, date: str, news_id: str | None, actor: dict, trigger: str = "manual",
                         docs_dir: str | None = None) -> dict:
-        """현재 큐시트 + 전체 원고를 로컬 JSON · 인쇄용 A4 HTML 로 스냅샷 보관한다."""
+        """현재 큐시트 + 전체 원고를 로컬 JSON · 인쇄용 B4 HTML 로 스냅샷 보관한다."""
         self._require_perm(actor, "cue.snapshot", "스냅샷은 데스크만 만들 수 있습니다.")
         with self.lock:
             cue = self.get_cuesheet(date, news_id, create=False)
@@ -2941,7 +2941,7 @@ class Store:
     @staticmethod
     def _render_snapshot_html(script: dict, articles: dict, created_at: str, trigger: str,
                               logo_url: str = "") -> str:
-        """인쇄용 A4(28줄) 비상 스냅샷 HTML — 외부 자원 없이 자기완결."""
+        """인쇄용 B4(257×364mm, 28줄) 비상 스냅샷 HTML — 외부 자원 없이 자기완결."""
         import html as _html
         e = lambda t: _html.escape(str(t or ""))
         rows = list(script.get("items") or [])
@@ -2970,12 +2970,12 @@ class Store:
 <div class="meta">MC: {e(st.get("anchor") or "-")} · TD: {e(st.get("td") or "-")} · PD: {e(st.get("pd") or "-")} · 총 {e(script.get("total_duration_text"))} · Page {idx}/{len(chunks)}</div></header>
 <table><thead><tr><th>NO</th><th>소요</th><th>시작</th><th>제목</th><th>VIDEO</th><th>AUDIO</th><th>기자</th><th>비고</th><th>P</th><th>S</th></tr></thead><tbody>{body_rows}{blanks}</tbody></table></article>''')
         return ('<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>UBC 비상 스냅샷 ' + e(script.get("date")) + ' ' + e(script.get("news_name")) + '</title><style>'
-                '@page{size:A4 portrait;margin:10mm}*{box-sizing:border-box}body{margin:0;background:#e5e7eb;font-family:"Noto Sans KR",sans-serif;color:#111827}'
-                '.page{width:210mm;min-height:297mm;margin:8mm auto;padding:8mm;background:#fff;page-break-after:always}'
-                'header{display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #111827;padding-bottom:6px;margin-bottom:6px}'
-                '.brand{display:flex;gap:8px;align-items:center}.brand img{height:28px}.brand h1{font-size:17px;margin:0}.sub{font-size:10px;color:#475569}.meta{font-size:10px;color:#334155}'
-                'table{width:100%;border-collapse:collapse;font-size:10.5px}th,td{border:1px solid #cbd5e1;padding:3px 4px;height:24px}th{background:#f1f5f9;font-size:10px}'
-                '.c{text-align:center}.t b{font-weight:700}.t i{font-style:normal;color:#1d4ed8;font-size:9px;margin-left:4px}tr.blank td{color:#94a3b8}tr.float td{background:#fff7ed}tr.skip td{opacity:.45}'
+                '@page{size:257mm 364mm;margin:10mm}*{box-sizing:border-box}body{margin:0;background:#e5e7eb;font-family:"Noto Sans KR",sans-serif;color:#111827}'
+                '.page{width:257mm;min-height:364mm;margin:8mm auto;padding:8mm;background:#fff;page-break-after:always}'
+                'header{display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #111827;padding-bottom:7px;margin-bottom:8px}'
+                '.brand{display:flex;gap:10px;align-items:center}.brand img{height:32px}.brand h1{font-size:20px;margin:0}.sub{font-size:11.5px;color:#475569}.meta{font-size:11.5px;color:#334155}'
+                'table{width:100%;border-collapse:collapse;font-size:12.5px}th,td{border:1px solid #cbd5e1;padding:4px 5px;height:32px}th{background:#f1f5f9;font-size:12px}'
+                '.c{text-align:center}.t b{font-weight:700}.t i{font-style:normal;color:#1d4ed8;font-size:10px;margin-left:5px}tr.blank td{color:#94a3b8}tr.float td{background:#fff7ed}tr.skip td{opacity:.45}'
                 '@media print{body{background:#fff}.page{margin:0;width:auto;min-height:0;padding:0}}</style></head><body>' + "".join(pages) + '</body></html>')
 
     def check_auto_snapshots(self, now: datetime | None = None, docs_dir: str | None = None) -> list[dict]:

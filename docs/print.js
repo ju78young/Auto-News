@@ -1,5 +1,6 @@
-/* 큐시트 인쇄(PDF) — 방송 현장에서 쓰는 A4 큐시트 양식
-   한 장에 28줄 고정. 화면은 종이 미리보기, 인쇄는 A4 세로 한 장씩. */
+/* 큐시트 인쇄(PDF) — 방송 현장에서 쓰는 B4(257×364mm, JIS B4 세로) 큐시트 양식
+   한 장에 28줄 고정. 화면은 종이 미리보기, 인쇄는 B4 세로 한 장씩.
+   상단 용지 선택에서 A4 로 바꿀 수 있지만 기본값은 B4 다. */
 (function () {
   'use strict';
   const $ = (s) => document.querySelector(s);
@@ -11,6 +12,7 @@
   let API = null;
   let date = qs.get('date') || '';
   let news = qs.get('news') || '';
+  let paper = qs.get('paper') === 'a4' ? 'a4' : 'b4';   // 기본 용지: B4(257×364mm)
 
   const WEEK = ['일', '월', '화', '수', '목', '금', '토'];
   const PRINTED_AT = new Date();
@@ -77,6 +79,9 @@
     $('#pback').addEventListener('click', () => window.close());
     $('#pdate').addEventListener('change', (e) => { date = e.target.value || todayStr(); render(); });
     $('#pnews').addEventListener('change', (e) => { news = e.target.value; render(); });
+    const ppaper = $('#ppaper');
+    if (ppaper) ppaper.addEventListener('change', (e) => applyPaper(e.target.value));
+    applyPaper(paper);
     try {
       const progs = await API.listPrograms();
       if (!news) news = (progs[0] || {}).id || '';
@@ -88,11 +93,26 @@
     if (qs.get('auto') === '1') setTimeout(() => window.print(), 700);
   }
 
+  /* 용지 규격 적용 — 기본 B4(257×364mm), A4 를 고르면 시트 크기·글씨 배율(body.paper-a4)과
+     @page 규격을 바꾼다. @page 는 CSS 변수를 쓸 수 없어 규칙을 직접 넣는다. */
+  function applyPaper(p) {
+    paper = p === 'a4' ? 'a4' : 'b4';
+    document.body.classList.toggle('paper-a4', paper === 'a4');
+    let st = document.getElementById('page-rule');
+    if (!st) { st = document.createElement('style'); st.id = 'page-rule'; document.head.appendChild(st); }
+    st.textContent = paper === 'a4'
+      ? '@page { size: 210mm 297mm; margin: 9mm 9mm 8mm; }'
+      : '';
+    const sel = $('#ppaper');
+    if (sel) sel.value = paper;
+    fitScreen();
+  }
+
   /* 좁은 화면에서는 종이를 비율대로 줄여 보여 준다(내용·인쇄는 그대로) */
   function fitScreen() {
     const pages = $('#pages');
     if (!pages || !pages.firstElementChild) return;
-    const paperW = pages.firstElementChild.offsetWidth || 794;
+    const paperW = pages.firstElementChild.offsetWidth || 971;   // B4 257mm ≈ 971px
     const avail = pages.parentElement.clientWidth - 16;
     const scale = Math.min(1, avail / paperW);
     pages.style.setProperty('--zoom', String(scale));
@@ -169,11 +189,12 @@
     const badges = (it.icon_badges || []).filter(k => k !== 'float').map(k => PRINT_BADGE_IMG[k]
       ? `<img class="pbi" src="${PRINT_BADGE_IMG[k]}" alt="${esc(iconAbbr(k))}">`
       : `<span class="pb">${esc(iconAbbr(k))}</span>`).join('');
+    const badgeGroup = badges ? `<span class="pbadges">${badges}</span>` : '';
     return `<tr class="${cls}">
       <td class="c no">${String(it.order).padStart(2, '0')}</td>
       <td class="c mono">${esc(it.duration_text || mmss(it.duration_sec))}</td>
       <td class="c mono">${esc(mmss((it.start_offset || 0) + (it.duration_sec || 0)))}</td>
-      <td class="t title">${it.breaking ? '<b class="brk">속보</b> ' : ''}${it.float ? '<b class="brk">FLOAT</b> ' : ''}${it.break ? '<b class="brk brk-b">BREAK</b> ' : ''}${badges}${esc(it.title || '')}</td>
+      <td class="t title">${it.breaking ? '<b class="brk">속보</b> ' : ''}${it.float ? '<b class="brk">FLOAT</b> ' : ''}${it.break ? '<b class="brk brk-b">BREAK</b> ' : ''}${badgeGroup}${esc(it.title || '')}</td>
       <td class="c vid">${videoCell(it)}</td>
       <td class="c aud">${audioCell(it)}</td>
       <td class="c wr">${esc(it.author || '')}</td>

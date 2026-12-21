@@ -14,6 +14,12 @@
   <div class="bar-in">
     <label>날짜 <input type="date" id="pdate"></label>
     <select id="pnews"></select>
+    <label class="paper-pick">용지
+      <select id="ppaper" title="인쇄 용지 규격">
+        <option value="b4" selected>B4 (257×364mm)</option>
+        <option value="a4">A4 (210×297mm)</option>
+      </select>
+    </label>
     <button type="button" id="pdo">인쇄 / PDF 저장</button>
     <button type="button" id="pback" class="ghost">닫기</button>
     <span class="sum" id="psum"></span>

@@ -1,21 +1,36 @@
-/* UBC 통합 보도정보시스템 v2.0 — 큐시트 인쇄(PDF) 헤더 로고·표준 아이콘·FLOAT/BREAK */
-.cs-brand { display: flex; align-items: center; gap: 1.5mm; margin-bottom: 1.2mm; }
-.cs-brand img { width: 6.4mm; height: 6.4mm; border-radius: 1.5mm; display: block; }
-.cs-brand .cs-ubc { font-size: 8.4pt; font-weight: 800; letter-spacing: -.2pt; }
-.cs-brand .cs-sys { font-size: 6.6pt; font-weight: 600; color: #666; }
-.cs-bt { font-size: 6.8pt; color: #555; margin-top: .6mm; text-align: right; }
-.cs-title { margin-top: .2mm; }
-tr.title .pb {
-  display: inline-block; border: .45pt solid #111; border-radius: 1mm; padding: 0 .9mm;
-  font-size: 6.4pt; font-weight: 700; line-height: 1.5; margin-right: .8mm; vertical-align: 1px;
+/* UBC 통합 보도정보시스템 v2.0 — 큐시트 인쇄(PDF) 헤더 로고·표준 아이콘·FLOAT/BREAK
+   기본 용지 B4(257×364mm). body.paper-a4 이면 --k(.817)로 함께 줄어든다. */
+.cs-brand { display: flex; align-items: center; gap: calc(1.8mm * var(--k)); margin-bottom: calc(1.5mm * var(--k)); }
+.cs-brand img { width: calc(7.8mm * var(--k)); height: calc(7.8mm * var(--k)); border-radius: 1.5mm; display: block; }
+.cs-brand .cs-ubc { font-size: calc(10.2pt * var(--k)); font-weight: 800; letter-spacing: -.2pt; }
+.cs-brand .cs-sys { font-size: calc(8pt * var(--k)); font-weight: 600; color: #666; }
+.cs-bt { font-size: calc(8.2pt * var(--k)); color: #555; margin-top: calc(.6mm * var(--k)); text-align: right; }
+.cs-title { margin-top: calc(.2mm * var(--k)); }
+
+/* 제목 칸 배지(TITLE·HEAD·LTE/5G·CG·VCR…) — 흑백 인쇄에서도 또렷하게 구분되도록
+   배지마다 얇은 테두리·안쪽 여백·margin-right 를 주고, 배지 그룹과 기사 제목 사이에도 넉넉한 간격을 둔다. */
+.cs-table td.title .pbadges {
+  display: inline-flex; align-items: center; gap: calc(.3mm * var(--k));
+  margin-right: calc(1.8mm * var(--k)); vertical-align: middle; white-space: nowrap;
+}
+.cs-table td.title .pb {
+  display: inline-block; border: .5pt solid #111; border-radius: 1mm;
+  padding: calc(.25mm * var(--k)) calc(1mm * var(--k));
+  font-family: "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", "Nanum Gothic", system-ui, sans-serif;
+  font-size: calc(8pt * var(--k)); font-weight: 700; line-height: 1.3; letter-spacing: -.1pt;
+  margin-right: calc(.8mm * var(--k)); vertical-align: middle; background: #fff; color: #111;
+}
+.cs-table td.title .pbi {
+  width: calc(5.6mm * var(--k)); height: calc(5.6mm * var(--k)); object-fit: contain;
+  display: inline-block; vertical-align: middle; margin-right: calc(.8mm * var(--k));
+  border: .5pt solid #111; border-radius: 1mm; background: #fff; padding: 0;
 }
 tr.float td { background: #fff5e8; }
 tr.float td.title { color: #7c2d12; }
 tr.break td { background: #eef2f7; }
-b.brk-b { background: #334155 !important; }
+b.brk-b { background: #334155 !important; color: #fff !important; padding: 0 calc(.9mm * var(--k)); border-radius: .8mm; }
 /* 남앵커·여앵커·투샷 캐릭터 이미지 (VIDEO 칸 · 아이콘 배지) */
-img.panchor { width: 6.8mm; height: 6.8mm; object-fit: contain; display: inline-block; vertical-align: middle; margin-right: .8mm; }
-img.pbi { width: 4.4mm; height: 4.4mm; object-fit: contain; display: inline-block; vertical-align: middle; margin-right: .6mm; }
+img.panchor { width: calc(7.6mm * var(--k)); height: calc(7.6mm * var(--k)); object-fit: contain; display: inline-block; vertical-align: middle; margin-right: calc(.9mm * var(--k)); }
 @media print {
-  .cs-brand, .cs-bt, tr.title .pb { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .cs-brand, .cs-bt, .cs-table td.title .pb, .cs-table td.title .pbi, b.brk-b { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
