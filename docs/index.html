@@ -3,12 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0f1b2d">
-<title>뉴스 데스크 — 기사·큐시트·프롬프터</title>
-<link rel="icon" href="favicon.ico" sizes="any">
+<meta name="theme-color" content="#111827">
+<title>UBC 울산방송 통합 보도정보시스템 v2.0 — 기사·큐시트·프롬프터</title>
+<link rel="icon" href="assets/ubc_favicon.png" sizes="any">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="styles_v2.css">
 </head>
 <body>
 
@@ -56,16 +57,16 @@
 <section id="login" class="login">
   <div class="login-card">
     <div class="login-brand">
-      <div class="logo"><svg class="ic" width="26" height="26"><use href="#i-articles"/></svg></div>
+      <div class="logo has-img"><img class="logo-tile" src="assets/ubc_logo.png" alt="UBC 울산방송"></div>
       <div>
-        <h1>뉴스 데스크</h1>
-        <p class="sub">기사 · 큐시트 · 기획 · 프롬프터</p>
+        <h1>UBC 울산방송</h1>
+        <p class="sub">통합 보도정보시스템 v2.0 · 기사 · 큐시트 · 프롬프터</p>
       </div>
     </div>
 
     <div class="seg" id="login-mode">
-      <button type="button" class="on" data-mode="reporter">기자</button>
-      <button type="button" data-mode="admin">데스크(관리자)</button>
+      <button type="button" class="on" data-mode="reporter">이름 + PIN</button>
+      <button type="button" data-mode="admin">관리자 비밀번호</button>
     </div>
 
     <form id="login-reporter" class="login-form" autocomplete="off">
@@ -103,17 +104,20 @@
     </div>
     <div class="cloud-login">
       <button type="button" class="btn tiny ghost" id="cloud-login-open">☁️ 클라우드(Supabase)로 접속</button>
+      <a class="btn tiny ghost" href="viewer.html">태블릿 생방송 뷰어</a>
       <span id="cloud-login-state" class="chip hidden"></span>
     </div>
   </div>
-  <p class="offline-note">인터넷이 없어도 사내망에서 그대로 동작합니다. 외부 CDN·폰트를 쓰지 않습니다.</p>
+  <p class="offline-note">UBC 울산방송 통합 보도정보시스템 v2.0 · 인터넷이 없어도 사내망 중계서버에서 그대로 동작합니다.</p>
 </section>
 
 <!-- ───────────── 본 화면 -->
 <div id="app" class="app hidden">
   <header class="topbar">
-    <div class="brand-sm"><span class="logo sm"><svg class="ic" width="16" height="16"><use href="#i-articles"/></svg></span><span class="name">뉴스 데스크</span><span id="app-ver" class="ver"></span></div>
+    <div class="brand-sm"><span class="logo sm has-img"><img class="logo-tile" src="assets/ubc_logo.png" alt="UBC"></span><span class="brand-text"><span class="name">UBC 울산방송</span><span class="brand-sub">통합 보도정보시스템</span></span><span id="app-ver" class="ver"></span></div>
     <div class="top-right">
+      <span id="server-chip" class="chip live">● 사내 서버 · 정상</span>
+      <span id="cache-chip" class="chip blue">로컬 캐시</span>
       <span id="mode-chip" class="chip mode-btn" role="button" tabindex="0" title="서버 상태·사내망 접속 주소 보기"></span>
       <span id="who" class="who"></span>
       <button class="btn tiny ghost" id="logout" type="button"><svg class="ic"><use href="#i-close"/></svg>나가기</button>
@@ -124,39 +128,82 @@
     <button type="button" data-view="articles" class="on"><svg class="ic"><use href="#i-articles"/></svg><span>기사</span></button>
     <button type="button" data-view="cuesheet"><svg class="ic"><use href="#i-cuesheet"/></svg><span>큐시트</span></button>
     <button type="button" data-view="planning"><svg class="ic"><use href="#i-plan"/></svg><span>기획</span></button>
+    <button type="button" data-view="inbox"><svg class="ic"><use href="#i-doc"/></svg><span>수신함</span></button>
     <button type="button" data-view="notices"><svg class="ic"><use href="#i-notice"/></svg><span>공지</span><span id="notice-dot" class="dot hidden"></span></button>
     <button type="button" data-view="settings" id="nav-settings"><svg class="ic"><use href="#i-settings"/></svg><span>설정</span></button>
+    <span class="nav-spacer"></span>
+    <span class="nav-today" id="nav-today"></span>
+    <a class="nav-viewer" href="viewer.html" target="_blank" title="태블릿 생방송 큐시트 뷰어">생방송 뷰어 ↗</a>
   </nav>
 
   <main>
     <!-- 기사 -->
     <section id="view-articles" class="view">
-      <div class="toolbar">
-        <div class="search">
-          <input id="f-q" type="search" placeholder="제목·본문·키워드·작성자 검색">
+      <div class="articles-grid">
+        <div class="articles-main">
+          <div class="toolbar wrap">
+            <div class="search">
+              <input id="f-q" type="search" placeholder="제목·본문·키워드·작성자 검색">
+            </div>
+            <div class="menu-wrap">
+              <button type="button" class="btn tiny" id="tpl-toggle">템플릿 ▾</button>
+              <div class="menu hidden" id="tpl-pop"><p class="hint tiny" style="padding:4px 8px;margin:0">불러오는 중…</p></div>
+            </div>
+            <button type="button" class="btn tiny" id="archive-toggle">아카이브 검색</button>
+            <button type="button" class="btn primary" id="new-article">＋ 새 기사</button>
+          </div>
+          <div id="archive-panel" class="card archive-panel hidden">
+            <div class="panel-title">연도별 아카이브 검색</div>
+            <form id="archive-form" class="row wrap" autocomplete="off">
+              <input id="ar-q" class="grow" placeholder="검색어 (제목·본문·키워드)">
+              <input id="ar-from" type="date" aria-label="시작일">
+              <span class="muted">~</span>
+              <input id="ar-to" type="date" aria-label="종료일">
+              <button type="submit" class="btn tiny primary">검색</button>
+              <button type="button" class="btn tiny ghost" id="ar-last-year">작년 동시기 ±7일</button>
+            </form>
+            <div id="archive-list" class="archive-list"></div>
+          </div>
+          <div class="filters" id="article-filters">
+            <div class="chips" id="status-chips">
+              <button type="button" class="chipbtn on" data-status="">전체</button>
+              <button type="button" class="chipbtn" data-status="draft">작성 중</button>
+              <button type="button" class="chipbtn" data-status="submitted">데스킹 요청</button>
+              <button type="button" class="chipbtn" data-status="approved">승인 완료</button>
+              <button type="button" class="chipbtn" data-status="rejected">반려</button>
+            </div>
+            <div class="selects">
+              <select id="f-type" aria-label="구분">
+                <option value="">구분 전체</option>
+                <option>리포트</option><option>단신</option><option>대담</option>
+                <option>스팟</option><option>인터뷰</option><option>영상</option><option>기타</option>
+              </select>
+              <input id="f-date" type="date" aria-label="방송 날짜">
+              <button type="button" class="btn tiny ghost" id="f-reset">초기화</button>
+            </div>
+          </div>
+          <div id="article-list" class="cardlist"></div>
+          <p id="article-empty" class="empty hidden">조건에 맞는 기사가 없습니다. [+ 새 기사]로 작성하세요.</p>
+          <div class="todayplan card" id="today-plan-card">
+            <div class="panel-title" style="margin-bottom:6px">오늘의 기획 · 취재 배차</div>
+            <div id="today-plan-list" class="today-plan-list"><p class="hint tiny">불러오는 중…</p></div>
+          </div>
         </div>
-        <button type="button" class="btn primary" id="new-article">+ 새 기사</button>
+        <aside class="art-side" id="art-side">
+          <div class="card pcard" id="art-preview-card">
+            <div class="ptop-row"><span class="panel-title">선택 기사 미리보기</span><span id="art-preview-no" class="badge b-sub">—</span></div>
+            <div id="art-preview-body"><p class="hint tiny">왼쪽 목록에서 기사를 누르면 여기에 앵커 멘트·본문·이력이 보입니다.</p></div>
+          </div>
+          <div class="card pcard" id="art-history-card">
+            <div class="panel-title">원고 수정 이력 <span class="muted" style="font-weight:600;font-size:12px">(저장 시 자동 스냅샷)</span></div>
+            <div id="art-history-body" class="his"><p class="hint tiny">기사를 고르면 최근 판 목록이 여기에 보입니다.</p></div>
+          </div>
+          <div class="card pcard" id="art-hooks-card">
+            <div class="panel-title">멀티 출력 · LiveCG 상태</div>
+            <div id="art-hooks-body" class="hooks-body"><p class="hint tiny">기사를 고르면 쇼츠·홈페이지·SNS 출력 상태가 보입니다.</p></div>
+          </div>
+        </aside>
       </div>
-      <div class="filters" id="article-filters">
-        <div class="chips" id="status-chips">
-          <button type="button" class="chipbtn on" data-status="">전체</button>
-          <button type="button" class="chipbtn" data-status="draft">작성 중</button>
-          <button type="button" class="chipbtn" data-status="submitted">데스킹 요청</button>
-          <button type="button" class="chipbtn" data-status="approved">승인 완료</button>
-          <button type="button" class="chipbtn" data-status="rejected">반려</button>
-        </div>
-        <div class="selects">
-          <select id="f-type" aria-label="구분">
-            <option value="">구분 전체</option>
-            <option>리포트</option><option>단신</option><option>대담</option>
-            <option>스팟</option><option>인터뷰</option><option>영상</option><option>기타</option>
-          </select>
-          <input id="f-date" type="date" aria-label="방송 날짜">
-          <button type="button" class="btn tiny ghost" id="f-reset">초기화</button>
-        </div>
-      </div>
-      <div id="article-list" class="cardlist"></div>
-      <p id="article-empty" class="empty hidden">조건에 맞는 기사가 없습니다. [+ 새 기사]로 작성하세요.</p>
     </section>
 
     <!-- 큐시트 -->
@@ -178,11 +225,14 @@
               <button type="button" data-preset="광고"><svg class="ic"><use href="#i-ad"/></svg>광고(CM) <i>15초</i></button>
               <button type="button" data-preset="오늘의 영상"><svg class="ic"><use href="#i-vod"/></svg>오늘의 영상 <i>30초</i></button>
               <button type="button" data-preset="주요 단신"><svg class="ic"><use href="#i-brief"/></svg>주요 단신 <i>30초</i></button>
+              <button type="button" data-preset="브레이크"><svg class="ic"><use href="#i-ad"/></svg>브레이크(BREAK) <i>60초</i></button>
+              <button type="button" data-preset="__float"><svg class="ic"><use href="#i-clock"/></svg>보류(FLOAT) <i>0초</i></button>
               <hr>
               <button type="button" data-preset="__custom"><svg class="ic"><use href="#i-plus"/></svg>직접 입력…</button>
             </div>
           </div>
           <button type="button" class="btn tiny" id="cue-print"><svg class="ic"><use href="#i-print"/></svg>인쇄(PDF)</button>
+          <button type="button" class="btn tiny" id="cue-snapshot" title="비상 스냅샷 (로컬 JSON + 인쇄용 A4 HTML)"><svg class="ic"><use href="#i-download"/></svg>지금 스냅샷</button>
           <div class="menu-wrap">
             <button type="button" class="btn tiny" id="cue-export-menu"><svg class="ic"><use href="#i-download"/></svg>내보내기 ▾</button>
             <div class="menu hidden" id="cue-export-pop">
@@ -209,6 +259,15 @@
       <div class="cuehead" id="cue-headline"></div>
       <div class="cuestaff" id="cue-staff-line"></div>
       <div class="cuesummary" id="cue-summary"></div>
+      <div class="btbar" id="bt-bar">
+        <span class="bt-lbl">BACK-TIMING</span><span class="bt-val">—</span>
+        <span class="bt-meta">목표 종료 —</span><span class="spacer"></span>
+        <span class="bt-tag">FLOAT 0</span><span class="bt-tag">BREAK 0</span>
+      </div>
+      <details class="icon-palette-card card" id="icon-palette-card" open>
+        <summary><span class="panel-title">표준 아이콘 팔레트 · 5그룹 30종</span><span class="hint tiny">행을 고른 뒤 배지를 누르면 그 행에 붙습니다. (UBC CUD 번호 01~25 유지 · 신규 26~37)</span></summary>
+        <div id="icon-palette" class="icon-palette"></div>
+      </details>
 
       <div class="docker">
         <aside class="picker">
@@ -246,6 +305,33 @@
           <div id="rundown-list" class="rundown-list"></div>
           <p id="rundown-empty" class="empty hidden">아직 편성된 기사가 없습니다. 왼쪽에서 기사를 눌러 담으세요.</p>
         </div>
+        <aside class="cue-side" id="cue-side">
+          <div class="card pcard" id="cue-preview-card">
+            <div class="ptop-row"><span class="panel-title">선택 기사 미리보기</span><span id="cue-preview-no" class="badge b-sub">—</span></div>
+            <div id="cue-preview-body"><p class="hint tiny">큐시트 행을 누르면 앵커 멘트·본문·클립 ID·원고 이력이 보입니다.</p></div>
+          </div>
+          <div class="card pcard" id="cue-delivery-card">
+            <div class="panel-title" style="margin-bottom:4px">송출 연결 상태</div>
+            <div id="cue-delivery-body" class="delivery-body">
+              <div class="strow"><span class="name"><span class="dot"></span>Oracle ORAN1</span><span class="val" id="st-oracle">확인 중…</span></div>
+              <div class="strow"><span class="name"><span class="dot amber"></span>W:\ XML 폴더</span><span class="val amber" id="st-sony">확인 중…</span></div>
+              <div class="strow"><span class="name"><span class="dot"></span>MaxNine NewTaker</span><span class="val" id="st-maxnine">확인 중…</span></div>
+              <div class="strow"><span class="name"><span class="dot"></span>LiveCG Studio 자막</span><span class="val" id="st-livecg">확인 중…</span></div>
+            </div>
+            <div class="sendbtns">
+              <button type="button" class="btn tiny" id="btn-ubc-sony">소니 XML 저장</button>
+              <button type="button" class="btn tiny primary" id="btn-ubc-maxnine">MaxNine 송출</button>
+              <button type="button" class="btn tiny soft" id="btn-livecg">LiveCG 자막</button>
+              <button type="button" class="btn tiny" id="btn-ubc-save">UBC DB 저장</button>
+              <button type="button" class="btn tiny ok" id="btn-ubc-finalize">방송완료 확정</button>
+              <button type="button" class="btn tiny dark" id="btn-cue-prompter">프롬프터로 보내기</button>
+            </div>
+          </div>
+          <div class="card pcard perm" id="cue-perm-card">
+            <div class="panel-title" style="margin-bottom:6px">내 계정 권한</div>
+            <div id="cue-perm-body" class="hint tiny">로그인 정보 확인 중…</div>
+          </div>
+        </aside>
       </div>
     </section>
 
@@ -301,6 +387,31 @@
         <button type="submit" class="btn tiny primary"><svg class="ic"><use href="#i-plus"/></svg>배차 추가</button>
       </form>
       <p class="hint tiny">배차 입력·수정은 데스크만 할 수 있습니다.</p>
+    </section>
+
+    <!-- 보도자료·와이어 수신함 -->
+    <section id="view-inbox" class="view hidden">
+      <div class="toolbar wrap">
+        <h2 class="h2" style="margin:0">보도자료 · 와이어 수신함</h2>
+        <span class="hint tiny" style="margin:0">메일함은 읽기 전용 · 발송·회신은 하지 않습니다</span>
+        <span class="spacer" style="flex:1"></span>
+        <button type="button" class="btn tiny" id="inbox-refresh"><svg class="ic"><use href="#i-refresh"/></svg>새로고침</button>
+        <button type="button" class="btn tiny" id="inbox-fetch">메일함에서 가져오기</button>
+      </div>
+      <div class="inbox-grid">
+        <form id="inbox-add-form" class="card panel inbox-form" autocomplete="off">
+          <div class="panel-title">수신함에 넣기</div>
+          <label class="field"><span>출처</span>
+            <select id="in-source"><option>보도자료</option><option>와이어</option><option>메일</option><option>수동</option></select></label>
+          <label class="field"><span>보낸 곳</span><input id="in-sender" placeholder="예: 기장군청 홍보담당관"></label>
+          <label class="field"><span>제목 *</span><input id="in-title" placeholder="보도자료 제목"></label>
+          <label class="field"><span>본문 · 링크 메모</span><textarea id="in-body" rows="7" placeholder="보도자료 본문을 붙여넣습니다"></textarea></label>
+          <label class="field"><span>원문 링크(선택)</span><input id="in-link" placeholder="https://…"></label>
+          <button type="submit" class="btn tiny primary block" id="inbox-add">수신함에 넣기</button>
+        </form>
+        <div id="inbox-list" class="inbox-list"></div>
+      </div>
+      <p id="inbox-empty" class="empty hidden">수신함이 비어 있습니다. 왼쪽에서 보도자료를 넣거나 [메일함에서 가져오기]를 누르세요.</p>
     </section>
 
     <!-- 공지 -->
@@ -480,7 +591,11 @@
             <input id="user-pin-new" placeholder="PIN 4자리" inputmode="numeric" maxlength="4" class="narrow">
             <select id="user-role-new" aria-label="역할">
               <option value="reporter">기자</option>
-              <option value="admin">관리자(데스크)</option>
+              <option value="desk">데스크</option>
+              <option value="editor">편집/송출</option>
+              <option value="anchor">앵커/PD</option>
+              <option value="viewer">보기 전용</option>
+              <option value="admin">관리자</option>
             </select>
             <button type="button" class="btn tiny primary" id="user-add">추가</button>
           </div>
@@ -504,6 +619,87 @@
             <input id="apin-new" type="password" placeholder="새 PIN 4자리" inputmode="numeric" maxlength="4">
             <button type="button" class="btn tiny" id="apin-change">PIN 변경</button>
           </div>
+        </div>
+
+        <div class="panel" id="panel-safety">
+          <h2 class="h2">생방송 안전장치 · 로컬 캐시</h2>
+          <p class="hint">원고 수정 이력(최근 N판 · N일), 방송 시작 N분 전 비상 스냅샷, 전산실 중계서버 로컬 SQLite 캐시 주기(5~300초)를 정합니다.</p>
+          <div class="row wrap">
+            <label class="field inline"><span>이력 보관 판수</span><input id="set-rev-keep" type="number" min="1" max="100" style="width:90px"></label>
+            <label class="field inline"><span>이력 보관 일수</span><input id="set-rev-days" type="number" min="1" max="60" style="width:90px"></label>
+            <label class="field inline"><span>스냅샷 보관 일수</span><input id="set-snap-days" type="number" min="1" max="365" style="width:90px"></label>
+            <label class="field inline"><span>방송 전 자동(분)</span><input id="set-snap-before" type="number" min="1" max="60" style="width:90px"></label>
+            <label class="field inline"><span>로컬 캐시 주기(초)</span><input id="set-cache-sec" type="number" min="5" max="300" style="width:90px"></label>
+          </div>
+          <div class="row wrap">
+            <label class="check"><input type="checkbox" id="set-auto-snapshot"> 방송 시작 전 자동 스냅샷</label>
+            <label class="check"><input type="checkbox" id="set-cache-enabled"> 로컬 SQLite 캐시 사용</label>
+            <button type="button" class="btn tiny" id="set-cache-sync">지금 캐시 동기화</button>
+            <button type="button" class="btn tiny primary" id="set-safety-save">저장</button>
+          </div>
+          <p id="set-safety-result" class="hint tiny"></p>
+        </div>
+
+        <div class="panel" id="panel-hooks">
+          <h2 class="h2">LiveCG Studio · Shortmaker JSON 훅</h2>
+          <p class="hint">자막은 <code>/api/hooks/livecg</code>, 쇼츠는 <code>/api/hooks/shorts</code>로 읽어 갑니다. LiveCG Studio 주소를 켜면 변경분을 POST 로 알려 줍니다(기본 꺼짐).</p>
+          <label class="field"><span>LiveCG Studio 주소 (선택)</span><input id="hook-livecg-url" placeholder="http://127.0.0.1:8800/api/cg/update" spellcheck="false"></label>
+          <div class="row wrap">
+            <label class="check"><input type="checkbox" id="hook-livecg-enabled"> LiveCG Studio 로 자막 JSON 자동 전송</label>
+            <button type="button" class="btn tiny primary" id="hook-save">저장</button>
+          </div>
+          <label class="field" style="margin-top:8px"><span>Shortmaker 주소 (선택 — 읽어 가는 주소 안내용)</span><input id="hook-shorts-url" placeholder="http://127.0.0.1:8801/api/hooks/shorts" spellcheck="false"></label>
+          <p id="hook-result" class="hint tiny"></p>
+        </div>
+
+        <div class="panel" id="panel-ubc">
+          <h2 class="h2">UBC-CueSheet 송출 어댑터</h2>
+          <p class="hint">Auto-News 큐시트를 UBC CueSheet 모델(CUM_NO · CUD_MAIN · CUD_VIDEO/AUDIO 두 자리 번호)로 변환해 저장·확정·XML 저장을 합니다. Oracle 계정·DSN 은 환경변수(<code>UBC_ORACLE_*</code>)로만 넣습니다.</p>
+          <div id="ubc-status-box" class="drivebox">상태 확인 중…</div>
+          <div class="row wrap">
+            <label class="field inline"><span>모드</span>
+              <select id="set-ubc-mode"><option value="mock">모의 DB (mock)</option><option value="oracle">Oracle (환경변수)</option></select></label>
+            <label class="field inline grow"><span>공통 내보내기 폴더(선택)</span><input id="set-ubc-out" placeholder="비워 두면 data/outbox/ubc"></label>
+          </div>
+          <div class="row wrap">
+            <label class="field inline grow"><span>소니 XML 폴더(W:\ 상당 · 선택)</span><input id="set-ubc-sony" placeholder="예: W:\\ 또는 공유 폴더"></label>
+            <label class="field inline grow"><span>MaxNine Sch 폴더(선택)</span><input id="set-ubc-sch" placeholder="예: C:\\MaxNine\\NewsTaker\\Sch"></label>
+          </div>
+          <div class="row">
+            <button type="button" class="btn tiny primary" id="set-ubc-save">UBC 설정 저장</button>
+            <span id="set-ubc-result" class="hint tiny"></span>
+          </div>
+        </div>
+
+        <div class="panel" id="panel-inbox-mail">
+          <h2 class="h2">보도자료 메일 수신함 (선택·읽기 전용)</h2>
+          <p class="hint">중계서버가 사내 메일함에서 최신 보도자료를 읽어 수신함에 넣습니다. 비밀번호는 환경변수 <code>NEWSDESK_INBOX_PASSWORD</code> 로만 받습니다.</p>
+          <div class="row wrap">
+            <label class="field inline grow"><span>IMAP 호스트</span><input id="set-imap-host" placeholder="예: mail.example.internal"></label>
+            <label class="field inline"><span>포트</span><input id="set-imap-port" type="number" value="993" style="width:90px"></label>
+            <label class="field inline grow"><span>계정</span><input id="set-imap-user" placeholder="newsroom@example.internal" spellcheck="false"></label>
+            <label class="check"><input type="checkbox" id="set-imap-enabled"> 메일함 가져오기 켬</label>
+            <button type="button" class="btn tiny primary" id="set-inbox-save">저장</button>
+          </div>
+        </div>
+
+        <div class="panel" id="panel-icons">
+          <h2 class="h2">아이콘 관리 (커스텀 배지)</h2>
+          <p class="hint">표준 30종 외에 우리 보도국 전용 배지를 추가합니다(120×120 권장 · SVG/PNG). <code>data/icons.json</code>·<code>data/icons/*</code>에 저장됩니다.</p>
+          <div id="custom-icon-list" class="custom-icon-list"></div>
+          <form id="icon-add-form" class="row wrap" autocomplete="off">
+            <input id="ico-key" class="narrow" placeholder="키(영문/숫자)" maxlength="24">
+            <input id="ico-abbr" class="narrow" placeholder="약어 1~5자" maxlength="5">
+            <input id="ico-label" class="grow" placeholder="이름 (예: 기상 캠)" maxlength="40">
+            <select id="ico-group" aria-label="그룹">
+              <option value="field">현장 중계·전송</option><option value="host">진행·출연</option>
+              <option value="video">영상·소스</option><option value="audio">오디오</option><option value="status">편성·상태</option>
+            </select>
+            <input id="ico-color" type="color" value="#2563eb" aria-label="색">
+            <label class="btn tiny">SVG/PNG 선택<input type="file" id="ico-file" accept="image/svg+xml,image/png,image/jpeg,image/webp" hidden></label>
+            <button type="submit" class="btn tiny primary">아이콘 추가</button>
+          </form>
+          <p id="ico-result" class="hint tiny"></p>
         </div>
       </div>
 
@@ -554,6 +750,7 @@
     <button type="button" class="btn tiny ghost" id="ed-close">‹ 닫기</button>
     <div class="sheet-title"><span id="ed-mode">새 기사</span><span id="ed-status" class="chip"></span></div>
     <div class="sheet-actions">
+      <button type="button" class="btn tiny ghost" id="ed-history-btn">원고 이력</button>
       <button type="button" class="btn tiny ghost" id="ed-delete">삭제</button>
       <button type="button" class="btn tiny" id="ed-save">저장</button>
       <button type="button" class="btn tiny primary" id="ed-submit">송고</button>
@@ -561,6 +758,15 @@
   </header>
   <div class="sheet-body">
     <div class="ed-flow" id="ed-flow"></div>
+    <div class="ed-tabs" id="ed-tabs" role="tablist">
+      <button type="button" data-etab="tv" class="on">TV 원고</button>
+      <button type="button" data-etab="supers">자막·수퍼</button>
+      <button type="button" data-etab="shorts">유튜브 쇼츠</button>
+      <button type="button" data-etab="web">홈페이지</button>
+      <button type="button" data-etab="sns">SNS</button>
+      <button type="button" data-etab="history">원고 이력</button>
+    </div>
+    <div class="ed-pane" data-epane="tv">
     <div class="ed-grid">
       <label class="field wide"><span>제목 *</span><input id="ed-title" placeholder="기사 제목"></label>
       <label class="field"><span>구분</span>
@@ -601,6 +807,57 @@
           </div>
         </div>
         <p class="hint tiny" id="ed-meta"></p>
+      </div>
+    </div>
+    </div>
+    <!-- 자막·수퍼 탭 — 실제 입력은 TV 원고의 자막/수퍼 칸과 같이 저장된다 -->
+    <div class="ed-pane hidden" data-epane="supers">
+      <div class="card panel">
+        <div class="panel-title">자막 · 수퍼 미리보기</div>
+        <p class="hint tiny">한 줄이 LiveCG Studio 자막(super · lower3)과 소니 XML의 sscount로 나갑니다.</p>
+        <div id="ed-supers-view" class="supers-view"></div>
+        <button type="button" class="btn tiny primary" id="ed-goto-subs">자막·수퍼 편집하러 가기</button>
+      </div>
+    </div>
+    <!-- 유튜브 쇼츠 (Shortmaker) -->
+    <div class="ed-pane hidden" data-epane="shorts">
+      <div class="card panel output-pane">
+        <div class="panel-title">유튜브 쇼츠 · Shortmaker 원고</div>
+        <p class="hint tiny">한 번 쓰고 여러 곳으로 — Shortmaker가 <code>/api/hooks/shorts</code>로 이 내용을 그대로 읽어 갑니다.</p>
+        <label class="field"><span>훅 (첫 3초)</span><input id="ed-sh-hook" placeholder="예: 부산시 예산 7조 8천억, 어디에 쓰이나"></label>
+        <label class="field"><span>요약 3줄 (한 줄에 하나)</span><textarea id="ed-sh-lines" rows="3" placeholder="1. …&#10;2. …&#10;3. …"></textarea></label>
+        <div class="row">
+          <label class="field grow"><span>해시태그 (쉼표)</span><input id="ed-sh-tags" placeholder="부산시, 예산, 쇼츠"></label>
+          <label class="field inline"><span>목표 길이(초)</span><input id="ed-sh-target" type="number" min="0" max="600" style="width:110px"></label>
+        </div>
+      </div>
+    </div>
+    <!-- 홈페이지 -->
+    <div class="ed-pane hidden" data-epane="web">
+      <div class="card panel output-pane">
+        <div class="panel-title">홈페이지 요약</div>
+        <p class="hint tiny">홈페이지 CMS에 사람이 복사·붙여넣습니다(자동 게시하지 않음).</p>
+        <label class="field"><span>제목</span><input id="ed-web-title" placeholder="홈페이지용 제목"></label>
+        <label class="field"><span>요약</span><textarea id="ed-web-summary" rows="5" placeholder="홈페이지 기사 요약"></textarea></label>
+        <label class="field"><span>태그 (쉼표)</span><input id="ed-web-tags" placeholder="부산, 예산"></label>
+      </div>
+    </div>
+    <!-- SNS -->
+    <div class="ed-pane hidden" data-epane="sns">
+      <div class="card panel output-pane">
+        <div class="panel-title">SNS 요약</div>
+        <p class="hint tiny">X·페이스북에 사람이 복사해 올립니다(발송 자동화 없음).</p>
+        <label class="field"><span>본문</span><textarea id="ed-sns-text" rows="4" placeholder="SNS에 올릴 짧은 글"></textarea></label>
+        <label class="field"><span>해시태그 (쉼표)</span><input id="ed-sns-tags" placeholder="#부산 #예산"></label>
+      </div>
+    </div>
+    <!-- 원고 수정 이력 -->
+    <div class="ed-pane hidden" data-epane="history">
+      <div class="card panel">
+        <div class="panel-title">원고 수정 이력 & 1클릭 되돌리기</div>
+        <p class="hint tiny">저장할 때마다 직전 판을 자동 보관합니다. [↩ 이 판으로 되돌리기]로 즉시 복구합니다.</p>
+        <div id="ed-history-list" class="history-list"><p class="hint tiny">이력이 없습니다. 저장하면 여기에 쌓입니다.</p></div>
+        <div id="ed-history-preview" class="history-preview hidden"></div>
       </div>
     </div>
   </div>
@@ -658,6 +915,7 @@
   <div class="row end"><button type="button" class="btn tiny ghost" id="modal-cancel">취소</button>
   <button type="button" class="btn tiny danger" id="modal-ok">확인</button></div></div></div>
 
+<script src="icons_palette.js"></script>
 <script src="cloud.js"></script>
 <script src="sync.js"></script>
 <script src="app.js"></script>

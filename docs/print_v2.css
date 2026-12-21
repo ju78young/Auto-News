@@ -1,0 +1,21 @@
+/* UBC 통합 보도정보시스템 v2.0 — 큐시트 인쇄(PDF) 헤더 로고·표준 아이콘·FLOAT/BREAK */
+.cs-brand { display: flex; align-items: center; gap: 1.5mm; margin-bottom: 1.2mm; }
+.cs-brand img { width: 6.4mm; height: 6.4mm; border-radius: 1.5mm; display: block; }
+.cs-brand .cs-ubc { font-size: 8.4pt; font-weight: 800; letter-spacing: -.2pt; }
+.cs-brand .cs-sys { font-size: 6.6pt; font-weight: 600; color: #666; }
+.cs-bt { font-size: 6.8pt; color: #555; margin-top: .6mm; text-align: right; }
+.cs-title { margin-top: .2mm; }
+tr.title .pb {
+  display: inline-block; border: .45pt solid #111; border-radius: 1mm; padding: 0 .9mm;
+  font-size: 6.4pt; font-weight: 700; line-height: 1.5; margin-right: .8mm; vertical-align: 1px;
+}
+tr.float td { background: #fff5e8; }
+tr.float td.title { color: #7c2d12; }
+tr.break td { background: #eef2f7; }
+b.brk-b { background: #334155 !important; }
+/* 남앵커·여앵커·투샷 캐릭터 이미지 (VIDEO 칸 · 아이콘 배지) */
+img.panchor { width: 6.8mm; height: 6.8mm; object-fit: contain; display: inline-block; vertical-align: middle; margin-right: .8mm; }
+img.pbi { width: 4.4mm; height: 4.4mm; object-fit: contain; display: inline-block; vertical-align: middle; margin-right: .6mm; }
+@media print {
+  .cs-brand, .cs-bt, tr.title .pb { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}

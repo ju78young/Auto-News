@@ -25,7 +25,21 @@
     editing: null, edNew: false, noticeEditing: null, updateInfo: null,
     edLock: null, edLockTimer: null,
     dragId: null,
+    // v2.0
+    icons: null, templates: [], roles: [], inbox: [], archive: [],
+    selArticleId: null, selItemId: null, artCache: {}, revCache: {},
+    edTab: 'tv', edRevisions: [], edHistId: null,
+    ubcStatus: null, bt: null, btTimer: null, archiveOpen: false,
   };
+  const isDesk = () => ['admin', 'desk'].includes((S.me || {}).role || '');
+  const canExport = () => ['admin', 'desk', 'editor'].includes((S.me || {}).role || '');
+  const roleLabelOf = (role) => {
+    const r = S.roles.find(x => x.key === role);
+    if (r) return r.label;
+    return { admin: '관리자', desk: '데스크', reporter: '기자', editor: '편집/송출', anchor: '앵커/PD', viewer: '보기 전용' }[role] || role || '';
+  };
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const splitList = (v, sep) => String(v || '').split(sep || /[,\s#]+/).map(x => x.trim().replace(/^#/, '')).filter(Boolean);
 
   function todayStr() {
     const d = new Date();
@@ -116,12 +130,38 @@
           if (S.view === 'notices') await loadNotices();
           if (S.view === 'cuesheet') await loadCue();
           if (S.view === 'planning') await loadPlan();
+          if (S.view === 'inbox') await loadInbox();
           if (S.view === 'settings') { await loadSettings(); }
         }, 400);
       });
     }
     if (API.me) await enterApp();
     else showLogin();
+  }
+
+  async function loadIcons() {
+    if (!API.icons) { S.icons = null; return; }
+    try { S.icons = await API.icons(); } catch (e) { S.icons = null; }
+    renderPalette();
+  }
+
+  async function loadRoles() {
+    if (!API.listRoles) return;
+    try { const r = await API.listRoles(); S.roles = r.roles || []; } catch (e) { S.roles = []; }
+  }
+
+  async function loadTemplates() {
+    if (!API.templatesList) return;
+    try { S.templates = await API.templatesList(); } catch (e) { S.templates = []; }
+    renderTemplateMenu();
+  }
+
+  function updateNavToday() {
+    const el = $('#nav-today');
+    if (!el) return;
+    const d = S.cueDate || todayStr();
+    const wd = ['일', '월', '화', '수', '목', '금', '토'][new Date(d + 'T00:00:00').getDay()] || '';
+    el.textContent = `${d.replace(/-/g, '. ')}. (${wd}) · ${newsName(currentNews()) || '뉴스'}`;
   }
 
  async function loadPublicUsers() {
@@ -151,6 +191,25 @@
     const cls = mode === 'drive' ? 'mode-drive' : isCloud ? 'mode-cloud'
       : mode === 'demo' ? 'mode-demo' : 'mode-local';
     [chip, chip2].forEach(el => { if (el) { el.textContent = label; el.className = 'chip ' + cls; } });
+    const ver = (S.status && S.status.version) || '2.0.0';
+    if ($('#app-ver')) $('#app-ver').textContent = 'v' + ver;
+    if ($('#server-chip')) {
+      const okServer = API.mode === 'server';
+      const sc = $('#server-chip');
+      sc.textContent = okServer ? '● 사내 서버 · 정상' : (API.mode === 'demo' ? '● 정적 데모' : '● 클라우드');
+      sc.className = 'chip ' + (okServer ? 'live' : 'blue');
+    }
+    if ($('#cache-chip')) {
+      const cache = S.status && S.status.cache;
+      const cc = $('#cache-chip');
+      if (cache && cache.enabled) {
+        cc.textContent = '로컬 캐시 ' + (cache.docs || 0) + '건' + (cache.interval_sec ? ' · ' + cache.interval_sec + '초' : '');
+        cc.className = 'chip blue';
+      } else if (cache) {
+        cc.textContent = '로컬 캐시 꺼짐'; cc.className = 'chip';
+      } else { cc.textContent = '로컬 캐시'; cc.className = 'chip blue'; }
+    }
+    updateNavToday();
     const lan = (S.status && S.status.server && S.status.server.lan) || {};
     const url = lan.primary_lan_url || '';
     if ($('#login-lan')) $('#login-lan').textContent = API.mode === 'demo' ? '정적 데모' : (lan.local_url || '');
@@ -242,7 +301,11 @@
   function applyBranding() {
     const data = S.branding && S.branding.logo_data;
     $$('.logo').forEach(el => {
-      if (!data) { el.classList.remove('has-img'); el.textContent = 'ND'; return; }
+      if (!data) {
+        el.classList.add('has-img'); el.textContent = '';
+        el.innerHTML = '<img class="logo-tile" alt="UBC 울산방송" src="assets/ubc_logo.png">';
+        return;
+      }
       const onLight = !!el.closest('.login-brand');
       el.classList.add('has-img');
       el.innerHTML = `<img class="logo-img${onLight ? ' on-light' : ''}" alt="로고" src="${data}">`;
@@ -269,7 +332,7 @@
     if ($('#logo-preview')) {
       $('#logo-preview').innerHTML = data
         ? `<img class="logo-img on-light" src="${data}" alt="현재 로고"><span class="hint tiny">${esc(S.branding.logo_name || '')}</span>`
-        : '<span class="hint tiny">등록된 로고가 없습니다. 기본 ND 표시.</span>';
+        : '<img class="logo-tile" src="assets/ubc_logo.png" alt="UBC"><span class="hint tiny">기본 UBC 울산방송 로고 (설정에서 다른 로고로 바꿀 수 있음)</span>';
     }
   }
 
@@ -284,12 +347,21 @@
     S.me = API.me;
     $('#login').classList.add('hidden');
     $('#app').classList.remove('hidden');
-    $('#who').textContent = S.me ? (S.me.name + (isAdmin() ? ' · 데스크' : '')) : '';
+    const roleLabel = roleLabelOf(S.me ? S.me.role : '');
+    $('#who').textContent = S.me ? (S.me.name + (roleLabel ? ' · ' + roleLabel : '')) : '';
     $('#nav-settings').classList.toggle('hidden', false);
-    await Promise.all([loadArticles(), loadNotices(), loadPrograms()]);
-    if (isAdmin()) { await loadCue(); await loadSettings(); }
-    else { $('#cue-confirm').classList.add('hidden'); $('#cue-unlock').classList.add('hidden'); }
+    await Promise.all([loadArticles(), loadNotices(), loadPrograms(), loadIcons(), loadRoles(), loadTemplates()]);
+    if (isDesk()) { await loadCue(); }
+    if (isAdmin()) { await loadSettings(); }
+    else {
+      $('#cue-confirm').classList.add('hidden'); $('#cue-unlock').classList.add('hidden');
+      $('#cue-complete').classList.add('hidden'); $('#cue-complete-cancel').classList.add('hidden');
+    }
+    await loadTodayPlan();
     await refreshStatus();
+    updateMePerm();
+    startBtTimer();
+    if ($('#icon-palette-card')) $('#icon-palette-card').open = window.innerWidth >= 900;
   }
 
   async function signOut(silent) {
@@ -369,12 +441,14 @@
   function switchView(view) {
     S.view = view;
     $$('#mainnav button').forEach(b => b.classList.toggle('on', b.dataset.view === view));
-    ['articles', 'cuesheet', 'planning', 'notices', 'settings'].forEach(v => {
+    ['articles', 'cuesheet', 'planning', 'inbox', 'notices', 'settings'].forEach(v => {
       const el = $('#view-' + v);
       if (el) el.classList.toggle('hidden', v !== view);
     });
+    if (view === 'articles') { loadTodayPlan(); }
     if (view === 'cuesheet') loadCue();
     if (view === 'planning') loadPlan();
+    if (view === 'inbox') loadInbox();
     if (view === 'notices') loadNotices();
     if (view === 'settings') loadSettings();
   }
@@ -397,29 +471,178 @@
     }
     empty.classList.add('hidden');
     list.innerHTML = S.articles.map(a => `
-      <article class="acard${a.lock ? ' locked' : ''}" data-id="${esc(a.id)}" tabindex="0">
+      <article class="acard${a.lock ? ' locked' : ''}${a.id === S.selArticleId ? ' sel' : ''}" data-id="${esc(a.id)}" tabindex="0">
         <div class="top">
           <span class="badge ${esc(a.badge)}">${esc(a.badge)}</span>
-          <span class="title">${a.breaking ? '<span class="chip breaking">속보</span> ' : ''}${esc(a.title)}</span>
           <span class="chip ${esc(a.status)}">${esc(a.status_label)}</span>
+          <span class="title">${a.breaking ? '<span class="chip breaking">속보</span> ' : ''}${esc(a.title)}</span>
+          <span class="dur" style="margin-left:auto;font-size:12px;color:#64748b;font-weight:700">${esc(a.duration_text)}</span>
         </div>
         <div class="excerpt">${esc(a.excerpt || '본문 없음')}</div>
         <div class="meta">
-          <span>${esc(a.author)}</span>
-          <span class="dur">${esc(a.duration_text)}</span>
+          <span><b>${esc(a.author)}</b></span>
+          <span>${esc(a.type || '')}</span>
           <span>${esc(a.air_date || '')}</span>
           ${a.clip_id ? `<span>클립 ${esc(a.clip_id)}</span>` : ''}
           ${a.subtitle_count ? `<span class="mini-ic"><svg class="ic"><use href="#i-cc"/></svg>${a.subtitle_count}</span>` : ''}
+          ${a.has_shorts ? '<span class="chip" style="background:#ede9fe;color:#5b21b6">쇼츠</span>' : ''}
+          ${a.has_web ? '<span class="chip" style="background:#e0f2fe;color:#075985">홈</span>' : ''}
+          ${a.has_sns ? '<span class="chip" style="background:#fce7f3;color:#9d174d">SNS</span>' : ''}
           ${a.embargo_at ? `<span class="chip embargo"><svg class="ic"><use href="#i-clock"/></svg>${esc(embargoText(a.embargo_at))}</span>` : ''}
           ${a.lock ? `<span class="chip lock"><svg class="ic"><use href="#i-lock"/></svg>${esc(a.lock.name)} 편집 중</span>` : ''}
           <span>${hhmm(a.updated_at)}</span>
         </div>
       </article>`).join('');
     $$('.acard', list).forEach(card => {
-      card.addEventListener('click', () => openEditor(card.dataset.id));
+      card.addEventListener('click', () => {
+        selectArticlePreview(card.dataset.id);
+        openEditor(card.dataset.id);
+      });
       card.addEventListener('keydown', (e) => { if (e.key === 'Enter') openEditor(card.dataset.id); });
     });
   }
+
+  /* ── 선택 기사 오른쪽 미리보기 · 원고 이력 · 멀티 출력 상태 ── */
+  async function selectArticlePreview(id) {
+    S.selArticleId = id;
+    $$('#article-list .acard').forEach(c => c.classList.toggle('sel', c.dataset.id === id));
+    let art = S.artCache[id];
+    if (!art) {
+      try { art = await API.getArticle(id); S.artCache[id] = art; } catch (e) { return; }
+    }
+    renderArticleSide(art);
+    loadArticleHistory(id);
+  }
+
+  function renderArticleSide(art) {
+    const box = $('#art-preview-body');
+    if (!box) return;
+    const html = (art.anchor ? '<p><b>앵커</b> ' + esc(art.anchor) + '</p>' : '')
+      + (art.body ? '<p>' + esc(art.body.slice(0, 1200)) + '</p>' : '<p class="hint tiny">본문이 없습니다.</p>');
+    box.innerHTML = `
+      <div class="pv-title">${esc(art.title)}</div>
+      <div class="pv-meta"><span class="badge ${esc(ART_BADGE(art.type))}">${esc(ART_BADGE(art.type))}</span><span>${esc(art.author || '')}</span><span>${esc(art.type || '')}</span><span>${esc(mmss(art.duration_sec || 0))}</span><span>${esc(art.air_date || '')}</span>${art.embargo_at ? `<span class="chip embargo">엠바고 ${esc(embargoText(art.embargo_at))}</span>` : ''}</div>
+      <div class="pv-body">${html}</div>
+      ${art.clip_id ? `<div class="clip"><span class="muted">CLIP ID</span><b>${esc(art.clip_id)}</b></div>` : ''}
+      <div class="row" style="margin-top:4px"><button type="button" class="btn tiny primary" id="art-side-edit">편집 열기</button><button type="button" class="btn tiny ghost" id="art-side-copy">복사해 새 기사</button></div>
+      <div class="hooks-body" style="margin-top:6px">
+        <div class="row wrap">
+          <span class="hook-pill on">TV 원고</span>
+          <span class="hook-pill ${(art.subtitles || []).length ? 'on' : ''}">자막 ${(art.subtitles || []).length}</span>
+          <span class="hook-pill ${(art.outputs && art.outputs.shorts && (art.outputs.shorts.hook || (art.outputs.shorts.summary_3lines || []).length)) ? 'on' : ''}">쇼츠</span>
+          <span class="hook-pill ${(art.outputs && art.outputs.web && art.outputs.web.summary) ? 'on' : ''}">홈페이지</span>
+          <span class="hook-pill ${(art.outputs && art.outputs.sns && art.outputs.sns.text) ? 'on' : ''}">SNS</span>
+        </div>
+      </div>`;
+    const hooks = (S.status && S.status.settings && S.status.settings.hooks) || {};
+    const lcOn = !!(hooks.livecg_enabled && hooks.livecg_url_set);
+    const hk = $('#art-hooks-body');
+    if (hk) hk.innerHTML = `<div class="row wrap">
+        <span class="hook-pill on">TV 원고</span>
+        <span class="hook-pill ${(art.subtitles || []).length ? 'on' : ''}">자막/수퍼 ${(art.subtitles || []).length}</span>
+        <span class="hook-pill ${(art.outputs && art.outputs.shorts && (art.outputs.shorts.hook || (art.outputs.shorts.summary_3lines || []).length)) ? 'on' : ''}">유튜브 쇼츠</span>
+        <span class="hook-pill ${(art.outputs && art.outputs.web && art.outputs.web.summary) ? 'on' : ''}">홈페이지</span>
+        <span class="hook-pill ${(art.outputs && art.outputs.sns && art.outputs.sns.text) ? 'on' : ''}">SNS</span>
+      </div>
+      <div class="his"><div class="hrow"><span>LiveCG Studio JSON 훅</span><span class="hook-pill ${lcOn ? 'on' : ''}">${lcOn ? '활성' : '준비(비활성)'}</span></div>
+      <div class="hrow"><span>Shortmaker 쇼츠 훅</span><span class="hook-pill on">/api/hooks/shorts</span></div></div>`;
+    $('#art-preview-no').textContent = art.type || '기사';
+    const editBtn = $('#art-side-edit');
+    if (editBtn) editBtn.addEventListener('click', () => openEditor(art.id));
+    const copyBtn = $('#art-side-copy');
+    if (copyBtn) copyBtn.addEventListener('click', guard(async () => {
+      const created = await API.copyArticle(art.id);
+      await loadArticles();
+      toast('새 기사 초안으로 복사했습니다.');
+      openEditor(created.id);
+    }));
+  }
+  function ART_BADGE(type) {
+    return { '리포트': 'R', '단신': 'S', '대담': 'T', '스팟': 'SB', '인터뷰': 'I', '영상': 'V' }[type] || '—';
+  }
+
+  async function loadArticleHistory(id) {
+    const box = $('#art-history-body');
+    if (!box) return;
+    if (!API.listRevisions) { box.innerHTML = '<p class="hint tiny">이력 기능을 쓸 수 없습니다.</p>'; return; }
+    let rows = S.revCache[id];
+    if (!rows) { try { rows = await API.listRevisions(id); S.revCache[id] = rows; } catch (e) { rows = null; } }
+    if (!rows) { box.innerHTML = '<p class="hint tiny">본인 기사나 데스크만 이력을 볼 수 있습니다.</p>'; return; }
+    if (!rows.length) { box.innerHTML = '<p class="hint tiny">아직 저장 이력이 없습니다. 기사를 저장할 때마다 직전 판이 자동 보관됩니다.</p>'; return; }
+    box.innerHTML = `<div class="hrow"><span>원고 이력 · <b>${rows.length}판</b></span><span class="hint tiny">최근 ${Math.min(rows.length, 3)}판</span></div>
+      <div id="art-hist-rows">${rows.slice(0, 3).map((r, i) => `
+        <div class="hrow"><span>${esc(hhmm(r.saved_at))} <b>${esc(r.saved_by || '')}</b>${i === 0 ? ' · 최근 저장' : ''} · r${esc(r.rev_no)}</span>
+          <button type="button" class="undo" data-restore="${esc(r.id)}">↩ 이 판으로 되돌리기</button></div>`).join('')}</div>`;
+    $$('#art-hist-rows [data-restore]', box).forEach(btn => btn.addEventListener('click', guard(async () => {
+      await restoreRevisionFlow(id, btn.dataset.restore);
+    })));
+  }
+
+  async function restoreRevisionFlow(articleId, revId) {
+    const ok = await confirmBox('이 판으로 원고를 되돌릴까요?\n지금 원고는 이력에 자동 보관됩니다.', '되돌리기');
+    if (!ok) return;
+    const art = await API.restoreRevision(articleId, revId);
+    delete S.artCache[articleId]; delete S.revCache[articleId];
+    await loadArticles();
+    await selectArticlePreview(articleId);
+    if (S.editing && S.editing.id === articleId) { S.editing = art; fillEditorFields(art); }
+    if (S.view === 'cuesheet') await loadCue();
+    toast('원고를 되돌렸습니다.');
+  }
+
+  async function loadTodayPlan() {
+    const box = $('#today-plan-list');
+    if (!box || !API.getPlan) return;
+    try {
+      const p = await API.getPlan(todayStr());
+      const rows = [];
+      (p.issues || []).slice(0, 3).forEach(it => rows.push(`<div class="prow2"><span class="ptime">${esc(it.priority || '기획')}</span><span class="ptext">${esc(it.title)}</span><span class="ptag">${esc(it.reporter || '')}</span></div>`));
+      (p.dispatch || []).slice(0, 3).forEach(it => rows.push(`<div class="prow2"><span class="ptime">${esc(it.time || '--:--')}</span><span class="ptext">${esc(it.destination || '')} <small class="muted">${esc(it.purpose || '')}</small></span><span class="ptag">${esc(it.reporter || '')} · ${esc(it.vehicle || '미배차')}</span></div>`));
+      box.innerHTML = rows.join('') || '<p class="hint tiny">오늘의 기획·배차가 아직 없습니다. [기획] 탭에서 올리세요.</p>';
+    } catch (e) { box.innerHTML = '<p class="hint tiny">오늘의 기획을 불러오지 못했습니다.</p>'; }
+  }
+
+  function renderTemplateMenu() {
+    const pop = $('#tpl-pop');
+    if (!pop) return;
+    if (!S.templates.length) { pop.innerHTML = '<p class="hint tiny" style="padding:4px 8px;margin:0">등록된 템플릿이 없습니다.</p>'; return; }
+    pop.innerHTML = S.templates.map(t => `<button type="button" data-tpl="${esc(t.id)}"><b>${esc(t.name)}</b> <i>${esc(t.type || '')}</i></button>`).join('');
+  }
+
+  function toggleArchive(open) {
+    S.archiveOpen = open !== undefined ? open : !S.archiveOpen;
+    const p = $('#archive-panel');
+    if (p) p.classList.toggle('hidden', !S.archiveOpen);
+  }
+
+  function archiveRangeLastYear() {
+    const d = new Date(); d.setFullYear(d.getFullYear() - 1);
+    const fmt = (x) => x.getFullYear() + '-' + pad2(x.getMonth() + 1) + '-' + pad2(x.getDate());
+    const from = new Date(d); from.setDate(from.getDate() - 7);
+    const to = new Date(d); to.setDate(to.getDate() + 7);
+    $('#ar-from').value = fmt(from); $('#ar-to').value = fmt(to);
+  }
+
+  const runArchiveSearch = guard(async () => {
+    const q = $('#ar-q').value.trim(), from = $('#ar-from').value, to = $('#ar-to').value;
+    const rows = API.archiveSearch ? await API.archiveSearch({ q, date_from: from, date_to: to })
+      : await API.listArticles({ q, date_from: from, date_to: to });
+    S.archive = rows;
+    const box = $('#archive-list');
+    if (!rows.length) { box.innerHTML = '<p class="hint tiny">조건에 맞는 옛 기사가 없습니다.</p>'; return; }
+    box.innerHTML = rows.map(a => `
+      <div class="archive-item">
+        <span class="badge ${esc(a.badge)}">${esc(a.badge)}</span>
+        <div class="t"><b>${esc(a.title)}</b><span>${esc(a.air_date || '')} · ${esc(a.author || '')} · ${esc(a.duration_text || '')}</span></div>
+        <button type="button" class="btn tiny" data-copy="${esc(a.id)}">복사해 새 기사</button>
+      </div>`).join('');
+    $$('#archive-list [data-copy]').forEach(btn => btn.addEventListener('click', guard(async () => {
+      const created = await API.copyArticle(btn.dataset.copy);
+      await loadArticles();
+      toast('옛 기사를 새 기사 초안으로 복사했습니다.');
+      openEditor(created.id);
+    })));
+  });
 
   function bindArticleFilters() {
     let t = null;
@@ -443,6 +666,28 @@
       loadArticles();
     });
     $('#new-article').addEventListener('click', () => openEditor(null));
+    const tplToggle = $('#tpl-toggle');
+    if (tplToggle) tplToggle.addEventListener('click', (e) => {
+      e.stopPropagation();
+      loadTemplates().then(() => $('#tpl-pop').classList.toggle('hidden'));
+    });
+    const tplPop = $('#tpl-pop');
+    if (tplPop) tplPop.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-tpl]');
+      if (!b) return;
+      $('#tpl-pop').classList.add('hidden');
+      const tpl = S.templates.find(x => x.id === b.dataset.tpl);
+      if (tpl) openEditor(null, tpl);
+    });
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('#tpl-pop') && !e.target.closest('#tpl-toggle')) $('#tpl-pop') && $('#tpl-pop').classList.add('hidden');
+    });
+    const arToggle = $('#archive-toggle');
+    if (arToggle) arToggle.addEventListener('click', () => toggleArchive());
+    const arForm = $('#archive-form');
+    if (arForm) arForm.addEventListener('submit', (e) => { e.preventDefault(); runArchiveSearch(); });
+    const arLY = $('#ar-last-year');
+    if (arLY) arLY.addEventListener('click', () => { archiveRangeLastYear(); runArchiveSearch(); });
   }
 
   function embargoText(v) {
@@ -460,6 +705,8 @@
       id: null, title: '', type: '리포트', air_date: todayStr(), clip_id: '', keywords: [],
       anchor: '', body: '', subtitles: [], embargo_at: '', memo: '', duration_sec: 0,
       duration_manual: false, breaking: false,
+      outputs: { shorts: { hook: '', summary_3lines: [], hashtags: [], target_sec: 0 },
+                 web: { title: '', summary: '', tags: [] }, sns: { text: '', hashtags: [] } },
       status: 'draft', review_note: '', rev: 1, author: (S.me || {}).name || '', author_id: (S.me || {}).id || '',
     };
   }
@@ -498,7 +745,7 @@
         <b>${mine ? '내가 편집 중' : esc(lk.name) + ' 편집 중'}</b>
         <span>${mine ? '닫으면 잠금이 풀립니다' : '다른 사람이 저장하면 덮어쓰지 않도록 막았습니다'}</span>
       </div>
-      ${(mine || isAdmin()) ? `<button type="button" class="btn tiny ${mine ? 'ghost' : 'warn'}" id="ed-force-unlock"><svg class="ic"><use href="#i-unlock"/></svg>${mine ? '잠금 해제' : '잠금 해제'}</button>` : ''}`;
+      ${(mine || isDesk()) ? `<button type="button" class="btn tiny ${mine ? 'ghost' : 'warn'}" id="ed-force-unlock"><svg class="ic"><use href="#i-unlock"/></svg>${mine ? '잠금 해제' : '잠금 해제'}</button>` : ''}`;
     const btn = $('#ed-force-unlock');
     if (btn) btn.addEventListener('click', guard(async () => {
       await API.unlockArticle(S.editing.id);
@@ -521,17 +768,53 @@
     }
     renderLockCard();
     const blocked = S.edLock && !S.edLock.mine;
-    const owner = isAdmin() || (S.editing.author_id === (S.me || {}).id);
+    const owner = isDesk() || (S.editing.author_id === (S.me || {}).id);
     $('#ed-save').disabled = !owner || blocked;
     $('#ed-submit').classList.toggle('hidden', !owner || blocked || S.editing.status === 'approved');
   }
 
-  async function openEditor(id) {
+  async function openEditor(id, preset) {
     let a;
     if (id) { a = await guard(() => API.getArticle(id))(); if (!a) return; }
-    else a = blankArticle();
+    else {
+      a = blankArticle();
+      if (preset) {
+        a.title = preset.title || '';
+        a.type = preset.type || '리포트';
+        a.anchor = preset.anchor || '';
+        a.body = preset.body || '';
+        a.subtitles = Array.isArray(preset.subtitles) ? preset.subtitles.slice() : [];
+        a.keywords = Array.isArray(preset.keywords) ? preset.keywords.slice() : [];
+      }
+    }
     S.editing = a; S.edNew = !id; S.edLock = a.lock || null;
     $('#ed-mode').textContent = id ? '기사 수정' : '새 기사';
+    fillEditorFields(a);
+    renderEditorStatus();
+    renderLockCard();
+    const owner = isDesk() || a.author_id === (S.me || {}).id;
+    $('#ed-save').disabled = !owner;
+    $('#ed-submit').classList.toggle('hidden', !owner || a.status === 'approved');
+    $('#ed-delete').classList.toggle('hidden', !(owner || isDesk()) || S.edNew);
+    $('#editor').classList.remove('hidden');
+    document.body.style.overflow = 'hidden';
+    setTimeout(() => $('#ed-title').focus(), 50);
+    stopLockTimer();
+    if (!S.edNew && owner) {
+      await acquireLock();
+      S.edLockTimer = setInterval(() => { if (S.editing && !S.edNew) acquireLock().catch(() => {}); }, 60000);
+      loadEditorRevisions(id);
+    } else {
+      S.edRevisions = []; S.edHistId = null;
+      $('#ed-history-list').innerHTML = '<p class="hint tiny">새 기사입니다. 저장하면 이력이 쌓입니다.</p>';
+      $('#ed-history-preview').classList.add('hidden');
+    }
+    switchEdTab('tv');
+  }
+
+  function fillEditorFields(a) {
+    const outs = a.outputs || {};
+    const sh = outs.shorts || {}, web = outs.web || {}, sns = outs.sns || {};
     $('#ed-title').value = a.title || '';
     $('#ed-type').value = TYPE_OPTIONS.includes(a.type) ? a.type : '기타';
     $('#ed-date').value = a.air_date || todayStr();
@@ -546,23 +829,102 @@
     $('#ed-duration-input').value = a.duration_sec || '';
     $('#ed-duration-input').disabled = !a.duration_manual;
     $('#ed-breaking').checked = !!a.breaking;
+    if ($('#ed-sh-hook')) $('#ed-sh-hook').value = sh.hook || '';
+    if ($('#ed-sh-lines')) $('#ed-sh-lines').value = (sh.summary_3lines || []).join('\n');
+    if ($('#ed-sh-tags')) $('#ed-sh-tags').value = (sh.hashtags || []).join(', ');
+    if ($('#ed-sh-target')) $('#ed-sh-target').value = sh.target_sec || '';
+    if ($('#ed-web-title')) $('#ed-web-title').value = web.title || '';
+    if ($('#ed-web-summary')) $('#ed-web-summary').value = web.summary || '';
+    if ($('#ed-web-tags')) $('#ed-web-tags').value = (web.tags || []).join(', ');
+    if ($('#ed-sns-text')) $('#ed-sns-text').value = sns.text || '';
+    if ($('#ed-sns-tags')) $('#ed-sns-tags').value = (sns.hashtags || []).join(', ');
     updateDuration();
-    renderEditorStatus();
-    renderFlow(a.status);
-    renderLockCard();
-    const owner = isAdmin() || a.author_id === (S.me || {}).id;
+    const owner = isDesk() || a.author_id === (S.me || {}).id;
     $('#ed-save').disabled = !owner;
     $('#ed-submit').classList.toggle('hidden', !owner || a.status === 'approved');
-    $('#ed-delete').classList.toggle('hidden', !(owner || isAdmin()) || S.edNew);
+    $('#ed-delete').classList.toggle('hidden', !(owner || isDesk()) || S.edNew);
     $('#ed-meta').textContent = S.edNew ? '' : `작성자 ${a.author} · 최종수정 ${hhmm(a.updated_at)} · rev ${a.rev}`;
-    $('#editor').classList.remove('hidden');
-    document.body.style.overflow = 'hidden';
-    setTimeout(() => $('#ed-title').focus(), 50);
-    stopLockTimer();
-    if (!S.edNew && owner) {
-      await acquireLock();
-      S.edLockTimer = setInterval(() => { if (S.editing && !S.edNew) acquireLock().catch(() => {}); }, 60000);
-    }
+  }
+
+  function switchEdTab(tab) {
+    S.edTab = tab;
+    $$('#ed-tabs button').forEach(b => b.classList.toggle('on', b.dataset.etab === tab));
+    $$('#editor .ed-pane').forEach(p => p.classList.toggle('hidden', p.dataset.epane !== tab));
+    if (tab === 'supers') renderSupersView();
+    if (tab === 'history' && S.editing && !S.edNew) loadEditorRevisions(S.editing.id);
+    if (tab === 'history' && S.edNew) $('#ed-history-list').innerHTML = '<p class="hint tiny">새 기사입니다. 먼저 저장하면 이력이 쌓입니다.</p>';
+  }
+
+  function renderSupersView() {
+    const box = $('#ed-supers-view');
+    if (!box) return;
+    const lines = ($('#ed-subtitles').value || '').split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+    box.innerHTML = lines.length ? lines.map((l, i) => `<div class="sup"><small>LOWER3 · ${i + 1}</small>${esc(l)}</div>`).join('')
+      : '<p class="hint tiny">입력된 자막·수퍼가 없습니다. [자막·수퍼 편집하러 가기]에서 입력하세요.</p>';
+  }
+
+  async function loadEditorRevisions(id) {
+    const box = $('#ed-history-list');
+    if (!box || !API.listRevisions) return;
+    try { S.edRevisions = await API.listRevisions(id); S.revCache[id] = S.edRevisions; } catch (e) { S.edRevisions = []; }
+    const cnt = $('#ed-rev-count'); if (cnt) cnt.textContent = S.edRevisions.length ? '(' + S.edRevisions.length + ')' : '';
+    renderEditorHistory();
+  }
+
+  function renderEditorHistory() {
+    const box = $('#ed-history-list');
+    if (!box) return;
+    if (!S.edRevisions.length) { box.innerHTML = '<p class="hint tiny">이력이 없습니다. 저장하면 직전 판이 여기에 쌓입니다.</p>'; return; }
+    box.innerHTML = S.edRevisions.map(r => `
+      <div class="hist-row" data-rev="${esc(r.id)}">
+        <span class="hreason ${r.reason === 'restore' ? 'restore' : ''}">${r.reason === 'restore' ? '되돌림' : r.reason === 'restore-before' ? '되돌리기 전' : r.reason === 'review' ? '승인/반려' : '저장'}</span>
+        <div class="hmeta"><b>rev ${esc(r.rev_no)} · ${esc(r.saved_by || '')}</b><span>${esc(hhmm(r.saved_at))} · ${esc(r.title || '')} · 본문 ${r.body_len || 0}자</span></div>
+        <button type="button" class="btn tiny" data-hact="view">미리보기</button>
+        <button type="button" class="btn tiny soft" data-hact="restore">↩ 이 판으로 되돌리기</button>
+      </div>`).join('');
+    $$('[data-hact]', box).forEach(btn => btn.addEventListener('click', guard(async () => {
+      const row = btn.closest('.hist-row');
+      const revId = row.dataset.rev;
+      if (btn.dataset.hact === 'restore') {
+        if (!S.editing || S.edNew) return;
+        await restoreRevisionFlow(S.editing.id, revId);
+        await loadEditorRevisions(S.editing.id);
+        return;
+      }
+      const entry = await API.getRevision(S.editing.id, revId);
+      const snap = entry.snapshot || {};
+      const pv = $('#ed-history-preview');
+      pv.classList.remove('hidden');
+      pv.innerHTML = `<div class="hp-title">rev ${esc(entry.rev_no)} · ${esc(entry.saved_by || '')} · ${esc(hhmm(entry.saved_at))} · <span class="hint tiny">${esc(entry.title || '')}</span></div>
+        <div class="hp-body">${snap.anchor ? '[앵커]\n' + esc(snap.anchor) + '\n\n' : ''}${esc(snap.body || '')}</div>
+        <div class="row" style="margin-top:6px"><button type="button" class="btn tiny soft" id="hp-restore">↩ 이 판으로 되돌리기</button></div>`;
+      const rb = $('#hp-restore');
+      if (rb) rb.addEventListener('click', guard(async () => {
+        await restoreRevisionFlow(S.editing.id, revId);
+        await loadEditorRevisions(S.editing.id);
+      }));
+    })));
+  }
+
+  function editorOutputs() {
+    const has = (sel) => !!$(sel);
+    return {
+      shorts: {
+        hook: has('#ed-sh-hook') ? $('#ed-sh-hook').value.trim() : '',
+        summary_3lines: has('#ed-sh-lines') ? $('#ed-sh-lines').value : '',
+        hashtags: has('#ed-sh-tags') ? $('#ed-sh-tags').value : '',
+        target_sec: has('#ed-sh-target') ? Number($('#ed-sh-target').value || 0) : 0,
+      },
+      web: {
+        title: has('#ed-web-title') ? $('#ed-web-title').value.trim() : '',
+        summary: has('#ed-web-summary') ? $('#ed-web-summary').value : '',
+        tags: has('#ed-web-tags') ? $('#ed-web-tags').value : '',
+      },
+      sns: {
+        text: has('#ed-sns-text') ? $('#ed-sns-text').value : '',
+        hashtags: has('#ed-sns-tags') ? $('#ed-sns-tags').value : '',
+      },
+    };
   }
 
   function closeEditor() {
@@ -590,7 +952,7 @@
       box.className = 'reviewbox ' + (st === 'rejected' ? 'rejected' : 'approved');
       box.innerHTML = `<b>데스크 의견 ${a.reviewed_by ? '· ' + esc(a.reviewed_by) : ''}</b>${esc(a.review_note || '반려되었습니다. 다시 작성 후 송고하세요.')}`;
     } else { box.classList.add('hidden'); box.innerHTML = ''; }
-    const canReview = isAdmin() && !S.edNew && st === 'submitted';
+    const canReview = isDesk() && !S.edNew && st === 'submitted';
     $('#ed-review-actions').classList.toggle('hidden', !canReview);
     renderFlow(st);
   }
@@ -610,6 +972,7 @@
       breaking: $('#ed-breaking').checked,
       duration_manual: $('#ed-manual').checked,
       duration_sec: Number($('#ed-duration-input').value || 0),
+      outputs: editorOutputs(),
     };
   }
 
@@ -628,6 +991,7 @@
     if (!d.duration_manual) $('#ed-duration-input').value = sec;
     const n = d.subtitles.split(/\r?\n/).filter(x => x.trim()).length;
     $('#ed-subcount').textContent = n + '줄 · 큐시트·인쇄·소니 XML의 sscount에 들어갑니다';
+    if (S.edTab === 'supers') renderSupersView();
   }
 
   const saveEditor = guard(async (thenSubmit) => {
@@ -682,6 +1046,19 @@
     $('#ed-submit').addEventListener('click', () => saveEditor(true));
     $('#ed-delete').addEventListener('click', deleteEditor);
     ['#ed-anchor', '#ed-body', '#ed-subtitles'].forEach(sel => $(sel).addEventListener('input', updateDuration));
+    const edTabs = $('#ed-tabs');
+    if (edTabs) edTabs.addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-etab]');
+      if (b) switchEdTab(b.dataset.etab);
+    });
+    const histBtn = $('#ed-history-btn');
+    if (histBtn) histBtn.addEventListener('click', () => switchEdTab('history'));
+    const gotoS = $('#ed-goto-subs');
+    if (gotoS) gotoS.addEventListener('click', () => {
+      switchEdTab('tv');
+      const el = $('#ed-subtitles');
+      if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); setTimeout(() => el.focus(), 250); }
+    });
     $('#ed-manual').addEventListener('change', (e) => {
       $('#ed-duration-input').disabled = !e.target.checked;
       updateDuration();
@@ -777,18 +1154,25 @@
     try { cue = await API.getCuesheet(date, news); } catch (e) { cue = null; }
     S.cue = cue || { date, news_id: news, news_name: newsName(news), title: '', status: 'draft',
                      locked: false, target_sec: 0, items: [], rev: 1 };
+    const itemIds = (S.cue.items || []).map(i => i.id);
+    if (!S.selItemId || !itemIds.includes(S.selItemId)) {
+      const pick = (S.cue.items || [])[2] || (S.cue.items || [])[0];
+      S.selItemId = pick ? pick.id : null;
+    }
     $('#cue-date').value = date;
     $('#cue-title').value = S.cue.title || '';
     $('#cue-title').placeholder = '예: ' + newsName(news) + ' 헤드라인';
     $('#cue-target').value = S.cue.target_sec ? mmss(S.cue.target_sec) : '';
     const stf = S.cue.staff || {};
     const myName = (API.me && API.me.name) || '';
-    $('#cue-staff-writer').value = stf.writer || (isAdmin() ? myName : '') || '';
+    $('#cue-staff-writer').value = stf.writer || (isDesk() ? myName : '') || '';
     $('#cue-staff-anchor').value = stf.anchor || '';
     $('#cue-staff-td').value = stf.td || '';
     $('#cue-staff-pd').value = stf.pd || '';
     renderNewsTabs();
+    updateNavToday();
     renderCue();
+    loadUbcStatus();
     await loadPicker();
   });
 
@@ -818,11 +1202,15 @@
     '단신': { icon: 'i-brief', label: '단신' },
   };
 
+  /* VIDEO 칸 — 남/여/투샷은 보도국 캐릭터 이미지(A-M · A-F · 2S)로 그린다 */
+  const READ_IMG = { male: 'assets/icons/anchor_m.png', female: 'assets/icons/anchor_f.png', both: 'assets/icons/anchor_2s.png',
+    male_vcr: 'assets/icons/anchor_m.png', female_vcr: 'assets/icons/anchor_f.png', both_vcr: 'assets/icons/anchor_2s.png' };
   function readPicker(it, disabled) {
     const cur = it.read || '';
     const meta = VIDEO_META[cur] || VIDEO_META[''];
+    const img = READ_IMG[cur];
     return `<span class="readpick r-${cur || 'none'}" title="VIDEO — ${meta.label}">
-      <svg class="ic"><use href="#${meta.icon}"/></svg>
+      ${img ? `<img class="rp-img" src="${img}" alt="${esc(meta.short)}">` : `<svg class="ic"><use href="#${meta.icon}"/></svg>`}
       <select data-act="read" aria-label="VIDEO 아이콘" ${disabled ? 'disabled' : ''}>
         ${Object.keys(VIDEO_META).map(k => `<option value="${k}" ${k === cur ? 'selected' : ''}>${VIDEO_META[k].short}</option>`).join('')}
       </select>
@@ -855,10 +1243,134 @@
     return `<span class="kind k-${esc(it.type || '기타')}"><svg class="ic"><use href="#${meta.icon}"/></svg>${esc(meta.label)}</span>`;
   }
 
+  function iconsExtraMap() {
+    const map = {};
+    ((S.icons && S.icons.icons) || []).forEach(i => { if (i.custom) map[i.key] = i; });
+    return map;
+  }
+
+  function runIconsHtml(it) {
+    const keys = (it.icon_badges || it.icons || []).filter(k => k !== 'float');
+    if (!keys.length || !window.NDIcons) return '';
+    const extra = iconsExtraMap();
+    return `<span class="run-icons">${keys.map(k => {
+      const info = NDIcons.iconInfo(k, extra);
+      if (!info) return '';
+      if (info.custom && info.data_url) return `<span class="cbadge custom" title="${escAttr(info.label || info.abbr)}"><img src="${info.data_url}" alt=""></span>`;
+      return `<span class="cbadge" title="${escAttr((info.abbr || '') + ' · ' + (info.label || ''))}">${NDIcons.badgeSvg(info, { size: 28 })}</span>`;
+    }).join('')}</span>`;
+  }
+  function escAttr(s) { return String(s || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+
+  function renderBtBar(c) {
+    const bar = $('#bt-bar');
+    if (!bar) return;
+    const bt = (c && c.back_timing) || null;
+    S.bt = bt;
+    if (!bt) { bar.className = 'btbar'; bar.innerHTML = '<span class="bt-lbl">BACK-TIMING</span><span class="bt-val">—</span><span class="bt-meta">목표 종료 시각을 설정하면 오버/언더를 계산합니다.</span>'; return; }
+    const state = bt.state && bt.state !== 'none' ? bt.state : (bt.diff_sec > 0 ? 'over' : bt.diff_sec < 0 ? 'under' : 'normal');
+    const diff = bt.diff_sec === null || bt.diff_sec === undefined ? '—' : bt.diff_text;
+    const kind = bt.diff_sec === null || bt.diff_sec === undefined ? '' : (bt.diff_sec > 0 ? '오버' : bt.diff_sec < 0 ? '언더' : '정상');
+    const now = new Date();
+    const nowText = pad2(now.getHours()) + ':' + pad2(now.getMinutes()) + ':' + pad2(now.getSeconds());
+    const end = bt.target_end || '—';
+    const used = bt.used_text || '00:00', target = bt.target_text || '00:00';
+    const detail = bt.target_sec ? `누적 ${used} / 목표 ${target} (${kind || '정상'})` : '목표 종료 시각 미설정';
+    bar.className = 'btbar ' + (state === 'over' ? 'over' : state === 'under' ? 'under' : state === 'normal' ? 'normal' : '');
+    bar.innerHTML = `<span class="bt-lbl">BACK-TIMING</span><span class="bt-val">${esc(diff)}</span>`
+      + `<span class="bt-meta">목표 종료 <b>${esc(end)}</b> · 현재 <b class="bt-now">${nowText}</b><br>${esc(detail)}</span><span class="spacer"></span>`
+      + `<span class="bt-tag">FLOAT ${bt.float_count || 0}</span><span class="bt-tag">BREAK ${bt.break_count || 0}</span>`;
+  }
+  function startBtTimer() {
+    if (S.btTimer) clearInterval(S.btTimer);
+    S.btTimer = setInterval(() => {
+      if (S.view !== 'cuesheet' || !S.bt) return;
+      const now = new Date();
+      const el = document.querySelector('#bt-bar .bt-now');
+      if (el) el.textContent = pad2(now.getHours()) + ':' + pad2(now.getMinutes()) + ':' + pad2(now.getSeconds());
+    }, 1000);
+  }
+
+  function renderPalette() {
+    const box = $('#icon-palette');
+    if (!box) return;
+    if (!window.NDIcons) { box.innerHTML = ''; return; }
+    let groups = [], all = [];
+    if (S.icons && S.icons.icons && S.icons.icons.length) {
+      groups = S.icons.groups || NDIcons.groups;
+      all = S.icons.icons;
+    } else {
+      groups = NDIcons.groups;
+      all = NDIcons.icons.map(i => ({ ...i, custom: false }));
+    }
+    box.innerHTML = groups.map(g => {
+      const rows = all.filter(i => i.group === g.key);
+      if (!rows.length) return '';
+      return `<div class="palette-group" data-group="${esc(g.key)}"><span class="pg-label">${esc(g.name)} · ${rows.length}종</span><div class="palette-badges">${rows.map(i => {
+        let inner;
+        if (i.custom && i.data_url) inner = `<img src="${i.data_url}" alt="${escAttr(i.label || i.abbr)}" style="width:100%;height:100%;object-fit:contain;display:block;border-radius:10px">`;
+        else if (i.svg) inner = i.svg;
+        else inner = NDIcons.badgeSvg(i, { size: 38 });
+        const tip = (i.abbr || '') + ' · ' + (i.label || '') + (i.num ? ' · 번호 ' + i.num : '') + (i.custom ? ' · 커스텀' : '');
+        return `<button type="button" class="palette-badge${i.custom ? ' custom' : ''}" data-ikey="${esc(i.key)}" title="${escAttr(tip)}">${inner}</button>`;
+      }).join('')}</div></div>`;
+    }).join('');
+    renderPaletteActive();
+  }
+  function renderPaletteActive() {
+    const box = $('#icon-palette');
+    if (!box) return;
+    const it = (S.cue && S.cue.items || []).find(x => x.id === S.selItemId) || null;
+    const set = new Set(it ? (it.icons || []) : []);
+    if (it && it.float) set.add('float');
+    $$('.palette-badge', box).forEach(b => b.classList.toggle('on', set.has(b.dataset.ikey)));
+  }
+
+  async function loadUbcStatus() {
+    if (!API.ubcStatus) return;
+    try { S.ubcStatus = await API.ubcStatus(); } catch (e) { S.ubcStatus = null; }
+    renderDelivery();
+  }
+  function renderDelivery() {
+    const box = $('#cue-delivery-body');
+    if (!box) return;
+    const ubc = S.ubcStatus;
+    const hooks = (S.status && S.status.settings && S.status.settings.hooks) || {};
+    const set = (id, text, amber) => {
+      const el = $('#' + id);
+      if (!el) return;
+      el.textContent = text;
+      el.className = 'val' + (amber ? ' amber' : '');
+      const row = el.closest('.strow');
+      const dot = row && row.querySelector('.dot');
+      if (dot) dot.className = 'dot' + (amber ? ' amber' : '');
+    };
+    if (!ubc) { set('st-oracle', '상태 확인 중', true); set('st-sony', '상태 확인 중', true); set('st-maxnine', '대기', false); }
+    else {
+      const oracle = ubc.mode === 'oracle' ? (ubc.oracle && ubc.oracle.configured ? '연결됨' : '환경변수 필요') : '모의 DB 연결됨';
+      set('st-oracle', oracle, !(ubc.mode !== 'oracle' || (ubc.oracle && ubc.oracle.configured)));
+      const sonyPath = ubc.paths && (ubc.paths.sony_dir || ubc.paths.export_dir);
+      set('st-sony', sonyPath ? '쓰기 가능 · 설정됨' : '기본 폴더(data/outbox/ubc)', !sonyPath);
+      set('st-maxnine', (ubc.paths && ubc.paths.sch_dir) ? 'Sch 폴더 연결됨' : '파일 수신 대기(기본)', !(ubc.paths && ubc.paths.sch_dir));
+    }
+    const lc = hooks.livecg_enabled && hooks.livecg_url_set ? 'JSON 훅 활성' : 'JSON 훅 준비(비활성)';
+    set('st-livecg', lc, !(hooks.livecg_enabled && hooks.livecg_url_set));
+    const fbtn = $('#btn-ubc-finalize');
+    if (fbtn) fbtn.textContent = (S.cue && S.cue.finalized) ? '방송완료 취소' : '방송완료 확정';
+  }
+  function updateMePerm() {
+    const box = $('#cue-perm-body');
+    if (!box || !S.me) return;
+    const role = S.me.role || '';
+    const info = S.roles.find(r => r.key === role);
+    const desc = info ? info.desc : '';
+    box.innerHTML = `<div><b style="color:#111827">${esc(S.me.name)}</b> · ${esc(roleLabelOf(role))}</div><div style="margin-top:3px">${esc(desc)}</div>`;
+  }
+
   function renderCue() {
     const c = S.cue || { items: [] };
     const locked = !!(c.locked || c.status === 'confirmed');
-    const ro = !isAdmin();
+    const ro = !isDesk();
     const wrap = $('#view-cuesheet');
     if (wrap) wrap.classList.toggle('readonly', ro);
     $('#cue-title').disabled = ro || locked;
@@ -886,17 +1398,18 @@
     const chip = $('#cue-status');
     chip.textContent = c.finalized ? '방송 완료' : (locked ? '확정·잠금' : '작성중');
     chip.className = 'chip ' + (c.finalized ? 'aired' : (locked ? 'confirmed' : 'draft'));
-    $('#cue-confirm').classList.toggle('hidden', locked || !isAdmin());
-    $('#cue-unlock').classList.toggle('hidden', !locked || !isAdmin());
-    $('#cue-complete').classList.toggle('hidden', !!c.finalized || !isAdmin());
-    $('#cue-complete-cancel').classList.toggle('hidden', !c.finalized || !isAdmin());
+    $('#cue-confirm').classList.toggle('hidden', locked || !isDesk());
+    $('#cue-unlock').classList.toggle('hidden', !locked || !isDesk());
+    $('#cue-complete').classList.toggle('hidden', !!c.finalized || !isDesk());
+    $('#cue-complete-cancel').classList.toggle('hidden', !c.finalized || !isDesk());
 
     // 요약
     const total = (c.items || []).reduce((s, it) => s + (it.duration_sec || 0), 0);
     const target = c.target_sec || 0;
-    const diff = target ? target - total : null;
     const sum = $('#cue-summary');
     const used = c.used_duration_sec !== undefined ? c.used_duration_sec : total;
+    // v2.0 — 요약의 오버/언더도 BACK-TIMING 과 같은 기준(실방송 누적 − 목표)으로 보여 준다(FLOAT 제외)
+    const diff = target ? used - target : null;
     sum.innerHTML = `
       <div class="sum"><span>뉴스</span><strong style="font-size:14px">${esc(c.news_name || newsName(currentNews()))}</strong></div>
       <div class="sum"><span>항목</span><strong>${(c.items || []).length}건${(c.custom_count || 0) ? ' <i class="of">(비기사 ' + c.custom_count + ')</i>' : ''}</strong></div>
@@ -904,11 +1417,16 @@
       <div class="sum"><span>실방송</span><strong>${mmss(used)}</strong></div>
       <div class="sum"><span>자막</span><strong>${c.subtitle_count || 0}건</strong></div>
       <div class="sum"><span>목표</span><strong>${target ? mmss(target) : '—'}</strong></div>
-      <div class="sum diff ${diff === null ? '' : diff < 0 ? 'over' : diff > 0 ? 'under' : ''}">
-        <span>${diff === null ? '여유/초과' : diff < 0 ? '초과' : diff > 0 ? '여유' : '정확'}</span>
-        <strong>${diff === null ? '—' : (diff < 0 ? '-' : diff > 0 ? '+' : '±') + mmss(Math.abs(diff))}</strong>
+      <div class="sum diff ${diff === null ? '' : diff > 0 ? 'over' : diff < 0 ? 'under' : ''}">
+        <span>${diff === null ? '오버/언더' : diff > 0 ? '오버' : diff < 0 ? '언더' : '정상'}</span>
+        <strong>${diff === null ? '—' : (diff > 0 ? '+' : diff < 0 ? '-' : '±') + mmss(Math.abs(diff))}</strong>
       </div>
       <div class="sum"><span>방송 완료</span><strong>${c.finalized ? (c.finalized_by ? esc(c.finalized_by) : '확정') : '—'}</strong></div>`;
+
+    // BACK-TIMING · 오른쪽 패널 · 팔레트 활성 표시
+    renderBtBar(c);
+    renderDelivery();
+    updateMePerm();
 
     // 런다운
     const list = $('#rundown-list');
@@ -916,13 +1434,17 @@
     if (!(c.items || []).length) {
       list.innerHTML = '';
       empty.classList.remove('hidden');
+      renderPaletteActive();
+      renderCueSide(c);
       return;
     }
     empty.classList.add('hidden');
     let offset = 0;
     list.innerHTML = c.items.map((it, i) => {
       const start = offset; offset += it.duration_sec || 0;
-      const cls = [it.status === 'ON AIR' ? 'onair' : '', it.status === 'SKIP' ? 'skip' : '', it.custom ? 'custom' : ''].join(' ');
+      const cls = [it.status === 'ON AIR' ? 'onair' : '', it.status === 'SKIP' ? 'skip' : '', it.custom ? 'custom' : '',
+                   it.id === S.selItemId ? 'sel' : '', it.float ? 'float' : '', it.break ? 'break' : ''].join(' ');
+      const flags = `${it.float ? '<span class="badge" data-badge="FLOAT">FLOAT</span>' : ''}${it.break ? '<span class="badge" data-badge="BREAK">BREAK</span>' : ''}`;
       return `
       <div class="ritem ${cls}" data-item="${esc(it.id)}" draggable="${locked ? 'false' : 'true'}">
         <div class="handle" title="끌어서 순서 이동"><svg class="ic"><use href="#i-cuesheet"/></svg></div>
@@ -931,6 +1453,7 @@
             <span class="num">${String(i + 1).padStart(2, '0')}</span>
             ${readPicker(it, ro || locked)}
             ${kindBadge(it)}
+            ${runIconsHtml(it)}
             <span class="rtitle">${it.breaking ? '<span class="chip breaking">속보</span> ' : ''}${esc(it.title)}</span>
             ${it.embargo_at ? `<span class="chip embargo"><svg class="ic"><use href="#i-clock"/></svg>${esc(embargoText(it.embargo_at))}</span>` : ''}
             ${it.subtitle_count ? `<span class="chip cc"><svg class="ic"><use href="#i-cc"/></svg>${it.subtitle_count}</span>` : ''}
@@ -946,18 +1469,66 @@
           </div>
         </div>
         <div class="ctl">
-          <button class="iconbtn bolt ${it.breaking ? 'on' : ''}" data-act="breaking" title="긴급 속보 표시"><svg class="ic"><use href="#i-bolt"/></svg></button>
+          ${flags}
+          <button class="flagbtn ${it.float ? 'on float' : ''}" data-act="float" title="FLOAT — 보류·건너뛰기 (소요·XML 제외)" ${(locked || ro) ? 'disabled' : ''}>F</button>
+          <button class="flagbtn ${it.break ? 'on break' : ''}" data-act="break" title="BREAK — 광고/브레이크 블록" ${(locked || ro) ? 'disabled' : ''}>B</button>
+          <button class="iconbtn bolt ${it.breaking ? 'on' : ''}" data-act="breaking" title="긴급 속보 표시" ${(locked || ro) ? 'disabled' : ''}><svg class="ic"><use href="#i-bolt"/></svg></button>
           <select class="rstatus" data-act="status" data-st="${esc(it.status)}" ${(locked || ro) ? 'disabled' : ''}>
             ${ITEM_STATUS.map(s => `<option ${s === it.status ? 'selected' : ''}>${s}</option>`).join('')}
           </select>
-          <button class="iconbtn" data-act="up" title="위로"><svg class="ic"><use href="#i-up"/></svg></button>
-          <button class="iconbtn" data-act="down" title="아래로"><svg class="ic"><use href="#i-down"/></svg></button>
-          <button class="iconbtn del" data-act="del" title="빼기"><svg class="ic"><use href="#i-close"/></svg></button>
+          <button class="iconbtn" data-act="up" title="위로" ${(locked || ro) ? 'disabled' : ''}><svg class="ic"><use href="#i-up"/></svg></button>
+          <button class="iconbtn" data-act="down" title="아래로" ${(locked || ro) ? 'disabled' : ''}><svg class="ic"><use href="#i-down"/></svg></button>
+          <button class="iconbtn del" data-act="del" title="빼기" ${(locked || ro) ? 'disabled' : ''}><svg class="ic"><use href="#i-close"/></svg></button>
         </div>
       </div>`;
     }).join('');
 
+    renderPaletteActive();
+    renderCueSide(c);
     if (!locked) bindDrag();
+  }
+
+  async function renderCueSide(c) {
+    const it = ((c && c.items) || []).find(x => x.id === S.selItemId) || null;
+    const noEl = $('#cue-preview-no');
+    const box = $('#cue-preview-body');
+    if (!box) return;
+    if (!it) {
+      if (noEl) noEl.textContent = '—';
+      box.innerHTML = '<p class="hint tiny">큐시트 행을 누르면 앵커 멘트·본문·클립 ID·원고 이력이 보입니다.</p>';
+      return;
+    }
+    if (noEl) noEl.textContent = `No.${it.order}`;
+    if (it.custom || !it.article_id) {
+      box.innerHTML = `<div class="pv-title">${esc(it.title)}</div><div class="pv-meta"><span class="badge">–</span><span>${esc(it.type || '비기사')}</span><span>${esc(it.duration_text || '')}</span></div><div class="pv-body"><p>${esc(it.note || '비기사 항목입니다.')}</p></div>`;
+      return;
+    }
+    let art = S.artCache[it.article_id];
+    if (!art) { try { art = await API.getArticle(it.article_id); S.artCache[it.article_id] = art; } catch (e) { art = null; } }
+    if (S.selItemId !== it.id) return;
+    const title = (art && art.title) || it.title;
+    const anchor = (art && art.anchor) || '';
+    const body = (art && art.body) || '';
+    const clip = (art && art.clip_id) || it.clip_id || '';
+    const excerpt = [anchor, body].filter(Boolean).join('\n').slice(0, 420);
+    let revHtml = '<p class="hint tiny">이력을 불러오는 중…</p>';
+    if (API.listRevisions) {
+      let revs = S.revCache[it.article_id];
+      if (!revs) { try { revs = await API.listRevisions(it.article_id); S.revCache[it.article_id] = revs; } catch (e) { revs = null; } }
+      if (revs && revs.length) {
+        revHtml = `<div class="hrow"><span>원고 이력 · <b>${revs.length}판</b></span></div>` + revs.slice(0, 2).map((r, i) => `<div class="hrow"><span>${esc(hhmm(r.saved_at))} <b>${esc(r.saved_by || '')}</b>${i === 0 ? ' · 직전 판' : ''}</span><button type="button" class="undo" data-side-restore="${esc(r.id)}">↩ 이 판으로 되돌리기</button></div>`).join('');
+      } else revHtml = '<p class="hint tiny">저장 이력이 아직 없습니다.</p>';
+    }
+    if (S.selItemId !== it.id) return;
+    box.innerHTML = `<div class="pv-title">${esc(title)}</div><div class="pv-meta"><span class="badge ${esc(it.badge || '–')}">${esc(it.badge || '–')}</span><span>${esc(it.author || '')}</span><span>${esc(mmss(it.duration_sec))}</span>${it.breaking ? '<span class="chip breaking">속보</span>' : ''}${it.embargo_at ? `<span class="chip embargo">엠바고 ${esc(embargoText(it.embargo_at))}</span>` : ''}</div>
+      <div class="pv-body">${esc(excerpt || '본문이 없습니다.')}</div>
+      ${clip ? `<div class="clip"><span class="muted">CLIP ID</span><b>${esc(clip)}</b></div>` : ''}
+      <div class="his" id="cue-side-history">${revHtml}</div>`;
+    const hist = $('#cue-side-history');
+    if (hist) $$('[data-side-restore]', hist).forEach(btn => btn.addEventListener('click', guard(async () => {
+      await restoreRevisionFlow(it.article_id, btn.dataset.sideRestore);
+      await loadCue();
+    })));
   }
 
   function bindDrag() {
@@ -994,7 +1565,7 @@
   });
 
   async function loadPicker() {
-    if (!isAdmin()) return;
+    if (!isDesk()) return;
     const params = { q: S.pickQ };
     if (S.pickStatus) params.status = S.pickStatus;
     let list = [];
@@ -1014,7 +1585,7 @@
       </div>`).join('');
     function it(a) { return esc(a.title); }
     $$('.pickitem', box).forEach(el => el.addEventListener('click', guard(async () => {
-      if (!isAdmin()) return toast('큐시트 편성은 데스크만 할 수 있습니다.');
+      if (!isDesk()) return toast('큐시트 편성은 데스크만 할 수 있습니다.');
       S.cue = await API.addCueItem(S.cueDate, currentNews(), el.dataset.id);
       renderCue();
       await loadPicker();
@@ -1042,6 +1613,10 @@
     }));
 
     $('#cue-prompter').addEventListener('click', () => {
+      window.open('prompter.html?date=' + encodeURIComponent(S.cueDate) + '&news=' + encodeURIComponent(currentNews()), '_blank');
+    });
+    const p2 = $('#btn-cue-prompter');
+    if (p2) p2.addEventListener('click', () => {
       window.open('prompter.html?date=' + encodeURIComponent(S.cueDate) + '&news=' + encodeURIComponent(currentNews()), '_blank');
     });
 
@@ -1076,7 +1651,45 @@
         const it = (S.cue.items || []).find(x => x.id === itemId) || {};
         S.cue = await API.setCueMarks(S.cueDate, currentNews(), itemId, { prompter: !it.prompter });
         renderCue();
+      } else if (act === 'float') {
+        const it = (S.cue.items || []).find(x => x.id === itemId) || {};
+        S.cue = await API.setCueFlags(S.cueDate, currentNews(), itemId, { float: !it.float });
+        renderCue();
+      } else if (act === 'break') {
+        const it = (S.cue.items || []).find(x => x.id === itemId) || {};
+        S.cue = await API.setCueFlags(S.cueDate, currentNews(), itemId, { break: !it.break });
+        renderCue();
       }
+    }));
+    // 행 선택(미리보기·아이콘 팔레트 대상) — 조작 버튼·입력은 제외
+    $('#rundown-list').addEventListener('click', (e) => {
+      if (e.target.closest('button, select, input, label, a')) return;
+      const row = e.target.closest('.ritem');
+      if (!row || row.dataset.item === S.selItemId) return;
+      S.selItemId = row.dataset.item;
+      $$('#rundown-list .ritem').forEach(r => r.classList.toggle('sel', r === row));
+      renderPaletteActive();
+      renderCueSide(S.cue);
+    });
+    const palette = $('#icon-palette');
+    if (palette) palette.addEventListener('click', guard(async (e) => {
+      const btn = e.target.closest('.palette-badge');
+      if (!btn) return;
+      if (!isDesk()) return toast('큐시트 편성은 데스크만 할 수 있습니다.');
+      if (S.cue.locked || S.cue.status === 'confirmed') return toast('확정된 큐시트입니다. 먼저 잠금을 해제하세요.');
+      if (!S.selItemId) return toast('먼저 큐시트 행을 하나 고르세요.');
+      const it = (S.cue.items || []).find(x => x.id === S.selItemId);
+      if (!it) return;
+      const key = btn.dataset.ikey;
+      if (key === 'float') {
+        S.cue = await API.setCueFlags(S.cueDate, currentNews(), it.id, { float: !it.float });
+      } else {
+        const cur = (it.icons || []).slice();
+        const next = cur.includes(key) ? cur.filter(k => k !== key) : cur.concat([key]);
+        S.cue = await API.setCueIcons(S.cueDate, currentNews(), it.id, next);
+      }
+      renderCue();
+      toast((key === 'float' ? 'FLOAT ' : '아이콘 ') + (it.icons && it.icons.includes(key) ? '뺐습니다.' : '적용했습니다.'));
     }));
     $('#rundown-list').addEventListener('change', guard(async (e) => {
       const readSel = e.target.closest('select[data-act="read"]');
@@ -1108,13 +1721,13 @@
     }));
 
     $('#cue-title').addEventListener('change', guard(async () => {
-      if (!isAdmin() || (S.cue.locked)) return;
+      if (!isDesk() || (S.cue.locked)) return;
       S.cue = await API.saveCuesheet(S.cueDate, currentNews(), { title: $('#cue-title').value.trim(), items: plainItems() });
       toast('큐시트 제목을 저장했습니다.');
     }));
 
     $('#cue-target').addEventListener('change', guard(async () => {
-      if (!isAdmin() || S.cue.locked) return;
+      if (!isDesk() || S.cue.locked) return;
       const sec = parseMMSS($('#cue-target').value);
       S.cue = await API.saveCuesheet(S.cueDate, currentNews(), { target_sec: sec, items: plainItems() });
       renderCue();
@@ -1123,7 +1736,7 @@
     // 제작진(작성자·아나운서·기술감독·뉴스PD) — 인쇄·송출 내보내기에도 함께 나간다
     ['cue-staff-writer', 'cue-staff-anchor', 'cue-staff-td', 'cue-staff-pd'].forEach(id => {
       $('#' + id).addEventListener('change', guard(async () => {
-        if (!isAdmin() || S.cue.locked) return;
+        if (!isDesk() || S.cue.locked) return;
         const staff = {
           writer: $('#cue-staff-writer').value.trim(),
           anchor: $('#cue-staff-anchor').value.trim(),
@@ -1164,7 +1777,7 @@
     }));
     $('#cue-add-custom').addEventListener('click', (e) => {
       e.stopPropagation();
-      if (!isAdmin()) return toast('큐시트 편성은 데스크만 할 수 있습니다.');
+      if (!isDesk()) return toast('큐시트 편성은 데스크만 할 수 있습니다.');
       if (S.cue.locked) return toast('확정된 큐시트입니다. 먼저 잠금을 해제하세요.');
       $('#cue-preset-pop').classList.toggle('hidden');
     });
@@ -1192,12 +1805,14 @@
         '광고': { dur: 15, title: '광고(CM)' },
         '오늘의 영상': { dur: 30, title: '오늘의 영상' },
         '주요 단신': { dur: 30, title: '주요 단신' },
+        '브레이크': { dur: 60, title: '브레이크', type: '브레이크', flags: { break: true } },
+        '__float': { dur: 0, title: '보류(FLOAT)', type: '기타', flags: { float: true } },
       }[preset];
       if (!meta) return;
       const items = ((S.cue || {}).items || []).slice();
       items.push({ id: 'it_' + Math.random().toString(36).slice(2, 10), article_id: '', custom: true,
-                   title: meta.title, type: preset, duration_sec: meta.dur, status: '대기',
-                   breaking: false, note: '', read: '' });
+                   title: meta.title, type: meta.type || preset, duration_sec: meta.dur, status: '대기',
+                   breaking: false, note: '', read: '', ...(meta.flags || {}) });
       S.cue = await API.saveCuesheet(S.cueDate, currentNews(), { items: plainItemsOf(items) });
       renderCue();
       toast(meta.title + ' 항목을 편성했습니다. (' + meta.dur + '초)');
@@ -1218,6 +1833,46 @@
     $('#cue-print').addEventListener('click', () => {
       window.open('print.html?date=' + encodeURIComponent(S.cueDate) + '&news=' + encodeURIComponent(currentNews()), '_blank');
     });
+    const snapBtn = $('#cue-snapshot');
+    if (snapBtn) snapBtn.addEventListener('click', guard(async () => {
+      const r = await API.snapshotCue(S.cueDate, currentNews());
+      toast('비상 스냅샷을 저장했습니다: ' + r.name + ' (.html 인쇄본 + .json)');
+    }));
+    const ubcActions = [
+      ['#btn-ubc-save', async () => {
+        const r = await API.ubcSave(S.cueDate, currentNews());
+        await loadUbcStatus();
+        toast('UBC 모의 DB에 저장했습니다 · ' + r.cue_no);
+      }],
+      ['#btn-ubc-finalize', async () => {
+        const on = !(S.cue && S.cue.finalized);
+        const ok = await confirmBox(on ? '방송 완료로 확정할까요?\nUBC 모의 DB에 CUM_DELFLAG=5 · ART_ONAIR=1 로 저장합니다.' : '방송 완료 확정을 취소할까요?', on ? '방송완료' : '취소');
+        if (!ok) return;
+        const r = await API.ubcFinalize(S.cueDate, currentNews(), on);
+        if (r.cuesheet) S.cue = r.cuesheet;
+        await loadUbcStatus(); renderCue();
+        toast(on ? '방송 완료로 확정했습니다.' : '방송 완료 확정을 취소했습니다.');
+      }],
+      ['#btn-ubc-sony', async () => {
+        const r = await API.ubcExport(S.cueDate, currentNews(), 'sony');
+        await loadUbcStatus();
+        toast('소니 XML을 저장했습니다: ' + (r.dir || '') + ' · ' + (r.files || []).length + '개');
+      }],
+      ['#btn-ubc-maxnine', async () => {
+        const r = await API.ubcExport(S.cueDate, currentNews(), 'maxnine');
+        await loadUbcStatus();
+        toast('MaxNine XML을 저장했습니다: ' + (r.dir || '') + ' · ' + (r.files || []).length + '개');
+      }],
+      ['#btn-livecg', async () => {
+        try {
+          const r = await API.hookPushLivecg(S.cueDate, currentNews());
+          toast('LiveCG Studio 로 자막 JSON 을 보냈습니다 (' + r.sent + '건)');
+        } catch (err) {
+          toast((err && err.message) || 'LiveCG Studio 연동이 꺼져 있습니다. 설정에서 주소를 켜 주세요.');
+        }
+      }],
+    ];
+    ubcActions.forEach(([sel, fn]) => { const el = $(sel); if (el) el.addEventListener('click', guard(fn)); });
 
     $('#cue-export-menu').addEventListener('click', (e) => {
       e.stopPropagation();
@@ -1245,8 +1900,10 @@
   function plainItemsOf(items) {
     return (items || []).map(it => it.custom
       ? { id: it.id, article_id: '', title: it.title, type: it.type, duration_sec: it.duration_sec,
-          status: it.status, breaking: it.breaking, note: it.note }
-      : { id: it.id, article_id: it.article_id, status: it.status, breaking: it.breaking, note: it.note });
+          status: it.status, breaking: it.breaking, note: it.note,
+          icons: it.icons || [], float: !!it.float, break: !!it.break, row_kind: it.row_kind || '' }
+      : { id: it.id, article_id: it.article_id, status: it.status, breaking: it.breaking, note: it.note,
+          icons: it.icons || [], float: !!it.float, break: !!it.break, row_kind: it.row_kind || '' });
   }
   function parseMMSS(text) {
     const t = String(text || '').trim();
@@ -1273,7 +1930,7 @@
     }
     $('#notice-empty').classList.add('hidden');
     box.innerHTML = S.notices.map(n => {
-      const mine = n.author_id === (S.me || {}).id || isAdmin();
+      const mine = n.author_id === (S.me || {}).id || isDesk();
       return `
       <article class="ncard ${n.pinned ? 'pinned' : ''}" data-id="${esc(n.id)}">
         <div class="head">
@@ -1345,7 +2002,7 @@
     if (!S.me) return;
     $('#settings-admin').classList.toggle('hidden', !isAdmin());
     $('#settings-reporter').classList.toggle('hidden', isAdmin());
-    $('#me-info').textContent = S.me.name + ' · ' + (isAdmin() ? '데스크' : '기자');
+    $('#me-info').textContent = S.me.name + ' · ' + roleLabelOf(S.me.role);
     const builtinAdmin = !!(S.me && S.me.id === 'admin');
     // 사내망 PC 서버로 쓰는 경우에만 의미 있는 항목(주소·송출 폴더·드라이브·업데이트)
     const isServer = API.mode === 'server';
@@ -1358,8 +2015,8 @@
     if ($('#panel-sync')) $('#panel-sync').classList.toggle('hidden', API.mode === 'cloud');
     if ($('#panel-admin-pw')) $('#panel-admin-pw').classList.toggle('hidden', !builtinAdmin);
     if ($('#panel-my-pin')) $('#panel-my-pin').classList.toggle('hidden', builtinAdmin || !isAdmin());
-    if ($('#app-version')) $('#app-version').textContent = 'v' + ((S.status && S.status.version) || '1.2.2');
-    if ($('#app-ver')) $('#app-ver').textContent = 'v' + ((S.status && S.status.version) || '1.2.2');
+    if ($('#app-version')) $('#app-version').textContent = 'v' + ((S.status && S.status.version) || '2.0.0');
+    if ($('#app-ver')) $('#app-ver').textContent = 'v' + ((S.status && S.status.version) || '2.0.0');
     await refreshStatus();
     if (!isAdmin()) return;
     S.settings = await API.getSettings().catch(() => null);
@@ -1371,7 +2028,10 @@
       $$('#set-formats input').forEach(el => { el.checked = (S.settings.export_formats || []).includes(el.value); });
       $('#set-sony-body').checked = S.settings.sony_body !== false;
     }
+    fillSettingsNew();
     await loadUsers();
+    await loadUbcStatus();
+    fillSettingsNew();
     renderDrive();
     await renderSupabase();
     await renderDeviceCloud();
@@ -1383,7 +2043,7 @@
     $('#user-list').innerHTML = S.users.map(u => `
       <div class="urow ${u.active === false ? 'off' : ''}" data-id="${esc(u.id)}">
         <span class="n">${esc(u.name)}</span>
-        <span class="role ${u.role === 'admin' ? 'admin' : ''}">${u.role === 'admin' ? '관리자' : '기자'}</span>
+        <span class="role ${u.role === 'admin' ? 'admin' : ''}">${esc(roleLabelOf(u.role))}</span>
         <button class="btn tiny ${u.role === 'admin' ? '' : 'ghost'}" data-uact="role">${u.role === 'admin' ? '기자로' : '관리자로'}</button>
         <button class="btn tiny ghost" data-uact="pin">PIN 초기화</button>
         <button class="btn tiny ghost" data-uact="toggle">${u.active === false ? '사용' : '중지'}</button>
@@ -1479,13 +2139,13 @@ NEWSDESK_GOOGLE_CLIENT_ID / NEWSDESK_GOOGLE_CLIENT_SECRET 환경변수를 설정
     $('#user-add').addEventListener('click', guard(async () => {
       const name = $('#user-name-new').value.trim();
       const pin = $('#user-pin-new').value.trim();
-      const role = $('#user-role-new').value === 'admin' ? 'admin' : 'reporter';
+      const role = $('#user-role-new').value || 'reporter';
       if (!name || !/^\d{4}$/.test(pin)) return toast('이름과 PIN 4자리를 입력하세요.');
       await API.createUser({ name, pin, role });
       $('#user-name-new').value = ''; $('#user-pin-new').value = '';
       $('#user-role-new').value = 'reporter';
       await loadUsers();
-      toast(name + (role === 'admin' ? ' 님을 관리자로 추가했습니다.' : ' 기자를 추가했습니다.'));
+      toast(name + ' 님을 ' + roleLabelOf(role) + '(으)로 추가했습니다.');
     }));
     $('#pw-change').addEventListener('click', guard(async () => {
       await API.changeAdminPassword($('#pw-current').value, $('#pw-new').value);
@@ -1851,7 +2511,7 @@ NEWSDESK_GOOGLE_CLIENT_ID / NEWSDESK_GOOGLE_CLIENT_SECRET 환경변수를 설정
         <select data-dact="status" aria-label="상태">${['예정', '진행', '완료', '취소'].map(x => `<option ${x === it.status ? 'selected' : ''}>${x}</option>`).join('')}</select>
         <button type="button" class="iconbtn del" data-dact="del" title="배차 삭제"><svg class="ic"><use href="#i-close"/></svg></button>
       </div>`).join('')}` : '';
-    if (!isAdmin()) {
+    if (!isDesk()) {
       $$('#dispatch-table input, #dispatch-table select').forEach(el => { el.disabled = true; });
       $$('#dispatch-table [data-dact="del"]').forEach(el => el.classList.add('hidden'));
       $('#dispatch-add-form').classList.add('hidden');
@@ -1941,6 +2601,217 @@ NEWSDESK_GOOGLE_CLIENT_ID / NEWSDESK_GOOGLE_CLIENT_SECRET 환경변수를 설정
     }));
   }
 
+  /* ─────────────────────────── 보도자료·와이어 수신함 ─────────────────────────── */
+  const loadInbox = guard(async () => {
+    if (!API.inboxList) return;
+    const r = await API.inboxList();
+    S.inbox = r.inbox || [];
+    S.inboxMeta = r.imap || {};
+    renderInbox();
+  });
+
+  function renderInbox() {
+    const box = $('#inbox-list');
+    const empty = $('#inbox-empty');
+    if (!box) return;
+    if (!S.inbox.length) {
+      box.innerHTML = '';
+      if (empty) empty.classList.remove('hidden');
+      return;
+    }
+    if (empty) empty.classList.add('hidden');
+    box.innerHTML = S.inbox.map(it => {
+      const canArticle = ['admin', 'desk', 'reporter'].includes((S.me || {}).role || '');
+      return `
+      <article class="inbox-card" data-in="${esc(it.id)}">
+        <div class="i-top">
+          <span class="i-src ${esc(it.source || '수동')}">${esc(it.source || '수동')}</span>
+          <span class="chip ${it.status === '기사화' ? 'approved' : it.status === '보관' ? '' : 'draft'}">${esc(it.status || '새글')}</span>
+          <h3>${esc(it.title)}</h3>
+        </div>
+        <div class="i-meta"><span>${esc(it.sender || '—')}</span><span>${esc(it.received_at || it.created_at || '')}</span>${it.link ? `<a href="${esc(it.link)}" target="_blank" rel="noopener">원문</a>` : ''}</div>
+        <div class="i-body">${esc(it.body || '')}</div>
+        <div class="i-actions">
+          ${canArticle ? `<button type="button" class="btn tiny primary" data-iact="to-article" ${it.status === '기사화' ? 'disabled' : ''}>기사 초안으로</button>` : ''}
+          <button type="button" class="btn tiny" data-iact="archive">보관</button>
+          <button type="button" class="btn tiny ghost" data-iact="del">삭제</button>
+        </div>
+      </article>`;
+    }).join('');
+    $$('.inbox-card', box).forEach(card => {
+      const id = card.dataset.in;
+      $$('[data-iact]', card).forEach(btn => btn.addEventListener('click', guard(async () => {
+        const act = btn.dataset.iact;
+        if (act === 'to-article') {
+          const r = await API.inboxToArticle(id);
+          toast('기사 초안으로 전환했습니다.');
+          await loadInbox();
+          await loadArticles();
+          if (r.article) openEditor(r.article.id);
+        } else if (act === 'archive') {
+          await API.updateInbox(id, { status: '보관' });
+          await loadInbox();
+          toast('보관했습니다.');
+        } else if (act === 'del') {
+          const ok = await confirmBox('이 수신함 항목을 지울까요?', '삭제');
+          if (!ok) return;
+          await API.deleteInbox(id);
+          await loadInbox();
+          toast('삭제했습니다.');
+        }
+      })));
+    });
+  }
+
+  function bindInbox() {
+    const refresh = $('#inbox-refresh');
+    if (refresh) refresh.addEventListener('click', () => loadInbox());
+    const fetchBtn = $('#inbox-fetch');
+    if (fetchBtn) fetchBtn.addEventListener('click', guard(async () => {
+      const r = await API.fetchInbox();
+      toast(r.added ? (r.added + '건을 메일함에서 가져왔습니다.') : '새 보도자료 메일이 없습니다.');
+      await loadInbox();
+    }));
+    const form = $('#inbox-add-form');
+    if (form) form.addEventListener('submit', guard(async (e) => {
+      e.preventDefault();
+      const title = $('#in-title').value.trim();
+      if (!title) return toast('제목을 입력하세요.');
+      await API.addInbox({
+        source: $('#in-source').value, sender: $('#in-sender').value.trim(), title,
+        body: $('#in-body').value, link: $('#in-link').value.trim(),
+      });
+      ['#in-sender', '#in-title', '#in-body', '#in-link'].forEach(s => { $(s).value = ''; });
+      toast('수신함에 넣었습니다.');
+      await loadInbox();
+    }));
+  }
+
+  /* ── v2.0 설정: 안전장치 · 훅 · UBC · 메일 · 커스텀 아이콘 ── */
+  function renderCustomIcons() {
+    const box = $('#custom-icon-list');
+    if (!box) return;
+    const all = (S.icons && S.icons.icons) || [];
+    const custom = all.filter(i => i.custom);
+    if (!custom.length) { box.innerHTML = '<p class="hint tiny">추가한 커스텀 아이콘이 없습니다. 아래에서 추가하세요.</p>'; return; }
+    box.innerHTML = custom.map(i => `
+      <div class="custom-icon-row">
+        <span class="cbadge custom">${i.data_url ? `<img src="${i.data_url}" alt="">` : (i.svg || '')}</span>
+        <div><div class="ci-name">${esc(i.label || i.abbr)}</div><div class="ci-sub">${esc(i.key)} · ${esc(i.abbr)} · ${esc(i.group_name || i.group || '')}</div></div>
+        <button type="button" class="btn tiny ghost" data-del-icon="${esc(i.key)}">삭제</button>
+      </div>`).join('');
+    $$('#custom-icon-list [data-del-icon]').forEach(btn => btn.addEventListener('click', guard(async () => {
+      const ok = await confirmBox('이 커스텀 아이콘을 지울까요?', '삭제');
+      if (!ok) return;
+      await API.deleteIcon(btn.dataset.delIcon);
+      await loadIcons(); renderCustomIcons();
+      toast('커스텀 아이콘을 지웠습니다.');
+    })));
+  }
+
+  function renderSettingsUbcStatus() {
+    const box = $('#ubc-status-box');
+    if (!box) return;
+    const u = S.ubcStatus;
+    if (!u) { box.innerHTML = '<span class="no">상태를 보고 있지 않습니다.</span>'; return; }
+    const ev = (u.mock && u.mock.events || []).slice(0, 3).map(e => `<div class="hint tiny">· ${esc(e.at || '')} ${esc(e.kind || '')} ${esc(e.cue_no || '')} ${esc(e.by || '')}</div>`).join('');
+    box.innerHTML = `<p><span class="${u.connected ? 'ok' : 'no'}">${u.connected ? '연결됨' : '연결 안 됨'}</span> · 모드 <b>${esc(u.mode || 'mock')}</b> · 모의 DB 큐시트 ${u.mock ? u.mock.cues : 0}건(방송완료 ${u.mock ? u.mock.finalized : 0})</p>
+      <div class="hint tiny">${esc((u.oracle && u.oracle.message) || '')}</div>${ev}`;
+  }
+
+  function fillSettingsNew() {
+    const s = S.settings;
+    if (!s) return;
+    const setv = (sel, v) => { const el = $(sel); if (el && v !== undefined && v !== null) el.value = v; };
+    const setc = (sel, v) => { const el = $(sel); if (el) el.checked = !!v; };
+    setv('#set-rev-keep', s.revision_keep); setv('#set-rev-days', s.revision_days);
+    setv('#set-snap-days', s.snapshot_keep_days); setv('#set-snap-before', s.snapshot_min_before);
+    setc('#set-auto-snapshot', s.auto_snapshot !== false);
+    const cache = s.local_cache || (s.public && s.public.local_cache) || {};
+    setv('#set-cache-sec', cache.interval_sec || 12);
+    setc('#set-cache-enabled', cache.enabled !== false);
+    const hooks = s.hooks || {};
+    setv('#hook-livecg-url', hooks.livecg_url || ''); setc('#hook-livecg-enabled', hooks.livecg_enabled);
+    setv('#hook-shorts-url', hooks.shorts_url || '');
+    const ubc = s.ubc || {};
+    setv('#set-ubc-mode', ubc.mode || 'mock'); setv('#set-ubc-out', ubc.out_dir || '');
+    setv('#set-ubc-sony', ubc.sony_dir || ''); setv('#set-ubc-sch', ubc.sch_dir || '');
+    const inbox = s.inbox || {};
+    setv('#set-imap-host', inbox.imap_host || ''); setv('#set-imap-port', inbox.imap_port || 993);
+    setv('#set-imap-user', inbox.imap_user || ''); setc('#set-imap-enabled', inbox.imap_enabled);
+    renderCustomIcons();
+    renderSettingsUbcStatus();
+  }
+
+  function bindSettingsV2() {
+    const safetySave = $('#set-safety-save');
+    if (safetySave) safetySave.addEventListener('click', guard(async () => {
+      S.settings = await API.saveSettings({
+        revision_keep: Number($('#set-rev-keep').value || 20), revision_days: Number($('#set-rev-days').value || 7),
+        snapshot_keep_days: Number($('#set-snap-days').value || 30), snapshot_min_before: Number($('#set-snap-before').value || 10),
+        auto_snapshot: $('#set-auto-snapshot').checked,
+        local_cache: { enabled: $('#set-cache-enabled').checked, interval_sec: Number($('#set-cache-sec').value || 12) },
+      });
+      toast('안전장치 · 로컬 캐시 설정을 저장했습니다.');
+      await refreshStatus();
+      if (S.ubcStatus) loadUbcStatus();
+    }));
+    const cacheSync = $('#set-cache-sync');
+    if (cacheSync) cacheSync.addEventListener('click', guard(async () => {
+      const r = await API.cacheSync();
+      toast('로컬 SQLite 캐시를 맞췄습니다 (' + (r.docs || 0) + '건)');
+      await refreshStatus();
+    }));
+    const hookSave = $('#hook-save');
+    if (hookSave) hookSave.addEventListener('click', guard(async () => {
+      S.settings = await API.saveSettings({ hooks: {
+        livecg_url: $('#hook-livecg-url').value.trim(), livecg_enabled: $('#hook-livecg-enabled').checked,
+        shorts_url: $('#hook-shorts-url').value.trim(),
+      } });
+      toast('LiveCG Studio · Shortmaker 연동 설정을 저장했습니다.');
+      await refreshStatus(); renderDelivery();
+    }));
+    const ubcSave = $('#set-ubc-save');
+    if (ubcSave) ubcSave.addEventListener('click', guard(async () => {
+      S.settings = await API.saveSettings({ ubc: {
+        mode: $('#set-ubc-mode').value, out_dir: $('#set-ubc-out').value.trim(),
+        sony_dir: $('#set-ubc-sony').value.trim(), sch_dir: $('#set-ubc-sch').value.trim(),
+      } });
+      await loadUbcStatus();
+      toast('UBC 송출 어댑터 설정을 저장했습니다.');
+    }));
+    const inboxSave = $('#set-inbox-save');
+    if (inboxSave) inboxSave.addEventListener('click', guard(async () => {
+      S.settings = await API.saveSettings({ inbox: {
+        imap_host: $('#set-imap-host').value.trim(), imap_port: Number($('#set-imap-port').value || 993),
+        imap_user: $('#set-imap-user').value.trim(), imap_enabled: $('#set-imap-enabled').checked,
+      } });
+      toast('메일 수신함 설정을 저장했습니다. 비밀번호는 NEWSDESK_INBOX_PASSWORD 환경변수로 넣어 주세요.');
+    }));
+    const icoFile = $('#ico-file');
+    let icoDataUrl = '';
+    if (icoFile) icoFile.addEventListener('change', () => {
+      const f = icoFile.files[0]; if (!f) return;
+      if (f.size > 300 * 1024) { toast('300KB 이하 아이콘으로 줄여 주세요.'); icoFile.value = ''; return; }
+      const rd = new FileReader();
+      rd.onload = () => { icoDataUrl = String(rd.result || ''); toast('아이콘 파일을 읽었습니다: ' + f.name); };
+      rd.readAsDataURL(f);
+    });
+    const icoForm = $('#icon-add-form');
+    if (icoForm) icoForm.addEventListener('submit', guard(async (e) => {
+      e.preventDefault();
+      const key = $('#ico-key').value.trim().toLowerCase();
+      const abbr = $('#ico-abbr').value.trim();
+      if (!key || !abbr) return toast('키와 약어를 입력하세요.');
+      if (!icoDataUrl) return toast('SVG 또는 PNG 파일을 선택하세요.');
+      await API.saveIcon({ key, abbr, label: $('#ico-label').value.trim() || abbr, group: $('#ico-group').value,
+                           color: $('#ico-color').value, data_url: icoDataUrl });
+      icoForm.reset(); icoDataUrl = '';
+      await loadIcons(); renderCustomIcons(); renderPalette();
+      toast('커스텀 아이콘을 추가했습니다.');
+    }));
+  }
+
   /* ─────────────────────────── 공통 이벤트 ─────────────────────────── */
   function bindGlobal() {
     bindLogin();
@@ -1949,7 +2820,9 @@ NEWSDESK_GOOGLE_CLIENT_ID / NEWSDESK_GOOGLE_CLIENT_SECRET 환경변수를 설정
     bindCue();
     bindPlan();
     bindNotices();
+    bindInbox();
     bindSettings();
+    bindSettingsV2();
     bindCloud();
     $('#mainnav').addEventListener('click', (e) => {
       const b = e.target.closest('button[data-view]');

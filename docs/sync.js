@@ -85,6 +85,37 @@
     },
     async lockArticle(id) { return (await this._json('/api/articles/' + id + '/lock', 'POST', {})).lock; },
     async unlockArticle(id) { return this._json('/api/articles/' + id + '/unlock', 'POST', {}); },
+    /* v2.0 — 아카이브·복사·원고 수정 이력 */
+    async archiveSearch(params) {
+      const q = new URLSearchParams();
+      Object.keys(params || {}).forEach(k => { if (params[k]) q.set(k, params[k]); });
+      return (await this._json('/api/archive?' + q.toString(), 'GET')).articles;
+    },
+    async copyArticle(id) { return (await this._json('/api/articles/' + id + '/copy', 'POST', {})).article; },
+    async listRevisions(id) { return (await this._json('/api/articles/' + id + '/revisions', 'GET')).revisions; },
+    async getRevision(id, rid) { return (await this._json('/api/articles/' + id + '/revisions/' + rid, 'GET')).revision; },
+    async restoreRevision(id, rid) { return (await this._json('/api/articles/' + id + '/revisions/' + rid + '/restore', 'POST', {})).article; },
+
+    /* v2.0 — 표준 아이콘·역할·템플릿·수신함 */
+    async icons() { return this._json('/api/icons', 'GET'); },
+    async saveIcon(data) { return (await this._json('/api/icons', 'POST', data)).icon; },
+    async deleteIcon(key) { return this._json('/api/icons/' + key, 'DELETE'); },
+    async listRoles() { return this._json('/api/roles', 'GET'); },
+    async listTemplates() { return (await this._json('/api/templates', 'GET')).templates; },
+    async saveTemplate(data) { return (await this._json('/api/templates' + (data.id ? '/' + data.id : ''), data.id ? 'PUT' : 'POST', data)).template; },
+    async deleteTemplate(id) { return this._json('/api/templates/' + id, 'DELETE'); },
+    async inboxList() { return this._json('/api/inbox', 'GET'); },
+    async addInbox(data) { return (await this._json('/api/inbox', 'POST', data)).item; },
+    async updateInbox(id, patch) { return (await this._json('/api/inbox/' + id, 'PATCH', patch)).item; },
+    async deleteInbox(id) { return this._json('/api/inbox/' + id, 'DELETE'); },
+    async inboxToArticle(id) { return this._json('/api/inbox/' + id + '/article', 'POST', {}); },
+    async fetchInbox() { return this._json('/api/inbox/fetch', 'POST', {}); },
+    async cacheSync() { return this._json('/api/cache/sync', 'POST', {}); },
+    async ubcStatus() { return this._json('/api/ubc/status', 'GET'); },
+    async ubcSave(date, news) { return this._json('/api/ubc/save', 'POST', { date, news }); },
+    async ubcFinalize(date, news, on) { return this._json('/api/ubc/finalize', 'POST', { date, news, on }); },
+    async ubcExport(date, news, format) { return this._json('/api/ubc/export', 'POST', { date, news, format }); },
+    async hookPushLivecg(date, news) { return this._json('/api/hooks/livecg/push', 'POST', { date, news }); },
 
     /* 뉴스 프로그램 */
     async listPrograms() { return (await this._json('/api/programs', 'GET')).programs; },
@@ -123,6 +154,16 @@
     async setCueMarks(date, news, itemId, patch) {
       return (await this._json(`/api/cuesheets/${date}/${news}/items/${itemId}/marks`, 'POST', patch)).cuesheet;
     },
+    async setCueIcons(date, news, itemId, icons) {
+      return (await this._json(`/api/cuesheets/${date}/${news}/items/${itemId}/icons`, 'POST', { icons })).cuesheet;
+    },
+    async setCueFlags(date, news, itemId, patch) {
+      return (await this._json(`/api/cuesheets/${date}/${news}/items/${itemId}/flags`, 'POST', patch)).cuesheet;
+    },
+    async snapshotCue(date, news) { return this._json(`/api/cuesheets/${date}/${news}/snapshot`, 'POST', {}); },
+    async listSnapshots() { return (await this._json('/api/snapshots', 'GET')).snapshots; },
+    async viewerState(date, news) { return this._json(`/api/viewer?date=${encodeURIComponent(date || '')}&news=${encodeURIComponent(news || '')}`, 'GET'); },
+    async viewerCheck(body) { return this._json('/api/viewer/check', 'POST', body); },
     async cuePresets() { return this._json('/api/cue-presets', 'GET'); },
     async confirmCue(date, news) { return (await this._json(`/api/cuesheets/${date}/${news}/confirm`, 'POST', {})).cuesheet; },
     async unlockCue(date, news) { return (await this._json(`/api/cuesheets/${date}/${news}/unlock`, 'POST', {})).cuesheet; },
@@ -407,7 +448,7 @@
         const d = db();
         const extra = opts.statusExtra ? (opts.statusExtra(d) || {}) : {};
         return {
-          app: 'NewsDesk', version: opts.version || '1.2.2', mode: api.mode, first_run: false,
+          app: 'NewsDesk', version: opts.version || '2.0.0', mode: api.mode, first_run: false,
           server: { host: '0.0.0.0', port: 0, lan: { local_url: location.href, lan_urls: [], primary_lan_url: null } },
           settings: d.settings, drive: d.settings.drive, sync: { last_sync: null },
           stats: { articles: d.articles.length, cuesheets: d.cuesheets.length, notices: d.notices.length, users: d.users.length },
@@ -874,7 +915,7 @@
         mustAdmin(); const d = db();
         if (!/^\d{4}$/.test(data.pin || '')) throw new ApiError('PIN은 4자리입니다.', 422);
         if (d.users.some(u => u.name === data.name)) throw new ApiError('이미 있는 이름입니다.', 409);
-        const role = data.role === 'admin' ? 'admin' : 'reporter';
+        const role = ['admin', 'desk', 'reporter', 'editor', 'anchor', 'viewer'].includes(data.role) ? data.role : 'reporter';
         const u = { id: uid('u_'), name: data.name, role, active: true,
                     created_at: nowISO(), ...(await PIN.fields(String(data.pin))) };
         d.users.push(u); save(d); return { ...u, pin: undefined, pin_hash: undefined, pin_salt: undefined };
@@ -884,7 +925,7 @@
         if (!u) throw new ApiError('사용자를 찾을 수 없습니다.', 404);
         if (patch.pin) Object.assign(u, await PIN.fields(String(patch.pin)));
         if (patch.active !== undefined) u.active = !!patch.active;
-        if (patch.role === 'admin' || patch.role === 'reporter') u.role = patch.role;
+        if (['admin', 'desk', 'reporter', 'editor', 'anchor', 'viewer'].includes(patch.role)) u.role = patch.role;
         save(d); return { ...u, pin: undefined, pin_hash: undefined, pin_salt: undefined };
       },
       async deleteUser(id) { mustAdmin(); const d = db(); d.users = d.users.filter(x => x.id !== id); save(d); },
@@ -901,12 +942,87 @@
       async driveConnect() { throw new ApiError('데모 모드에서는 구글 연결을 쓸 수 없습니다. PC 서버에서 연결하세요.', 400); },
       async driveSync() { throw new ApiError('데모 모드에서는 동기화할 드라이브가 없습니다.', 400); },
       async driveDisconnect() { throw new ApiError('데모 모드입니다.', 400); },
-      async checkUpdate() { return { current: opts.version || '1.2.2', latest: opts.version || '1.2.2', update_available: false, demo: true }; },
+      async checkUpdate() { return { current: opts.version || '2.0.0', latest: opts.version || '2.0.0', update_available: false, demo: true }; },
       async applyUpdate() { throw new ApiError('데모 모드에서는 업데이트할 수 없습니다.', 400); },
       async startupState() { return { supported: false, enabled: false, command: '' }; },
       async setStartup() { throw new ApiError('서버로 실행할 때만 설정할 수 있습니다.', 400); },
       async shutdownServer() { throw new ApiError('서버로 실행할 때만 종료할 수 있습니다.', 400); },
       async openAppWindow() { throw new ApiError('PC 실행기로 켜야 창을 열 수 있습니다.', 400); },
+      /* v2.0 로컬(데모·클라우드) 스텁 */
+      async archiveSearch(params) {
+        const all = await api.listArticles({ q: (params || {}).q || '' });
+        return all.filter(a => (!params || !params.date_from || (a.air_date || '') >= params.date_from)
+          && (!params || !params.date_to || (a.air_date || '') <= params.date_to));
+      },
+      async copyArticle(id) {
+        const a = await api.getArticle(id);
+        return api.createArticle({ title: a.title, type: a.type, air_date: today(), clip_id: a.clip_id || '',
+          keywords: a.keywords || [], anchor: a.anchor || '', body: a.body || '', subtitles: a.subtitles || [],
+          memo: a.memo || '', outputs: a.outputs || {} });
+      },
+      async listRevisions() { return []; },
+      async getRevision() { throw new ApiError('이력이 없습니다.', 404); },
+      async restoreRevision() { throw new ApiError('되돌릴 이력이 없습니다.', 400); },
+      async icons() {
+        const d = db(); const custom = d.customIcons || [];
+        if (window.NDIcons) {
+          const builtin = NDIcons.icons.map(i => ({ ...i, custom: false, svg: NDIcons.badgeSvg(i, { size: 38 }) }));
+          return { groups: NDIcons.groups, icons: builtin.concat(custom) };
+        }
+        return { groups: [], icons: custom };
+      },
+      async saveIcon(data) { mustAdmin(); const d = db(); d.customIcons = d.customIcons || [];
+        const g = window.NDIcons ? NDIcons.groupByKey[data.group] : { color: '#2563eb', name: '' };
+        const row = { ...data, custom: true, group_name: g.name, color: data.color || g.color,
+          created_at: nowISO(), updated_by: (d.session || {}).name || '관리자' };
+        d.customIcons = d.customIcons.filter(x => x.key !== row.key).concat([row]); save(d); return row; },
+      async deleteIcon(key) { mustAdmin(); const d = db(); d.customIcons = (d.customIcons || []).filter(x => x.key !== key); save(d); },
+      async listRoles() { return { roles: [
+        { key: 'admin', label: '관리자', desc: '모든 권한' }, { key: 'desk', label: '데스크', desc: '기사 승인·큐시트 편성·송출 확정' },
+        { key: 'reporter', label: '기자', desc: '기사 작성·송고' }, { key: 'editor', label: '편집/송출', desc: '큐시트 PDF·XML 내보내기' },
+        { key: 'anchor', label: '앵커/PD', desc: '기사·큐시트 열람' }, { key: 'viewer', label: '보기 전용', desc: '큐시트·기사 읽기' } ] }; },
+      async listTemplates() { const d = db(); if (!d.templates) d.templates = [
+        { id: 'tpl_report', name: '리포트', category: '기사', type: '리포트', title: '', anchor: '', body: '', subtitles: [], keywords: [], note: '앵커 멘트 → 현장 VCR → 마무리' },
+        { id: 'tpl_brief', name: '단신', category: '기사', type: '단신', title: '', anchor: '', body: '', subtitles: [], keywords: [], note: '35초 이내 · 자막 1줄' },
+        { id: 'tpl_weather', name: '날씨', category: '기사', type: '단신', title: '내일의 날씨', anchor: '', body: '', subtitles: ['내일 날씨'], keywords: ['날씨'], note: '' } ]; save(d); return d.templates; },
+      async saveTemplate(data) { mustAdmin(); const d = db(); d.templates = d.templates || [];
+        const tpl = { ...data, id: data.id || uid('tpl_'), updated_at: nowISO() };
+        const i = d.templates.findIndex(x => x.id === tpl.id); if (i >= 0) d.templates[i] = tpl; else d.templates.push(tpl); save(d); return tpl; },
+      async deleteTemplate(id) { mustAdmin(); const d = db(); d.templates = (d.templates || []).filter(x => x.id !== id); save(d); },
+      async inboxList() { const d = db(); return { inbox: d.inbox || [], imap: { enabled: false, host_set: false, user_set: false, password_env: false } }; },
+      async addInbox(data) { const d = db(); d.inbox = d.inbox || [];
+        const item = { id: uid('in_'), source: data.source || '수동', sender: data.sender || '', title: data.title || '', body: data.body || '', link: data.link || '', received_at: nowISO(), status: '새글', article_id: '', created_at: nowISO(), created_by: (d.session || {}).name || '' };
+        d.inbox.unshift(item); save(d); return item; },
+      async updateInbox(id, patch) { const d = db(); const it = (d.inbox || []).find(x => x.id === id); if (!it) throw new ApiError('수신함 항목을 찾을 수 없습니다.', 404); Object.assign(it, patch); save(d); return it; },
+      async deleteInbox(id) { const d = db(); d.inbox = (d.inbox || []).filter(x => x.id !== id); save(d); },
+      async inboxToArticle(id) { const d = db(); const it = (d.inbox || []).find(x => x.id === id); if (!it) throw new ApiError('수신함 항목을 찾을 수 없습니다.', 404);
+        const a = await api.createArticle({ title: it.title, type: '리포트', anchor: '', body: it.body, keywords: [it.source || '보도자료'], air_date: today() });
+        it.status = '기사화'; it.article_id = a.id; save(d); return { inbox: it, article: a }; },
+      async fetchInbox() { throw new ApiError('데모에서는 메일함을 읽을 수 없습니다.', 400); },
+      async cacheSync() { return { ok: true, docs: 0 }; },
+      async setCueIcons(date, news, itemId, iconsList) { const cue = await api.getCuesheet(date, news); const it = ((cue || {}).items || []).find(x => x.id === itemId); if (it) { it.icons = iconsList; it.icon_badges = iconsList; } return cue; },
+      async setCueFlags(date, news, itemId, patch) { const cue = await api.getCuesheet(date, news); const it = ((cue || {}).items || []).find(x => x.id === itemId); if (it) Object.assign(it, patch); return cue; },
+      async snapshotCue() { return { ok: true, name: 'demo_snapshot' }; },
+      async listSnapshots() { return []; },
+      async viewerState(date, news) {
+        const d = db(); const cue = (await api.getCuesheet(date, news)) || { date, news_id: news, items: [] };
+        return { date, news_id: news, checks_rev: 1, checks: (d.viewerChecks || {})[date + '_' + news] || {}, cuesheet: cue,
+                 back_timing: cue.back_timing || { diff_sec: null, diff_text: '—', target_end: '', state: 'none', float_count: cue.float_count || 0, break_count: cue.break_count || 0 }, server_time: nowISO() };
+      },
+      async viewerCheck(body) {
+        const d = db(); const key = (body.date || today()) + '_' + (body.news || '');
+        d.viewerChecks = d.viewerChecks || {}; d.viewerChecks[key] = d.viewerChecks[key] || {};
+        const cur = d.viewerChecks[key][body.item_id] || {};
+        if ('checked' in body) cur.checked = !!body.checked;
+        if ('memo' in body) cur.memo = String(body.memo || '').slice(0, 80);
+        d.viewerChecks[key][body.item_id] = cur; save(d);
+        return { ok: true, item_id: body.item_id, check: cur, checks_rev: 2 };
+      },
+      async ubcStatus() { return { connected: true, mode: 'mock', oracle: { configured: false, message: '데모에서는 모의 DB만 씁니다.' }, paths: {}, mock: { cues: 0, finalized: 0, events: [] } }; },
+      async ubcSave(date) { return { ok: true, cue_no: date.replace(/-/g, '/') + '00001' }; },
+      async ubcFinalize(date, news, on) { return { ok: true, finalized: !!on, cue_no: date.replace(/-/g, '/') + '00001' }; },
+      async ubcExport() { return { ok: true, dir: 'demo', files: [] }; },
+      async hookPushLivecg() { throw new ApiError('LiveCG Studio 연동은 사내 서버에서만 보낼 수 있습니다.', 400); },
     };
     return api;
   }

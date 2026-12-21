@@ -102,6 +102,14 @@
     try { return await API.getBranding(); } catch (e) { return null; }
   }
 
+  function iconAbbr(key) {
+    if (window.NDIcons) {
+      const row = NDIcons.byKey[key];
+      if (row && row.abbr) return row.abbr;
+    }
+    return String(key || '').toUpperCase();
+  }
+
   function headHtml(s, page, pages) {
     const st = s.staff || {};
     const air = airRange(s.air_time);
@@ -110,12 +118,16 @@
     const headline = String(s.title || '').trim();
     const staff = [['MC', st.anchor], ['TD', st.td], ['PD', st.pd]]
       .map(([k, v]) => `<span class="who"><b>${k}:</b>${esc(v || '—')}</span>`).join('');
+    const bt = s.back_timing || {};
+    const btLine = bt.target_end ? `<div class="cs-bt">BACK-TIMING 목표 종료 ${esc(bt.target_end)} · ${esc(bt.diff_text || '—')} · FLOAT ${bt.float_count || 0} · BREAK ${bt.break_count || 0}</div>` : '';
     return `
       <div class="cs-head">
         <div class="cs-titlebar">
+          <div class="cs-brand"><img src="assets/ubc_logo.png" alt="UBC"><span class="cs-ubc">UBC 울산방송</span><span class="cs-sys">통합 보도정보시스템</span></div>
           <h1 class="cs-title">${esc(title)}</h1>
           <div class="cs-staff">${staff}</div>
           ${headline && headline !== title ? `<div class="cs-headline">${esc(headline)}</div>` : ''}
+          ${btLine}
         </div>
         <div class="cs-sign">
           <table>
@@ -131,10 +143,14 @@
       </div>`;
   }
 
+  const PRINT_ANCHOR_IMG = { male: 'assets/icons/anchor_m.png', female: 'assets/icons/anchor_f.png', both: 'assets/icons/anchor_2s.png' };
+  const PRINT_BADGE_IMG = { am: 'assets/icons/anchor_m.png', af: 'assets/icons/anchor_f.png', '2s': 'assets/icons/anchor_2s.png' };
+
   function videoCell(it) {
     const out = [];
     const anchor = it.video_anchor || '';
-    if (anchor && ANCHOR_SVG[anchor]) out.push(ANCHOR_SVG[anchor]);
+    if (anchor && PRINT_ANCHOR_IMG[anchor]) out.push(`<img class="panchor" src="${PRINT_ANCHOR_IMG[anchor]}" alt="${esc(anchor)}">`);
+    else if (anchor && ANCHOR_SVG[anchor]) out.push(ANCHOR_SVG[anchor]);
     const vcr = it.video_vcr !== undefined ? it.video_vcr : /vcr/.test(String(it.read || ''));
     if (vcr) out.push('<span class="vcr">VCR</span>' + (anchor ? '' : KAN));
     return out.join('');
@@ -148,12 +164,16 @@
   }
 
   function rowHtml(it) {
-    const cls = [it.status === 'SKIP' ? 'skip' : '', it.status === 'ON AIR' ? 'onair' : ''].join(' ');
+    const cls = [it.status === 'SKIP' ? 'skip' : '', it.status === 'ON AIR' ? 'onair' : '',
+                 it.float ? 'float' : '', it.break ? 'break' : ''].join(' ');
+    const badges = (it.icon_badges || []).filter(k => k !== 'float').map(k => PRINT_BADGE_IMG[k]
+      ? `<img class="pbi" src="${PRINT_BADGE_IMG[k]}" alt="${esc(iconAbbr(k))}">`
+      : `<span class="pb">${esc(iconAbbr(k))}</span>`).join('');
     return `<tr class="${cls}">
       <td class="c no">${String(it.order).padStart(2, '0')}</td>
       <td class="c mono">${esc(it.duration_text || mmss(it.duration_sec))}</td>
       <td class="c mono">${esc(mmss((it.start_offset || 0) + (it.duration_sec || 0)))}</td>
-      <td class="t title">${it.breaking ? '<b class="brk">속보</b> ' : ''}${esc(it.title || '')}</td>
+      <td class="t title">${it.breaking ? '<b class="brk">속보</b> ' : ''}${it.float ? '<b class="brk">FLOAT</b> ' : ''}${it.break ? '<b class="brk brk-b">BREAK</b> ' : ''}${badges}${esc(it.title || '')}</td>
       <td class="c vid">${videoCell(it)}</td>
       <td class="c aud">${audioCell(it)}</td>
       <td class="c wr">${esc(it.author || '')}</td>
@@ -210,9 +230,10 @@
     const sum = $('#psum');
     if (sum) {
       const target = s.target_sec || 0;
-      const diff = target ? target - s.total_duration_sec : null;
+      const usedSec = (s.used_duration_sec !== undefined ? s.used_duration_sec : s.total_duration_sec) || 0;
+      const diff = target ? usedSec - target : null;
       sum.textContent = `총 소요 ${mmss(s.total_duration_sec)} · 실방송 ${mmss(s.used_duration_sec)}`
-        + (target ? ` · 목표 ${mmss(target)} (${diff < 0 ? '초과 -' : '여유 +'}${mmss(Math.abs(diff))})` : '')
+        + (target ? ` · 목표 ${mmss(target)} (${diff > 0 ? '오버 +' : diff < 0 ? '언더 -' : '정상 ±'}${mmss(Math.abs(diff))})` : '')
         + ` · ${items.length}건 · ${chunks.length}장`;
     }
     fitScreen();

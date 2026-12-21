@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0F172A">
+<title>UBC 울산방송 — 생방송 큐시트 뷰어</title>
+<link rel="icon" href="assets/ubc_favicon.png" sizes="any">
+<link rel="stylesheet" href="viewer.css">
+</head>
+<body class="viewer">
+
+<!-- 로그인(이 브라우저에 아직 로그인이 없을 때만) -->
+<section id="v-login" class="vlogin hidden">
+  <form id="v-login-form" class="vlogin-card" autocomplete="off">
+    <div class="vbrand">
+      <img class="vtile" src="assets/ubc_logo.png" alt="UBC 울산방송">
+      <div>
+        <h1>UBC 울산방송</h1>
+        <p>생방송 큐시트 뷰어 · 태블릿</p>
+      </div>
+    </div>
+    <label class="vfield"><span>이름</span><select id="v-user"></select></label>
+    <label class="vfield"><span>PIN (4자리)</span><input id="v-pin" type="password" inputmode="numeric" maxlength="4" placeholder="••••"></label>
+    <button type="submit" class="vbtn primary block" id="v-login-btn">뷰어 입장</button>
+    <p id="v-login-err" class="verr"></p>
+    <p class="vhint">데스크가 계정(이름 + PIN)을 만들어 두면 앵커·PD·TD·기자 누구나 이 화면으로 들어올 수 있습니다. 화면 오른쪽 위에서 다크/라이트를 바꾸고, 행을 누르면 완료 체크, 길게 누르면 메모를 남깁니다.</p>
+    <a class="vback" href="index.html">← PC·모바일 통합 화면으로</a>
+  </form>
+</section>
+
+<!-- 뷰어 본체 -->
+<div id="v-app" class="v-app hidden">
+  <header class="topbar">
+    <div class="brand">
+      <img class="logo" src="assets/ubc_logo.png" alt="UBC">
+      <span class="bname">UBC 울산방송<span class="bsub">생방송 큐시트 뷰어</span></span>
+      <span class="ver" id="v-meta" role="button" tabindex="0" title="날짜·프로그램 바꾸기">불러오는 중…</span>
+    </div>
+    <div class="top-right">
+      <span class="vchip onair" id="v-chip-air">● ON AIR</span>
+      <span class="vchip amber" id="v-chip-bt">BACK-TIMING —</span>
+      <button type="button" class="vchip green" id="v-chip-wake">화면 켜짐 유지</button>
+      <span class="vchip green" id="v-chip-live">자동 반영</span>
+      <button type="button" class="vchip toggle" id="v-chip-theme">◐ 다크 / 라이트</button>
+      <span class="vchip" id="v-chip-role">읽기 전용</span>
+    </div>
+  </header>
+  <div id="v-picker" class="v-picker hidden">
+    <label>날짜 <input type="date" id="v-date"></label>
+    <label>뉴스 <select id="v-news"></select></label>
+    <button type="button" class="vbtn small" id="v-refresh-now">지금 새로고침</button>
+  </div>
+
+  <div class="btheader" id="v-bt">
+    <span class="lbl">BACK-TIMING</span>
+    <span class="val" id="v-bt-val">—</span>
+    <span class="meta" id="v-bt-meta">목표 종료 시각을 기다리는 중…</span>
+    <span class="spacer"></span>
+    <span class="meta" id="v-bt-prog" style="text-align:right">진행 —</span>
+    <div class="prog"><i id="v-prog" style="width:0%"></i></div>
+  </div>
+
+  <main class="vmain">
+    <section class="list">
+      <div class="lhead"><span>NO</span><span>소요</span><span>제목 · 아이콘 배지</span><span>아이콘</span><span>✓</span></div>
+      <div id="v-list" class="vlist"></div>
+      <p id="v-empty" class="vempty hidden">이 방송의 큐시트가 아직 비어 있습니다. 데스크가 편성하면 자동으로 나타납니다.</p>
+    </section>
+
+    <aside class="side" id="v-side">
+      <div class="scard now" id="v-now">
+        <div class="slabel" id="v-now-label">● NOW ON AIR</div>
+        <h3 id="v-now-title">—</h3>
+        <div class="bdrow" id="v-now-badges"></div>
+        <div class="memo" id="v-now-memo">—</div>
+      </div>
+      <div class="scard">
+        <div class="slabel" id="v-next-label">NEXT</div>
+        <h3 class="nx" id="v-next-title">—</h3>
+        <div class="bdrow" id="v-next-badges"></div>
+      </div>
+      <div class="scard">
+        <div class="slabel">진행 · 메모</div>
+        <div class="vhint" style="margin-top:4px"><b>터치·펜으로 완료 체크(✓)</b> — 체크는 계정 이름·시각과 함께 저장됩니다. 행을 길게 누르면 <b>짧은 메모(80자)</b>를 남기고 되돌릴 수 있습니다.</div>
+        <div class="keys"><span>완료 체크</span><span>길게 눌러 메모</span><span>되돌리기</span><span>다음 행으로</span></div>
+      </div>
+      <div class="scard">
+        <div class="slabel">운영 상태</div>
+        <div class="vhint" id="v-status-hint" style="margin-top:4px">· 데스크 편성 변경 <b>3초 자동 반영</b><br>· 화면 꺼짐 방지 <b>Wake Lock</b><br>· 다크/라이트 고대비 전환<br>· 종이 인쇄본 · <b>10분 전 자동 스냅샷</b>과 병행</div>
+      </div>
+    </aside>
+  </main>
+
+  <div id="v-memo-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="v-memo-head">
+    <div class="modal-card">
+      <div class="slabel" id="v-memo-head">짧은 메모</div>
+      <input id="v-memo-input" maxlength="80" placeholder="예: 현장 LTE 연결 확인, 자막 2건 송출">
+      <div class="modal-btns">
+        <button type="button" class="vbtn primary" id="v-memo-save">저장</button>
+        <button type="button" class="vbtn" id="v-memo-clear">지우기</button>
+        <button type="button" class="vbtn ghost" id="v-memo-cancel">취소</button>
+      </div>
+    </div>
+  </div>
+  <div id="v-toast" class="vtoast hidden"></div>
+</div>
+
+<script src="icons_palette.js"></script>
+<script src="cloud.js"></script>
+<script src="sync.js"></script>
+<script src="viewer.js"></script>
+</body>
+</html>

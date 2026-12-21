@@ -1,11 +1,26 @@
-# 뉴스 데스크 (Auto-News)
+# UBC 통합 보도정보시스템 v2.0 (Auto-News · UBC-CueSheet 통합)
 
-방송 뉴스 제작을 위한 **기사 작성 · 뉴스별 큐시트(런다운) · 프롬프터 · 송출 리스트** 프로그램입니다.
+방송 뉴스 제작을 위한 **기사 작성 · 뉴스별 큐시트(런다운) · 프롬프터 · 송출 리스트**를 하나의 서버·화면으로 합친
+**UBC 울산방송 통합 보도정보시스템 v2.0**입니다(기존 `Auto-News` 저장소를 v2.0으로 업그레이드).
 인터넷이 되는 PC **1대**를 사내망 중계 서버로 세우고, 나머지 PC·태블릿·폰은 브라우저로 접속해 씁니다.
-기사·큐시트·공지는 **구글 드라이브** 또는 **Supabase 클라우드 DB**와 양방향 동기화됩니다(설정에서 선택).
+기사·큐시트·공지는 **Supabase 클라우드 DB(메인)** 또는 **구글 드라이브**와 양방향 동기화되고,
+전산실 중계서버에는 **로컬 SQLite 캐시**(기본 12초 주기, 5~300초 설정)를 두어 오프라인에서도 그대로 동작합니다.
 
-> **밖에서 쓰는 기자 20명** — Supabase 클라우드 DB를 쓰면 기자가 폰·노트북·GitHub Pages 웹에서
-> **구글 로그인 없이 `이름 + PIN`** 만으로 기사를 쓰고, 공지를 올리고, 큐시트를 볼 수 있습니다(v1.1.0).
+> **v2.0 통합 1단계 — 새 기능**
+> · **UBC 울산방송 로고** — 로그인 · 상단 내비게이션 · 태블릿 생방송 뷰어(`/viewer`) · 인쇄/PDF 헤더에 적용.
+> · **역할/세부 권한(RBAC) 6종** — 관리자 · 데스크 · 기자 · 편집/송출 · 앵커/PD · 보기 전용(이름 + 4자리 PIN).
+> · **큐시트 표준 아이콘 팔레트 5그룹 30종** — 이모지 대신 내장 SVG 컬러 배지 + 흑백 인쇄 변형 + 한 행 다중 배지.
+>   `SNG/OB` · `LTE/5G` · `DRONE` · `TEL` · `ZOOM` · `CAM/ST` 포함. 설정에서 **커스텀 아이콘(SVG/PNG)** 추가(`data/icons.json`).
+>   **남앵커(A-M) · 여앵커(A-F) · 투샷(2S)** 은 보도국 캐릭터 이미지(`assets/icons/anchor_*.png`) 배지로 표시합니다.
+> · **UBC-CueSheet 송출 어댑터** — 기존 CUD_VIDEO/AUDIO 번호(01~25 유지 + 신규 26~37), MaxNine `EXT3~5` · 소니 `<comment>` 태그,
+>   모의 DB 저장 · 방송완료 확정 · XML 내보내기(기본 모의 DB, Oracle 은 환경변수 `UBC_ORACLE_*` 로만 연결).
+> · **생방송 안전장치 3종** — ① 원고 수정 이력 & 1클릭 되돌리기 ② 실시간 **BACK-TIMING**(오버/언더, FLOAT 보류·BREAK 행) ③ 방송 10분 전 자동 + 수동 **비상 스냅샷**(A4 인쇄 HTML/JSON).
+> · **스토리 중심 멀티 출력** — 기사 편집의 `TV 원고` · `자막/수퍼` · `유튜브 쇼츠(Shortmaker)` · `홈페이지` · `SNS` 탭,
+>   **LiveCG Studio JSON 훅**(`/api/hooks/livecg`, 설정 주소 기반 · 기본 비활성, `/api/hooks/shorts`),
+>   **보도자료/와이어 수신함**(기사 초안 전환 · 선택 IMAP 읽기 전용), **단골 템플릿 · 아카이브 검색**.
+> · **태블릿 생방송 큐시트 뷰어 `/viewer`** — 다크 고대비(라이트 전환), `ON AIR` 행 강조, BACK-TIMING ±초, 큰 배지,
+>   Wake Lock, 터치/펜 완료 체크·짧은 메모, 3초 자동 새로고침.
+> · 환경변수 예시는 `.env.example` (실제 IP·DB 비밀번호·Oracle 계정은 공개 저장소에 넣지 않습니다).
 
 > **외부 의존성 0** — CDN·외부 폰트·외부 JS 라이브러리를 쓰지 않습니다. 인터넷이 막힌 사내망에서도 그대로 동작합니다.
 
@@ -333,6 +348,8 @@ python3 tests/test_api.py        # 실제 서버 API 통합 + Supabase 연동 (1
 python3 tests/test_launcher.py   # 실행기·전용 창·서버 종료 (14개)
 python3 tests/test_v120.py       # v1.2.0 회귀 — 자막·잠금·데스킹·기획·소니 XML (25개)
 python3 tests/test_v122.py       # v1.2.2 — 큐시트 인쇄 양식 VIDEO/AUDIO/P/S (15개)
+python3 tests/test_v200.py       # v2.0 — 통합 아이콘·BACK-TIMING·이력·스냅샷·RBAC·UBC 어댑터·뷰어·훅 (19개)
+python3 tests/make_v2_shots.py   # 실제 서버 + Playwright 화면 캡처(/workspace/downloads/ubc_news_v2_*.png)
 python3 tests/e2e_playwright.py  # 폰 390×844 / PC 1440×900 화면 30단계 (Playwright)
 python3 tests/e2e_cloud.py       # Supabase 클라우드 모드 13단계 (모의 PostgREST + Playwright)
 ```
@@ -346,13 +363,13 @@ Playwright 실행에는 브라우저 라이브러리가 필요합니다(Linux �
 
 ```bash
 # 포터블 ZIP (파이썬 런타임 포함)
-python3 desktop/build_pc.py --version 1.2.2
+python3 desktop/build_pc.py --version 2.0.0
 
 # 개인용(로고 미리 적용) — 공개 배포물에는 절대 포함하지 않음
-python3 desktop/build_pc.py --version 1.2.2 --brand-logo path/to/logo.png --personal
+python3 desktop/build_pc.py --version 2.0.0 --brand-logo path/to/logo.png --personal
 
 # Windows 설치파일 (NSIS 필요)
-python3 desktop/build_setup.py --version 1.2.2
+python3 desktop/build_setup.py --version 2.0.0
 ```
 
 릴리즈 자산 이름 규칙: `NewsDesk_Portable_v<버전>.zip`, `NewsDesk_Setup_v<버전>.exe`

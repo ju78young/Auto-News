@@ -31,12 +31,15 @@ sys.path.insert(0, BASE_DIR)
 import auth          # noqa: E402
 import drive as drive_mod   # noqa: E402
 import exporters     # noqa: E402
+import icons as icons_mod   # noqa: E402
 import laninfo       # noqa: E402
+import local_cache as local_cache_mod   # noqa: E402
 import store as store_mod   # noqa: E402
 import supabase as supabase_mod   # noqa: E402
+import ubc_adapter   # noqa: E402
 import updater       # noqa: E402
 
-VERSION = "1.2.2"
+VERSION = "2.0.0"
 APP_NAME = "NewsDesk"
 KST = timezone(timedelta(hours=9))
 DATE_RX = r"\d{4}-\d{2}-\d{2}"
@@ -106,6 +109,8 @@ class App:
         self.port = port
         self.started_at = datetime.now(KST).isoformat(timespec="seconds")
         self.store = store_mod.Store(self.data_dir)
+        self.ubc = ubc_adapter.UbcAdapter(self.store)
+        self.local_cache = local_cache_mod.LocalCache(self.store)
         self.throttle = auth.LoginThrottle()
         self.demo = demo
         root_name = self.store.settings.get("drive", {}).get("folder_name") or "NewsDesk_Shared"
@@ -116,6 +121,7 @@ class App:
         self.store.on_change = self._on_store_change
         self._push_timer: threading.Timer | None = None
         self._sb_timer: threading.Timer | None = None
+        self._cache_timer: threading.Timer | None = None
         self._oauth_states: dict[str, float] = {}
         self._sync_guard = threading.Lock()
         self._update_cache: dict | None = None
@@ -125,8 +131,15 @@ class App:
         self.shutdown_requested = threading.Event()
         if demo:
             self.store.settings["demo_mode"] = True
+        try:
+            self.local_cache.sync()
+        except Exception as exc:  # pragma: no cover
+            log(f"[cache] 첫 캐시 실패: {exc!r}")
         self._start_auto_sync()
         self._start_supabase_loop()
+        self._start_cache_loop()
+        self._start_snapshot_loop()
+        self._start_hook_push_loop()
 
     # ------------------------------------------------------------ 종료·시작프로그램
     def attach_server(self, httpd) -> None:
@@ -175,7 +188,13 @@ class App:
         return "drive" if self.drive.connected else "local"
 
     def _on_store_change(self, key: str) -> None:
-        """파일이 바뀌면 잠시 뒤 클라우드로 올린다(연속 저장은 묶어서)."""
+        """파일이 바뀌면 잠시 뒤 클라우드로 올리고, 로컬 SQLite 캐시도 따라 맞춘다."""
+        if getattr(self, "local_cache", None) is not None:
+            if self._cache_timer:
+                self._cache_timer.cancel()
+            self._cache_timer = threading.Timer(1.2, self._sync_cache_safe)
+            self._cache_timer.daemon = True
+            self._cache_timer.start()
         mode = self.sync_mode()
         if mode == "supabase" and self.supabase.configured:
             if self._sb_timer:
@@ -218,6 +237,68 @@ class App:
             self._sync_guard.release()
 
     # ------------------------------------------------------------ Supabase
+    # ------------------------------------------------------------ 로컬 캐시·스냅샷 루프
+    def _sync_cache_safe(self) -> None:
+        try:
+            self.local_cache.sync()
+        except Exception as exc:  # pragma: no cover
+            log(f"[cache] 동기화 실패: {exc!r}")
+
+    def _start_cache_loop(self) -> None:
+        """전산실 중계서버 로컬 SQLite 캐시 — 12초 주기(5~300초 설정)."""
+        def loop():
+            while True:
+                time.sleep(self.local_cache.interval_sec)
+                if self.local_cache.enabled:
+                    self._sync_cache_safe()
+        threading.Thread(target=loop, daemon=True, name="newsdesk-cache").start()
+
+    def _start_snapshot_loop(self) -> None:
+        """방송 시작 10분 전 비상 스냅샷 자동 점검(20초마다)."""
+        def loop():
+            while True:
+                time.sleep(20)
+                try:
+                    self.store.check_auto_snapshots(docs_dir=self.docs_dir)
+                except Exception as exc:  # pragma: no cover
+                    log(f"[snapshot] 자동 스냅샷 점검 실패: {exc!r}")
+        threading.Thread(target=loop, daemon=True, name="newsdesk-snapshot").start()
+
+    def _start_hook_push_loop(self) -> None:
+        """LiveCG Studio 훅 URL 이 설정·활성화된 경우에만 5초마다 변경분을 가볍게 알린다."""
+        def loop():
+            while True:
+                time.sleep(5)
+                hooks = self.store.settings.get("hooks") or {}
+                if not (hooks.get("livecg_enabled") and hooks.get("livecg_url")):
+                    continue
+                try:
+                    self.push_livecg()
+                except Exception as exc:  # pragma: no cover
+                    log(f"[hooks] LiveCG 푸시 실패: {exc!r}")
+        threading.Thread(target=loop, daemon=True, name="newsdesk-hooks").start()
+
+    def push_livecg(self, date: str | None = None, news_id: str | None = None) -> dict:
+        """설정의 LiveCG Studio URL 로 현재 큐시트 자막 JSON 을 POST 한다(기본 비활성)."""
+        hooks = self.store.settings.get("hooks") or {}
+        url = str(hooks.get("livecg_url") or "").strip()
+        if not (hooks.get("livecg_enabled") and url):
+            raise ApiError(400, "hook_disabled", "LiveCG Studio 연동이 꺼져 있거나 URL 이 없습니다.")
+        if not re.match(r"^https?://", url):
+            raise ApiError(422, "bad_hook_url", "LiveCG Studio 주소는 http(s):// 로 시작해야 합니다.")
+        date = date or datetime.now(KST).strftime("%Y-%m-%d")
+        payload = self.store.hooks_livecg(date, news_id)
+        import urllib.request
+        req = urllib.request.Request(url, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                                     method="POST", headers={"Content-Type": "application/json; charset=utf-8"})
+        try:
+            with urllib.request.urlopen(req, timeout=6) as r:
+                ok = 200 <= getattr(r, "status", 200) < 300
+        except Exception as exc:
+            raise ApiError(502, "hook_failed", f"LiveCG Studio 로 보내지 못했습니다: {exc}")
+        return {"ok": bool(ok), "sent": len(payload.get("items") or []), "url": url,
+                "date": date, "news_id": payload.get("news_id", "")}
+
     def _start_supabase_loop(self) -> None:
         def loop():
             while True:
@@ -292,6 +373,8 @@ class App:
                          "last_result": sb_status.get("last_result"),
                          "auto_sync_sec": int((self.store.settings.get("supabase") or {}).get("auto_sync_sec") or 12)},
             "stats": self.store.db_stats(),
+            "cache": self.local_cache.status(),
+            "ubc": {"mode": self.ubc._cfg()["mode"], "connected": True},
             "update": ({"latest": self._update_cache.get("latest"),
                         "update_available": self._update_cache.get("update_available")}
                        if self._update_cache else None),
@@ -338,6 +421,28 @@ def need_admin(ctx: dict) -> dict:
     actor = need_auth(ctx)
     if actor.get("role") != "admin":
         raise ApiError(403, "forbidden", "데스크(관리자) 권한이 필요합니다.")
+    return actor
+
+
+def need_perm(ctx: dict, perm: str, message: str = "이 작업을 할 권한이 없습니다.") -> dict:
+    actor = need_auth(ctx)
+    if not store_mod.has_perm(actor, perm):
+        raise ApiError(403, "forbidden", message)
+    return actor
+
+
+def need_desk(ctx: dict) -> dict:
+    actor = need_auth(ctx)
+    if actor.get("role") not in ("admin", "desk"):
+        raise ApiError(403, "forbidden", "데스크(관리자) 권한이 필요합니다.")
+    return actor
+
+
+def need_export(ctx: dict) -> dict:
+    actor = need_auth(ctx)
+    if not (store_mod.has_perm(actor, "export") or store_mod.has_perm(actor, "ubc")
+            or store_mod.has_perm(actor, "ubc.export")):
+        raise ApiError(403, "forbidden", "송출 내보내기 권한이 없습니다.")
     return actor
 
 
@@ -481,6 +586,9 @@ class Handler(BaseHTTPRequestHandler):
     def _serve_static(self, path: str) -> None:
         if path in ("/", ""):
             path = "/index.html"
+        # v2.0 — 태블릿 생방송 큐시트 뷰어(/viewer)
+        if path in ("/viewer", "/viewer/"):
+            path = "/viewer.html"
         rel = path.lstrip("/")
         target = os.path.normpath(os.path.join(self.app.docs_dir, rel))
         if not target.startswith(self.app.docs_dir):
@@ -676,7 +784,8 @@ class Handler(BaseHTTPRequestHandler):
         q = ctx["query"]
         return {"articles": ctx["app"].store.list_articles(
             q=q.get("q", ""), author=q.get("author", ""), date=q.get("date", ""),
-            type_=q.get("type", ""), status=q.get("status", ""), actor=actor)}
+            type_=q.get("type", ""), status=q.get("status", ""), actor=actor,
+            date_from=q.get("date_from", ""), date_to=q.get("date_to", ""))}
 
     @route("POST", r"/api/articles")
     def api_article_create(self, ctx):
@@ -701,6 +810,36 @@ class Handler(BaseHTTPRequestHandler):
         ctx["app"].store.delete_article(ctx["params"]["id"], actor)
         return {"ok": True}
 
+    @route("POST", r"/api/articles/(?P<id>[A-Za-z0-9_\-]+)/copy")
+    def api_article_copy(self, ctx):
+        """아카이브에서 [복사해 새 기사] — 옛 기사 양식을 새 초안으로 가져온다."""
+        actor = need_perm(ctx, "article.create", "기사를 작성할 권한이 없습니다.")
+        return 201, {"article": ctx["app"].store.copy_article(ctx["params"]["id"], actor)}
+
+    @route("GET", r"/api/articles/(?P<id>[A-Za-z0-9_\-]+)/revisions")
+    def api_article_revisions(self, ctx):
+        actor = need_auth(ctx)
+        return {"revisions": ctx["app"].store.list_revisions(ctx["params"]["id"], actor)}
+
+    @route("GET", r"/api/articles/(?P<id>[A-Za-z0-9_\-]+)/revisions/(?P<rid>rev_[0-9]+)")
+    def api_article_revision_get(self, ctx):
+        need_auth(ctx)
+        return {"revision": ctx["app"].store.get_revision(ctx["params"]["id"], ctx["params"]["rid"])}
+
+    @route("POST", r"/api/articles/(?P<id>[A-Za-z0-9_\-]+)/revisions/(?P<rid>rev_[0-9]+)/restore")
+    def api_article_revision_restore(self, ctx):
+        actor = need_auth(ctx)
+        return {"article": ctx["app"].store.restore_revision(
+            ctx["params"]["id"], ctx["params"]["rid"], actor)}
+
+    @route("GET", r"/api/archive")
+    def api_archive(self, ctx):
+        actor = need_auth(ctx)
+        q = ctx["query"]
+        return {"articles": ctx["app"].store.archive_search(
+            q=q.get("q", ""), date_from=q.get("date_from", ""), date_to=q.get("date_to", ""),
+            type_=q.get("type", ""), limit=int(q.get("limit") or 50), actor=actor)}
+
     @route("POST", r"/api/articles/(?P<id>[A-Za-z0-9_\-]+)/submit")
     def api_article_submit(self, ctx):
         actor = need_auth(ctx)
@@ -708,7 +847,7 @@ class Handler(BaseHTTPRequestHandler):
 
     @route("POST", r"/api/articles/(?P<id>[A-Za-z0-9_\-]+)/review")
     def api_article_review(self, ctx):
-        actor = need_admin(ctx)
+        actor = need_perm(ctx, "article.review", "데스크(관리자) 권한이 필요합니다.")
         body = ctx["body"]
         return {"article": ctx["app"].store.review_article(
             ctx["params"]["id"], str(body.get("decision") or ""), str(body.get("note") or ""), actor)}
@@ -738,19 +877,19 @@ class Handler(BaseHTTPRequestHandler):
 
     @route("PUT", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")")
     def api_cue_save(self, ctx):
-        actor = need_admin(ctx)
+        actor = need_desk(ctx)
         return {"cuesheet": ctx["app"].store.save_cuesheet(
             ctx["params"]["date"], ctx["params"]["news"], ctx["body"], actor)}
 
     @route("DELETE", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")")
     def api_cue_delete(self, ctx):
-        actor = need_admin(ctx)
+        actor = need_desk(ctx)
         ctx["app"].store.delete_cuesheet(ctx["params"]["date"], ctx["params"]["news"], actor)
         return {"ok": True}
 
     @route("POST", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")/items")
     def api_cue_add(self, ctx):
-        actor = need_admin(ctx)
+        actor = need_desk(ctx)
         body = ctx["body"]
         return 201, {"cuesheet": ctx["app"].store.add_cue_item(
             ctx["params"]["date"], ctx["params"]["news"], str(body.get("article_id") or ""), actor,
@@ -758,42 +897,57 @@ class Handler(BaseHTTPRequestHandler):
 
     @route("DELETE", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")/items/(?P<item>[A-Za-z0-9_\-]+)")
     def api_cue_item_delete(self, ctx):
-        actor = need_admin(ctx)
+        actor = need_desk(ctx)
         return {"cuesheet": ctx["app"].store.remove_cue_item(
             ctx["params"]["date"], ctx["params"]["news"], ctx["params"]["item"], actor)}
 
     @route("POST", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")/items/(?P<item>[A-Za-z0-9_\-]+)/move")
     def api_cue_item_move(self, ctx):
-        actor = need_admin(ctx)
+        actor = need_desk(ctx)
         return {"cuesheet": ctx["app"].store.move_cue_item(
             ctx["params"]["date"], ctx["params"]["news"], ctx["params"]["item"],
             str(ctx["body"].get("direction") or "down"), actor)}
 
     @route("POST", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")/items/(?P<item>[A-Za-z0-9_\-]+)/status")
     def api_cue_item_status(self, ctx):
-        actor = need_admin(ctx)
+        actor = need_desk(ctx)
         return {"cuesheet": ctx["app"].store.set_item_status(
             ctx["params"]["date"], ctx["params"]["news"], ctx["params"]["item"],
             str(ctx["body"].get("status") or ""), actor)}
 
     @route("POST", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")/items/(?P<item>[A-Za-z0-9_\-]+)/breaking")
     def api_cue_item_breaking(self, ctx):
-        actor = need_admin(ctx)
+        actor = need_desk(ctx)
         return {"cuesheet": ctx["app"].store.toggle_item_breaking(
             ctx["params"]["date"], ctx["params"]["news"], ctx["params"]["item"], actor)}
 
     @route("POST", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")/items/(?P<item>[A-Za-z0-9_\-]+)/read")
     def api_cue_item_read(self, ctx):
-        actor = need_admin(ctx)
+        actor = need_desk(ctx)
         return {"cuesheet": ctx["app"].store.set_item_read(
             ctx["params"]["date"], ctx["params"]["news"], ctx["params"]["item"],
             str(ctx["body"].get("read") or ""), actor)}
 
     @route("POST", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")/items/(?P<item>[A-Za-z0-9_\-]+)/marks")
     def api_cue_item_marks(self, ctx):
-        """행 표시(VIDEO·AUDIO·P·S)를 한 번에 — 큐시트 인쇄 양식의 아이콘 줄."""
-        actor = need_admin(ctx)
+        """행 표시(VIDEO·AUDIO·P·S·표준 아이콘·FLOAT/BREAK)를 한 번에 — 큐시트 인쇄 양식의 아이콘 줄."""
+        actor = need_desk(ctx)
         return {"cuesheet": ctx["app"].store.set_item_marks(
+            ctx["params"]["date"], ctx["params"]["news"], ctx["params"]["item"],
+            ctx["body"] if isinstance(ctx["body"], dict) else {}, actor)}
+
+    @route("POST", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")/items/(?P<item>[A-Za-z0-9_\-]+)/icons")
+    def api_cue_item_icons(self, ctx):
+        actor = need_desk(ctx)
+        body = ctx["body"]
+        return {"cuesheet": ctx["app"].store.set_item_icons(
+            ctx["params"]["date"], ctx["params"]["news"], ctx["params"]["item"],
+            body.get("icons") if isinstance(body, dict) else [], actor)}
+
+    @route("POST", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")/items/(?P<item>[A-Za-z0-9_\-]+)/flags")
+    def api_cue_item_flags(self, ctx):
+        actor = need_desk(ctx)
+        return {"cuesheet": ctx["app"].store.set_item_flags(
             ctx["params"]["date"], ctx["params"]["news"], ctx["params"]["item"],
             ctx["body"] if isinstance(ctx["body"], dict) else {}, actor)}
 
@@ -804,17 +958,19 @@ class Handler(BaseHTTPRequestHandler):
                 "read": [{"value": k, "label": store_mod.READ_LABELS[k],
                           "short": store_mod.READ_SHORT[k]} for k in store_mod.READ_OPTIONS],
                 "audio": [{"value": k, "label": store_mod.AUDIO_LABELS[k],
-                           "text": store_mod.AUDIO_TEXT[k]} for k in store_mod.AUDIO_OPTIONS]}
+                           "text": store_mod.AUDIO_TEXT[k]} for k in store_mod.AUDIO_OPTIONS],
+                "role": store_mod.ROLES,
+                "icon_groups": icons_mod.GROUPS, "icon_count": len(icons_mod.ICONS)}
 
     @route("POST", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")/confirm")
     def api_cue_confirm(self, ctx):
-        actor = need_admin(ctx)
+        actor = need_desk(ctx)
         return {"cuesheet": ctx["app"].store.confirm_cuesheet(
             ctx["params"]["date"], ctx["params"]["news"], actor)}
 
     @route("POST", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")/unlock")
     def api_cue_unlock(self, ctx):
-        actor = need_admin(ctx)
+        actor = need_desk(ctx)
         return {"cuesheet": ctx["app"].store.unlock_cuesheet(
             ctx["params"]["date"], ctx["params"]["news"], actor)}
 
@@ -862,15 +1018,27 @@ class Handler(BaseHTTPRequestHandler):
 
     @route("POST", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")/complete")
     def api_cue_complete(self, ctx):
-        actor = need_admin(ctx)
+        actor = need_desk(ctx)
         return {"cuesheet": ctx["app"].store.complete_cuesheet(
             ctx["params"]["date"], ctx["params"]["news"], actor)}
 
     @route("POST", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")/complete-cancel")
     def api_cue_complete_cancel(self, ctx):
-        actor = need_admin(ctx)
+        actor = need_desk(ctx)
         return {"cuesheet": ctx["app"].store.cancel_complete_cuesheet(
             ctx["params"]["date"], ctx["params"]["news"], actor)}
+
+    @route("POST", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")/snapshot")
+    def api_cue_snapshot(self, ctx):
+        actor = need_desk(ctx)
+        return ctx["app"].store.create_snapshot(
+            ctx["params"]["date"], ctx["params"]["news"], actor, trigger="manual",
+            docs_dir=ctx["app"].docs_dir)
+
+    @route("GET", r"/api/snapshots")
+    def api_snapshots(self, ctx):
+        need_auth(ctx)
+        return {"snapshots": ctx["app"].store.list_snapshots()}
 
     # ------------------------------------------------------------ 기획 보드·취재 배차
     @route("GET", r"/api/planning/(?P<date>" + DATE_RX + r")")
@@ -904,19 +1072,19 @@ class Handler(BaseHTTPRequestHandler):
 
     @route("POST", r"/api/planning/(?P<date>" + DATE_RX + r")/dispatch")
     def api_plan_dispatch_add(self, ctx):
-        actor = need_admin(ctx)
+        actor = need_desk(ctx)
         return 201, {"plan": ctx["app"].store.add_dispatch(
             ctx["params"]["date"], ctx["body"], actor)}
 
     @route("PATCH", r"/api/planning/(?P<date>" + DATE_RX + r")/dispatch/(?P<item>[A-Za-z0-9_\-]+)")
     def api_plan_dispatch_update(self, ctx):
-        actor = need_admin(ctx)
+        actor = need_desk(ctx)
         return {"plan": ctx["app"].store.update_dispatch(
             ctx["params"]["date"], ctx["params"]["item"], ctx["body"], actor)}
 
     @route("DELETE", r"/api/planning/(?P<date>" + DATE_RX + r")/dispatch/(?P<item>[A-Za-z0-9_\-]+)")
     def api_plan_dispatch_delete(self, ctx):
-        actor = need_admin(ctx)
+        actor = need_desk(ctx)
         return {"plan": ctx["app"].store.delete_dispatch(
             ctx["params"]["date"], ctx["params"]["item"], actor)}
 
@@ -1092,6 +1260,215 @@ class Handler(BaseHTTPRequestHandler):
         app.supabase = supabase_mod.SupabaseClient.from_settings(app.store.settings)
         app.sb_sync = supabase_mod.SupabaseSync(app.store, app.supabase, logger=log)
         return {"ok": True}
+
+    # ------------------------------------------------------------ v2.0 표준 아이콘 · 역할
+    @route("GET", r"/api/icons")
+    def api_icons(self, ctx):
+        """5그룹 30종 표준 벡터 배지 + 설정에서 추가한 커스텀 아이콘."""
+        return ctx["app"].store.list_icons()
+
+    @route("POST", r"/api/icons")
+    def api_icon_save(self, ctx):
+        actor = need_admin(ctx)
+        return 201, {"icon": ctx["app"].store.save_custom_icon(ctx["body"], actor)}
+
+    @route("DELETE", r"/api/icons/(?P<key>[a-z0-9_]{2,24})")
+    def api_icon_delete(self, ctx):
+        actor = need_admin(ctx)
+        ctx["app"].store.delete_custom_icon(ctx["params"]["key"], actor)
+        return {"ok": True}
+
+    @route("GET", r"/api/roles")
+    def api_roles(self, ctx):
+        return {"roles": ctx["app"].store.roles_payload()}
+
+    # ------------------------------------------------------------ v2.0 태블릿 생방송 뷰어
+    def _viewer_news(self, q: dict) -> str:
+        news = str(q.get("news") or q.get("program") or "").strip()
+        progs = self.app.store.list_programs()
+        if any(p["id"] == news for p in progs):
+            return news
+        for p in progs:
+            if p.get("name") == news:
+                return p["id"]
+        return self.app.store.default_program_id()
+
+    @route("GET", r"/api/viewer")
+    def api_viewer(self, ctx):
+        need_auth(ctx)
+        q = ctx["query"]
+        date = q.get("date") or datetime.now(KST).strftime("%Y-%m-%d")
+        return self.app.store.viewer_state(date, self._viewer_news(q))
+
+    @route("POST", r"/api/viewer/check")
+    def api_viewer_check(self, ctx):
+        actor = need_auth(ctx)
+        body = ctx["body"]
+        date = str(body.get("date") or datetime.now(KST).strftime("%Y-%m-%d"))
+        news = self._viewer_news({"news": body.get("news") or ""})
+        item_id = str(body.get("item_id") or "")
+        patch = {k: body[k] for k in ("checked", "memo") if k in body}
+        if not patch:
+            raise ApiError(422, "validation_error", "checked 또는 memo 를 보내 주세요.")
+        return self.app.store.set_viewer_check(date, news, item_id, patch, actor)
+
+    # ------------------------------------------------------------ v2.0 확장 슬롯 JSON 훅
+    @route("GET", r"/api/hooks/livecg")
+    def api_hook_livecg(self, ctx):
+        q = ctx["query"]
+        date = q.get("date") or datetime.now(KST).strftime("%Y-%m-%d")
+        return self.app.store.hooks_livecg(date, self._viewer_news(q))
+
+    @route("POST", r"/api/hooks/livecg/ack")
+    def api_hook_livecg_ack(self, ctx):
+        actor = ctx.get("actor") or {"id": "livecg", "name": "LiveCG", "role": "viewer"}
+        return self.app.store.record_livecg_ack(ctx["body"], actor)
+
+    @route("POST", r"/api/hooks/livecg/push")
+    def api_hook_livecg_push(self, ctx):
+        need_perm(ctx, "hooks", "LiveCG 훅을 보낼 권한이 없습니다.")
+        body = ctx["body"]
+        date = str(body.get("date") or datetime.now(KST).strftime("%Y-%m-%d"))
+        news = self._viewer_news({"news": body.get("news") or ""})
+        return self.app.push_livecg(date, news)
+
+    @route("GET", r"/api/hooks/shorts")
+    def api_hook_shorts(self, ctx):
+        q = ctx["query"]
+        date = q.get("date") or datetime.now(KST).strftime("%Y-%m-%d")
+        return self.app.store.hooks_shorts(date, self._viewer_news(q))
+
+    # ------------------------------------------------------------ v2.0 보도자료·와이어 수신함
+    @route("GET", r"/api/inbox")
+    def api_inbox(self, ctx):
+        need_auth(ctx)
+        cfg = self.app.store.settings.get("inbox") or {}
+        return {"inbox": self.app.store.list_inbox(),
+                "imap": {"enabled": bool(cfg.get("imap_enabled")), "host_set": bool(cfg.get("imap_host")),
+                         "user_set": bool(cfg.get("imap_user")), "password_env": bool(os.environ.get("NEWSDESK_INBOX_PASSWORD"))}}
+
+    @route("POST", r"/api/inbox")
+    def api_inbox_add(self, ctx):
+        actor = need_perm(ctx, "inbox.add", "수신함에 넣을 권한이 없습니다.")
+        return 201, {"item": self.app.store.add_inbox(ctx["body"], actor)}
+
+    @route("PATCH", r"/api/inbox/(?P<id>[A-Za-z0-9_\-]+)")
+    def api_inbox_update(self, ctx):
+        actor = need_auth(ctx)
+        return {"item": self.app.store.update_inbox(ctx["params"]["id"], ctx["body"], actor)}
+
+    @route("DELETE", r"/api/inbox/(?P<id>[A-Za-z0-9_\-]+)")
+    def api_inbox_delete(self, ctx):
+        actor = need_auth(ctx)
+        self.app.store.delete_inbox(ctx["params"]["id"], actor)
+        return {"ok": True}
+
+    @route("POST", r"/api/inbox/(?P<id>[A-Za-z0-9_\-]+)/article")
+    def api_inbox_to_article(self, ctx):
+        actor = need_perm(ctx, "article.create", "기사를 작성할 권한이 없습니다.")
+        return 201, self.app.store.inbox_to_article(ctx["params"]["id"], actor)
+
+    @route("POST", r"/api/inbox/fetch")
+    def api_inbox_fetch(self, ctx):
+        actor = need_perm(ctx, "inbox.add", "수신함 권한이 없습니다.")
+        return self.app.store.fetch_inbox_imap(actor)
+
+    # ------------------------------------------------------------ v2.0 단골 템플릿 · 아카이브
+    @route("GET", r"/api/templates")
+    def api_templates(self, ctx):
+        need_auth(ctx)
+        return {"templates": self.app.store.list_templates()}
+
+    @route("POST", r"/api/templates")
+    def api_template_create(self, ctx):
+        actor = need_perm(ctx, "templates.manage", "템플릿 관리는 데스크만 할 수 있습니다.")
+        return 201, {"template": self.app.store.save_template(ctx["body"], actor)}
+
+    @route("PUT", r"/api/templates/(?P<id>[A-Za-z0-9_\-]+)")
+    def api_template_update(self, ctx):
+        actor = need_perm(ctx, "templates.manage", "템플릿 관리는 데스크만 할 수 있습니다.")
+        body = {**ctx["body"], "id": ctx["params"]["id"]}
+        return {"template": self.app.store.save_template(body, actor)}
+
+    @route("DELETE", r"/api/templates/(?P<id>[A-Za-z0-9_\-]+)")
+    def api_template_delete(self, ctx):
+        actor = need_perm(ctx, "templates.manage", "템플릿 관리는 데스크만 할 수 있습니다.")
+        self.app.store.delete_template(ctx["params"]["id"], actor)
+        return {"ok": True}
+
+    # ------------------------------------------------------------ v2.0 로컬 SQLite 캐시
+    @route("GET", r"/api/cache")
+    def api_cache_status(self, ctx):
+        need_auth(ctx)
+        return {"cache": self.app.local_cache.status()}
+
+    @route("POST", r"/api/cache/sync")
+    def api_cache_sync(self, ctx):
+        need_admin(ctx)
+        return self.app.local_cache.sync()
+
+    # ------------------------------------------------------------ v2.0 UBC-CueSheet 송출 어댑터
+    @route("GET", r"/api/ubc/status")
+    def api_ubc_status(self, ctx):
+        need_auth(ctx)
+        return self.app.ubc.status()
+
+    @route("GET", r"/api/ubc/cuesheets")
+    def api_ubc_cuesheets(self, ctx):
+        need_auth(ctx)
+        return {"cuesheets": self.app.ubc.repo.list_cues(ctx["query"].get("date") or None)}
+
+    @route("GET", r"/api/ubc/cuesheets/(?P<cue_no>[0-9A-Za-z_/]+)")
+    def api_ubc_cue_get(self, ctx):
+        need_auth(ctx)
+        row = self.app.ubc.repo.get_cue(ctx["params"]["cue_no"])
+        if not row:
+            raise ApiError(404, "not_found", "모의 DB에 없는 큐시트입니다.")
+        return {"cuesheet": row}
+
+    @route("POST", r"/api/ubc/save")
+    def api_ubc_save(self, ctx):
+        actor = need_perm(ctx, "ubc", "UBC 송출 저장은 데스크만 할 수 있습니다.")
+        body = ctx["body"]
+        date = str(body.get("date") or datetime.now(KST).strftime("%Y-%m-%d"))
+        news = self._viewer_news({"news": body.get("news") or ""})
+        return self.app.ubc.save(date, news, actor)
+
+    @route("POST", r"/api/ubc/finalize")
+    def api_ubc_finalize(self, ctx):
+        actor = need_desk(ctx)
+        body = ctx["body"]
+        date = str(body.get("date") or datetime.now(KST).strftime("%Y-%m-%d"))
+        news = self._viewer_news({"news": body.get("news") or ""})
+        on = bool(body.get("on", True))
+        res = self.app.ubc.finalize(date, news, on, actor)
+        try:
+            cue = self.app.store.get_cuesheet(date, news, create=True)
+            if on and not cue.get("finalized"):
+                self.app.store.complete_cuesheet(date, news, actor)
+            elif not on and cue.get("finalized"):
+                self.app.store.cancel_complete_cuesheet(date, news, actor)
+            res["cuesheet"] = self.app.store.get_cuesheet(date, news)
+        except store_mod.StoreError as exc:
+            res["warning"] = exc.message
+        return res
+
+    @route("POST", r"/api/ubc/export")
+    def api_ubc_export(self, ctx):
+        actor = need_export(ctx)
+        body = ctx["body"]
+        date = str(body.get("date") or datetime.now(KST).strftime("%Y-%m-%d"))
+        news = self._viewer_news({"news": body.get("news") or ""})
+        fmt = str(body.get("format") or "sony")
+        return self.app.ubc.export_xml(date, news, fmt, actor)
+
+    @route("GET", r"/api/ubc/xml/(?P<fmt>sony|maxnine)")
+    def api_ubc_xml_download(self, ctx):
+        need_auth(ctx)
+        q = ctx["query"]
+        date = q.get("date") or datetime.now(KST).strftime("%Y-%m-%d")
+        sub = {**ctx, "params": {"date": date, "news": self._viewer_news(q)}, "query": {"format": ctx["params"]["fmt"]}}
+        return self.api_cue_export_download(sub)
 
     # ------------------------------------------------------------ 업데이트
     @route("GET", r"/api/update/check")

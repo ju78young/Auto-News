@@ -11,6 +11,8 @@ import json
 import os
 from datetime import datetime, timedelta, timezone
 
+import icons as cue_icons
+
 FORMATS = ["json", "csv", "xml", "txt", "maxnine", "sony"]
 MAXNINE_LABEL = "송출 XML (MaxNine)"
 SONY_LABEL = "소니 큐시트 XML"
@@ -50,10 +52,35 @@ def comment_with_read(it: dict) -> str:
     """소니 XML <comment> — 기존 태그를 그대로 쓰면서 읽는 사람을 앞에 표시한다.
 
     비기사 항목(타이틀·광고)의 'VCR 完' 표시는 읽는 사람이 아니므로 붙이지 않는다.
+    v2.0 표준 아이콘 배지 중 레거시 표기로 이미 전달되지 않는 것은 뒤에 [LTE/5G][CG] 꼴로 붙인다.
     """
     label = "" if it.get("custom") else read_text(it)
     note = str(it.get("note") or "")
-    return (f"[{label}] " + note).strip() if label else note
+    base = (f"[{label}] " + note).strip() if label else note
+    tags = extra_icon_tags(it)
+    tag_text = " ".join(f"[{t}]" for t in tags)
+    return (base + " " + tag_text).strip() if tag_text else base
+
+
+_LEGACY_ICON_KEYS = {"am", "af", "2s", "vcr", "vcr_done"}
+
+
+def extra_icon_tags(it: dict) -> list[str]:
+    """명시된 표준 아이콘 중 레거시 표기(EXT2 · comment [여자앵커])로 이미 전달되지 않는 것의 약어."""
+    out = []
+    for key in it.get("icons") or []:
+        if key in _LEGACY_ICON_KEYS:
+            continue
+        row = cue_icons.ICON_BY_KEY.get(key)
+        if row:
+            out.append(row["abbr"])
+    return out
+
+
+def extra_code_fields(it: dict) -> tuple[str, str, str]:
+    """MaxNine EXT3~EXT5 — 신규 아이콘 코드 목록(예: 'LTE/5G,CG'). 없으면 빈 문자열."""
+    tags = extra_icon_tags(it)
+    return (",".join(tags[:2]), ",".join(tags[2:4]), ",".join(tags[4:6]))
 
 
 def staff_of(doc: dict) -> dict:
@@ -322,8 +349,8 @@ def render_maxnine(doc: dict, air_time: str | None = None, board: int | None = N
 
     num = 0
     for it in doc.get("items") or []:
-        if str(it.get("status") or "대기") == "SKIP":
-            continue  # 큐시트 XML 에 SKIP 필드가 없다 → 빼고 내보낸다
+        if str(it.get("status") or "대기") == "SKIP" or it.get("float"):
+            continue  # 큐시트 XML 에 SKIP·FLOAT 필드가 없다 → 빼고 내보낸다
         num += 1
         article_id = str(it.get("article_id") or "").strip()
         title = str(it.get("title") or "")
@@ -342,8 +369,10 @@ def render_maxnine(doc: dict, air_time: str | None = None, board: int | None = N
         out.append(mx_text("    ", "SUPER", ""))
         out.append(mx_text("    ", "EXT1", str(it.get("author") or "")))
         out.append(mx_text("    ", "EXT2", read_text(it)))
-        for k in (3, 4, 5):
-            out.append(mx_text("    ", f"EXT{k}", ""))
+        ext3, ext4, ext5 = extra_code_fields(it)
+        out.append(mx_text("    ", "EXT3", ext3))
+        out.append(mx_text("    ", "EXT4", ext4))
+        out.append(mx_text("    ", "EXT5", ext5))
         clip_id = str(it.get("clip_id") or "").strip()
         if not clip_id:
             out.append("    <CLIPS />\r\n")
@@ -441,7 +470,11 @@ class SonyAdapter(ExportAdapter):
         offset = 0
         out = ['<?xml version="1.0" encoding="utf-8"?>', "\t<news>",
                "\t<updatetime>" + now.strftime("%Y%m%d%H%M%S") + "</updatetime>"]
+        row_no = 0
         for idx, it in enumerate(doc.get("items") or [], start=1):
+            if it.get("float"):
+                continue  # FLOAT(보류·건너뛰기) 행은 송출 XML 에서 제외
+            row_no += 1
             dur = int(it.get("duration_sec") or 0)
             offset += dur
             title = it.get("title") or ""
@@ -451,7 +484,7 @@ class SonyAdapter(ExportAdapter):
             body = str(it.get("body") or "")
             body_text = (anchor + ("\n" + body if anchor and body else body)) if include_body else ""
             out.append("\t<item>")
-            out.append("<row>" + str(idx) + "</row> ")
+            out.append("<row>" + str(row_no) + "</row> ")
             out.append("<title><![CDATA[" + self._cdata(title) + "]]></title> ")
             out.append("\t<date>" + self._attr(self._date_of(doc, it)) + "</date>")
             out.append("\t<news_id>" + self._attr(news_id) + "</news_id>")
