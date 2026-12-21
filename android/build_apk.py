@@ -31,18 +31,16 @@ def log(*a):
 def sync_assets():
     if os.path.isdir(ASSETS):
         shutil.rmtree(ASSETS)
-    os.makedirs(ASSETS, exist_ok=True)
-    for name in os.listdir(DOCS):
-        src = os.path.join(DOCS, name)
-        if os.path.isfile(src):
-            shutil.copy2(src, os.path.join(ASSETS, name))
-    log(f"[assets] docs/ → assets/www ({len(os.listdir(ASSETS))}개 파일)")
+    # 하위 폴더(docs/assets/* — UBC 로고·앵커 캐릭터 이미지)까지 통째로 넣는다.
+    shutil.copytree(DOCS, ASSETS, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    count = sum(len(files) for _, _, files in os.walk(ASSETS))
+    log(f"[assets] docs/ → assets/www ({count}개 파일)")
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="뉴스 데스크 안드로이드 APK 빌드")
-    ap.add_argument("--version", default="1.2.2")
-    ap.add_argument("--version-code", default="5")
+    ap.add_argument("--version", default="2.0.0")
+    ap.add_argument("--version-code", default="6")
     ap.add_argument("--release", action="store_true")
     ap.add_argument("--out", default=os.path.join(ROOT, "dist"))
     args = ap.parse_args(argv)
