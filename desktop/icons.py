@@ -140,6 +140,8 @@ TYPE_TO_ICON = {
     "전타이틀": "title", "후타이틀": "title", "타이틀": "title",
     "광고": "cm", "CM": "cm", "브레이크": "cm", "오늘의 영상": "vcr",
     "주요 단신": "head", "단신": "head", "기타": "float" if False else "",
+    # v2.0.2 — 형식(구분) 배지: B4 인쇄·UBC 호환 아이콘
+    "스트레이트": "head", "전화": "tel", "중계": "live", "자막": "cg",
 }
 
 
@@ -238,6 +240,10 @@ def default_display_icons(read: str, audio: str, item_type: str, custom: bool) -
     for k in READ_TO_ICONS.get(str(read or ""), []):
         if k not in out:
             out.append(k)
+    if not custom and item_type in ("스트레이트", "전화", "중계", "자막"):
+        ik = TYPE_TO_ICON.get(item_type)
+        if ik and ik not in out:
+            out.append(ik)
     if custom and not out and item_type in TYPE_TO_ICON and TYPE_TO_ICON[item_type]:
         out.append(TYPE_TO_ICON[item_type])
     if not custom and not out and not read:

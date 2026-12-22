@@ -1,9 +1,13 @@
 <!DOCTYPE html>
-<html lang="ko">
+<html lang="ko" data-theme="light">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#111827">
+<script>
+/* v2.0.2 — 저장된 테마(라이트/다크)를 첫 페인트 전에 적용해 깜빡임을 막는다. 기본은 라이트. */
+(function(){try{if(localStorage.getItem('nd.theme')==='dark')document.documentElement.setAttribute('data-theme','dark');}catch(e){}})();
+</script>
 <title>UBC 울산방송 통합 보도정보시스템 v2.0 — 기사·큐시트·프롬프터</title>
 <link rel="icon" href="assets/ubc_favicon.png" sizes="any">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -51,6 +55,8 @@
   <symbol id="i-ad" viewBox="0 0 24 24"><path d="M3.6 10v4l9.4 4.4V5.6L3.6 10Z"/><path d="M16 8.4a5 5 0 0 1 0 7.2M18.6 6a8.4 8.4 0 0 1 0 12"/></symbol>
   <symbol id="i-vod" viewBox="0 0 24 24"><rect x="3.2" y="5.6" width="17.6" height="12.8" rx="2.4"/><path d="M10.2 9.4 15 12l-4.8 2.6V9.4Z"/></symbol>
   <symbol id="i-brief" viewBox="0 0 24 24"><path d="M4.4 7.4h15.2M4.4 12h15.2M4.4 16.6h9.6"/><path d="M17.4 15.4l1.6 1.6 3-3.2"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.6v2.2M12 19.2v2.2M2.6 12h2.2M19.2 12h2.2M5.4 5.4l1.6 1.6M17 17l1.6 1.6M18.6 5.4 17 7M7 17l-1.6 1.6"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M19.4 14.6A7.6 7.6 0 0 1 9.4 4.6a7.8 7.8 0 1 0 10 10Z"/></symbol>
 </svg>
 
 <!-- ───────────── 로그인 -->
@@ -114,11 +120,15 @@
 <!-- ───────────── 본 화면 -->
 <div id="app" class="app hidden">
   <header class="topbar">
-    <div class="brand-sm"><span class="logo sm has-img"><img class="logo-tile" src="assets/ubc_logo.png" alt="UBC"></span><span class="brand-text"><span class="name">UBC 울산방송</span><span class="brand-sub">통합 보도정보시스템</span></span><span id="app-ver" class="ver"></span></div>
+    <div class="brand-sm"><span class="logo sm has-img"><img class="logo-tile" src="assets/ubc_logo.png" alt="UBC"></span><span class="brand-text"><span class="name">UBC 울산방송</span><span class="brand-sub">통합 보도정보시스템</span></span><span id="app-ver" class="ver"></span><span id="server-role-chip" class="chip server-role" title="접속 위치">—</span></div>
     <div class="top-right">
       <span id="server-chip" class="chip live">● 사내 서버 · 정상</span>
       <span id="cache-chip" class="chip blue">로컬 캐시</span>
       <span id="mode-chip" class="chip mode-btn" role="button" tabindex="0" title="서버 상태·사내망 접속 주소 보기"></span>
+      <div class="theme-seg" id="theme-seg" role="group" aria-label="화면 테마">
+        <button type="button" data-theme-set="light" class="on" title="라이트 테마 (기본)"><svg class="ic"><use href="#i-sun"/></svg><span>라이트</span></button>
+        <button type="button" data-theme-set="dark" title="조정실용 고대비 다크 테마"><svg class="ic"><use href="#i-moon"/></svg><span>다크</span></button>
+      </div>
       <span id="who" class="who"></span>
       <button class="btn tiny ghost" id="logout" type="button"><svg class="ic"><use href="#i-close"/></svg>나가기</button>
     </div>
@@ -133,7 +143,8 @@
     <button type="button" data-view="settings" id="nav-settings"><svg class="ic"><use href="#i-settings"/></svg><span>설정</span></button>
     <span class="nav-spacer"></span>
     <span class="nav-today" id="nav-today"></span>
-    <a class="nav-viewer" href="viewer.html" target="_blank" title="태블릿 생방송 큐시트 뷰어">생방송 뷰어 ↗</a>
+    <a class="nav-jump nav-prompter primary" id="nav-prompter" href="prompter.html" target="_blank" title="프롬프터 열기 (선택한 날짜·뉴스)"><svg class="ic"><use href="#i-play"/></svg><span>프롬프터</span></a>
+    <a class="nav-jump" id="nav-viewer" href="viewer.html" target="_blank" title="태블릿 생방송 큐시트 뷰어"><svg class="ic"><use href="#i-cuesheet"/></svg><span>태블릿 뷰어</span></a>
   </nav>
 
   <main>
@@ -150,6 +161,13 @@
               <div class="menu hidden" id="tpl-pop"><p class="hint tiny" style="padding:4px 8px;margin:0">불러오는 중…</p></div>
             </div>
             <button type="button" class="btn tiny" id="archive-toggle">아카이브 검색</button>
+            <div class="menu-wrap admin-only">
+              <button type="button" class="btn tiny ghost" id="demo-menu-btn">테스트 기사 ▾</button>
+              <div class="menu hidden" id="demo-menu">
+                <button type="button" data-demo="seed">테스트 기사 50건 채우기</button>
+                <button type="button" data-demo="clear">테스트 기사 비우기</button>
+              </div>
+            </div>
             <button type="button" class="btn primary" id="new-article">＋ 새 기사</button>
           </div>
           <div id="archive-panel" class="card archive-panel hidden">
@@ -175,7 +193,7 @@
             <div class="selects">
               <select id="f-type" aria-label="구분">
                 <option value="">구분 전체</option>
-                <option>리포트</option><option>단신</option><option>대담</option>
+                <option>리포트</option><option>단신</option><option>스트레이트</option><option>전화</option><option>중계</option><option>자막</option><option>대담</option>
                 <option>스팟</option><option>인터뷰</option><option>영상</option><option>기타</option>
               </select>
               <input id="f-date" type="date" aria-label="방송 날짜">
@@ -231,14 +249,15 @@
               <button type="button" data-preset="__custom"><svg class="ic"><use href="#i-plus"/></svg>직접 입력…</button>
             </div>
           </div>
-          <button type="button" class="btn tiny" id="cue-print"><svg class="ic"><use href="#i-print"/></svg>인쇄(PDF)</button>
-          <button type="button" class="btn tiny" id="cue-snapshot" title="비상 스냅샷 (로컬 JSON + 인쇄용 B4 HTML)"><svg class="ic"><use href="#i-download"/></svg>지금 스냅샷</button>
           <div class="menu-wrap">
-            <button type="button" class="btn tiny" id="cue-export-menu"><svg class="ic"><use href="#i-download"/></svg>내보내기 ▾</button>
-            <div class="menu hidden" id="cue-export-pop">
+            <button type="button" class="btn tiny soft" id="cue-more" aria-haspopup="true" title="자주 안 쓰는 기능 — 기본 틀·스냅샷·내보내기">⋯ 더보기</button>
+            <div class="menu hidden" id="cue-more-pop">
+              <button type="button" id="cue-skeleton" title="빈 큐시트에 뉴스별 기본 항목 틀(전타이틀→오프닝멘트→리포트 빈칸→클로징멘트→후타이틀) 채우기"><svg class="ic"><use href="#i-refresh"/></svg>기본 틀 불러오기</button>
+              <button type="button" id="cue-snapshot" title="비상 스냅샷 (로컬 JSON + 인쇄용 B4 HTML)"><svg class="ic"><use href="#i-download"/></svg>지금 스냅샷</button>
+              <hr>
+              <div class="menu-lbl">내보내기</div>
               <button type="button" data-export="sony">소니 큐시트 XML 다운로드</button>
               <button type="button" data-export="maxnine">송출 XML (MaxNine) 다운로드</button>
-              <hr>
               <button type="button" data-export="json">JSON 다운로드</button>
               <button type="button" data-export="csv">CSV 다운로드</button>
               <button type="button" data-export="xml">XML 다운로드</button>
@@ -247,11 +266,11 @@
               <button type="button" data-export-folder="1">송출 폴더로 지금 내보내기</button>
             </div>
           </div>
-          <button type="button" class="btn tiny primary" id="cue-confirm"><svg class="ic"><use href="#i-check"/></svg>확정</button>
-          <button type="button" class="btn tiny warn hidden" id="cue-unlock"><svg class="ic"><use href="#i-unlock"/></svg>잠금 해제</button>
-          <button type="button" class="btn tiny ok hidden" id="cue-complete"><svg class="ic"><use href="#i-check"/></svg>방송 완료 확정</button>
+          <button type="button" class="btn cue-main-btn print" id="cue-print" title="B4 인쇄 · PDF 저장"><svg class="ic"><use href="#i-print"/></svg>인쇄(B4)</button>
+          <button type="button" class="btn cue-main-btn primary" id="cue-confirm"><svg class="ic"><use href="#i-check"/></svg>확정</button>
+          <button type="button" class="btn cue-main-btn warn hidden" id="cue-unlock"><svg class="ic"><use href="#i-unlock"/></svg>잠금 해제</button>
+          <button type="button" class="btn cue-main-btn ok hidden" id="cue-complete"><svg class="ic"><use href="#i-check"/></svg>방송 완료 확정</button>
           <button type="button" class="btn tiny warn hidden" id="cue-complete-cancel"><svg class="ic"><use href="#i-refresh"/></svg>확정 취소</button>
-          <button type="button" class="btn tiny dark" id="cue-prompter"><svg class="ic"><use href="#i-play"/></svg>프롬프터</button>
         </div>
       </div>
 
@@ -264,10 +283,6 @@
         <span class="bt-meta">목표 종료 —</span><span class="spacer"></span>
         <span class="bt-tag">FLOAT 0</span><span class="bt-tag">BREAK 0</span>
       </div>
-      <details class="icon-palette-card card" id="icon-palette-card" open>
-        <summary><span class="panel-title">표준 아이콘 팔레트 · 5그룹 30종</span><span class="hint tiny">행을 고른 뒤 배지를 누르면 그 행에 붙습니다. (UBC CUD 번호 01~25 유지 · 신규 26~37)</span></summary>
-        <div id="icon-palette" class="icon-palette"></div>
-      </details>
 
       <div class="docker">
         <aside class="picker">
@@ -324,7 +339,7 @@
               <button type="button" class="btn tiny soft" id="btn-livecg">LiveCG 자막</button>
               <button type="button" class="btn tiny" id="btn-ubc-save">UBC DB 저장</button>
               <button type="button" class="btn tiny ok" id="btn-ubc-finalize">방송완료 확정</button>
-              <button type="button" class="btn tiny dark" id="btn-cue-prompter">프롬프터로 보내기</button>
+              <button type="button" class="btn tiny" id="btn-cue-prompter">프롬프터 열기</button>
             </div>
           </div>
           <div class="card pcard perm" id="cue-perm-card">
@@ -427,6 +442,28 @@
     <!-- 설정 -->
     <section id="view-settings" class="view hidden">
       <div id="settings-admin">
+        <div class="panel" id="panel-main-server">
+          <h2 class="h2">메인 서버 접속 <span id="main-server-badge-settings" class="chip server-role">—</span></h2>
+          <p class="hint">DB 생성·저장은 전산실 <b>메인 서버</b>(및 연동된 Supabase)에만 모입니다. 아래에 메인 서버 주소를 지정하면 이 화면이 메인 서버인지 원격 접속인지 상단에 표시합니다.</p>
+          <div class="row wrap">
+            <label class="field inline"><span>메인 서버 IP / 주소</span>
+              <input id="set-main-server" placeholder="예: 192.168.0.10:8765" style="min-width:220px" autocapitalize="off" spellcheck="false"></label>
+            <button type="button" class="btn tiny primary" id="set-main-server-save">저장</button>
+            <button type="button" class="btn tiny" id="set-main-server-use-lan">이 서버 주소로 채우기</button>
+          </div>
+          <p id="set-main-server-result" class="hint tiny"></p>
+        </div>
+
+        <div class="panel" id="panel-demo-articles">
+          <h2 class="h2">테스트 기사 50건</h2>
+          <p class="hint">빈 DB(데모·초기 설치)에서 형식 필터·기사 선택을 시험하는 더미 기사입니다. <code>is_demo</code> 표시로 실제 기사와 섞이지 않습니다.</p>
+          <div class="row wrap">
+            <button type="button" class="btn tiny" data-demo="seed">테스트 기사 50건 채우기</button>
+            <button type="button" class="btn tiny ghost" data-demo="clear">테스트 기사 비우기</button>
+            <span id="demo-count" class="hint tiny"></span>
+          </div>
+        </div>
+
         <div class="panel" id="panel-sync">
           <h2 class="h2">동기화 방식</h2>
           <p class="hint">기사·큐시트·공지를 어디에 모아 둘지 고릅니다. 기자가 사내망 밖(폰·노트북·웹)에서도 함께 쓰려면 <b>Supabase 클라우드 DB</b>를 쓰세요.</p>
@@ -593,12 +630,16 @@
               <option value="reporter">기자</option>
               <option value="desk">데스크</option>
               <option value="editor">편집/송출</option>
-              <option value="anchor">앵커/PD</option>
+              <option value="anchor">아나운서</option>
               <option value="viewer">보기 전용</option>
               <option value="admin">관리자</option>
             </select>
             <button type="button" class="btn tiny primary" id="user-add">추가</button>
           </div>
+          <details class="userperm-new">
+            <summary class="hint tiny" style="cursor:pointer">새 사용자 권한 직접 고르기 (비워 두면 역할 기본값)</summary>
+            <div id="user-perms-new" class="perm-grid"></div>
+          </details>
           <div id="user-list" class="userlist"></div>
         </div>
 
@@ -771,7 +812,7 @@
       <label class="field wide"><span>제목 *</span><input id="ed-title" placeholder="기사 제목"></label>
       <label class="field"><span>구분</span>
         <select id="ed-type">
-          <option>리포트</option><option>단신</option><option>대담</option>
+          <option>리포트</option><option>단신</option><option>스트레이트</option><option>전화</option><option>중계</option><option>자막</option><option>대담</option>
           <option>스팟</option><option>인터뷰</option><option>영상</option><option>기타</option>
         </select>
       </label>
@@ -896,6 +937,87 @@
 
 <div id="toast" class="toast"></div>
 
+<!-- v2.0.2 기사 선택 팝업(빈 줄·행 클릭) -->
+<div id="article-picker" class="modal picker-modal hidden" role="dialog" aria-modal="true" aria-labelledby="ap-title">
+  <div class="picker-card">
+    <header class="picker-head-row">
+      <div class="picker-title"><span id="ap-title">기사 선택</span><span id="ap-sub" class="hint tiny"></span></div>
+      <button type="button" class="btn tiny ghost" id="ap-close">✕ 닫기</button>
+    </header>
+    <div class="ap-tools">
+      <input id="ap-q" type="search" placeholder="기사 검색 (제목·기자·키워드)" autocomplete="off">
+      <select id="ap-type" aria-label="형식 필터">
+        <option value="">전체 형식</option>
+        <option>리포트</option><option>단신</option><option>스트레이트</option><option>전화</option>
+        <option>중계</option><option>자막</option><option>대담</option><option>인터뷰</option>
+        <option>스팟</option><option>영상</option><option>기타</option>
+      </select>
+      <select id="ap-status" aria-label="상태 필터">
+        <option value="">전체 기사</option>
+        <option value="approved">승인 기사</option>
+        <option value="submitted">송고 기사</option>
+        <option value="draft">작성 중</option>
+      </select>
+      <button type="button" class="btn tiny" id="ap-custom"><svg class="ic"><use href="#i-plus"/></svg>비기사 항목 추가</button>
+      <button type="button" class="btn tiny soft" id="ap-icon"><svg class="ic"><use href="#i-check"/></svg>아이콘 전체 보기</button>
+    </div>
+    <div id="ap-list" class="ap-list"></div>
+    <footer class="picker-foot">
+      <span id="ap-foot-hint" class="hint tiny"></span>
+      <button type="button" class="btn tiny ghost" id="ap-close2">닫기</button>
+    </footer>
+  </div>
+</div>
+
+<!-- v2.0.2 컨텍스트별 아이콘 선택 팝업 — 누른 항목(앵커·영상/중계·오디오/MIC·편성/상태) 그룹만 먼저 보여 준다 -->
+<div id="icon-picker" class="modal picker-modal hidden" role="dialog" aria-modal="true" aria-labelledby="ip-title" data-ctx="all">
+  <div class="picker-card icon-card">
+    <header class="picker-head-row">
+      <div class="picker-title"><span id="ip-title">아이콘 선택</span><span id="ip-sub" class="hint tiny"></span></div>
+      <button type="button" class="btn tiny ghost" id="ip-close">✕ 닫기</button>
+    </header>
+    <div class="ip-preview">
+      <span class="ip-preview-label">현재 붙은 배지</span>
+      <span id="ip-preview" class="run-icons"></span>
+      <span id="ip-hint" class="hint tiny ip-hint"></span>
+    </div>
+    <!-- 앵커 컨텍스트: 남(A-M) · 여(A-F) · 투샷(2S) 딱 3개 — 누르면 즉시 반영 -->
+    <div id="ip-anchor" class="ip-anchor hidden">
+      <button type="button" class="anchor-card" data-read="male">
+        <span class="ac-img"><img src="assets/icons/anchor_m.png" alt="남자 앵커 A-M"></span>
+        <span class="ac-abbr">A-M</span><span class="ac-name">남자 앵커</span>
+      </button>
+      <button type="button" class="anchor-card" data-read="female">
+        <span class="ac-img"><img src="assets/icons/anchor_f.png" alt="여자 앵커 A-F"></span>
+        <span class="ac-abbr">A-F</span><span class="ac-name">여자 앵커</span>
+      </button>
+      <button type="button" class="anchor-card" data-read="both">
+        <span class="ac-img"><img src="assets/icons/anchor_2s.png" alt="투샷 2S"></span>
+        <span class="ac-abbr">2S</span><span class="ac-name">투샷</span>
+      </button>
+      <div class="anchor-opts">
+        <button type="button" class="anchor-opt" id="ip-anchor-vcr" aria-pressed="false">VCR 完 포함</button>
+        <button type="button" class="anchor-opt quiet" id="ip-anchor-none">앵커 없음 (VCR 完만)</button>
+      </div>
+    </div>
+    <!-- 오디오/MIC 컨텍스트: MIC ON(유지) / MIC OFF + 오디오 5종 -->
+    <div id="ip-mic" class="ip-mic hidden">
+      <span class="ip-mic-label">MIC</span>
+      <button type="button" class="ip-mic-btn" data-mic="on" id="ip-mic-on">MIC ON (유지)</button>
+      <button type="button" class="ip-mic-btn" data-mic="off" id="ip-mic-off">MIC OFF</button>
+      <span class="hint tiny" id="ip-mic-note"></span>
+    </div>
+    <div id="icon-palette" class="icon-palette"></div>
+    <footer class="picker-foot">
+      <button type="button" class="ip-all-link" id="ip-all" title="이 항목 그룹과 상관없이 전체 아이콘 보기">전체 아이콘 보기 (30종)</button>
+      <span class="spacer"></span>
+      <button type="button" class="btn tiny" id="ip-reset">초기화</button>
+      <button type="button" class="btn tiny ghost" id="ip-close2">닫기</button>
+      <button type="button" class="btn tiny primary" id="ip-apply">적용</button>
+    </footer>
+  </div>
+</div>
+
 <!-- 비기사 항목(타이틀·CM·단신) 추가 -->
 <div id="custom-sheet" class="sheet hidden">
   <header class="sheet-head">
@@ -911,6 +1033,35 @@
     <label class="field"><span>길이(분:초)</span><input id="cs-custom-dur" placeholder="00:15" inputmode="numeric"></label>
   </div>
 </div>
+<!-- v2.0.2 사용자별 권한 편집 -->
+<div id="user-perm-sheet" class="sheet hidden">
+  <header class="sheet-head">
+    <button type="button" class="btn tiny ghost" id="up-close">‹ 닫기</button>
+    <div class="sheet-title"><span id="up-title">권한 편집</span></div>
+    <div class="sheet-actions">
+      <button type="button" class="btn tiny" id="up-role-default">역할 기본값</button>
+      <button type="button" class="btn tiny primary" id="up-save">저장</button>
+    </div>
+  </header>
+  <div class="sheet-body">
+    <div class="row wrap" style="margin-bottom:10px">
+      <label class="field inline"><span>역할</span>
+        <select id="up-role">
+          <option value="reporter">기자</option>
+          <option value="desk">데스크</option>
+          <option value="editor">편집/송출</option>
+          <option value="anchor">아나운서</option>
+          <option value="viewer">보기 전용</option>
+          <option value="admin">관리자</option>
+        </select>
+      </label>
+      <span id="up-role-desc" class="hint tiny" style="margin-top:22px"></span>
+    </div>
+    <p class="hint tiny">체크한 권한만 이 사람에게 허용됩니다. 아나운서 기본값은 <b>큐시트 보기·프롬프터·태블릿 뷰어</b>만이고 기사 작성·큐시트 편집·기획·수신함·설정은 차단됩니다.</p>
+    <div id="up-perms" class="perm-grid"></div>
+  </div>
+</div>
+
 <div id="modal" class="modal hidden"><div class="modal-card"><p id="modal-text"></p>
   <div class="row end"><button type="button" class="btn tiny ghost" id="modal-cancel">취소</button>
   <button type="button" class="btn tiny danger" id="modal-ok">확인</button></div></div></div>

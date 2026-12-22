@@ -2,6 +2,7 @@
 (function () {
   'use strict';
   const $ = (s) => document.querySelector(s);
+  const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
   const H = () => window.ND.helpers;
   const esc = (t) => H().esc(t);
   const mmss = (s) => H().mmss(s);
@@ -22,6 +23,39 @@
   let pollTimer = null;
   let signature = '';
   let activeIndex = -1;
+
+  /* ───────── v2.0.2 — 프롬프터 보강 · 음성 자동 스크롤 3단(꺼짐/볼륨 감지/단어 추적) ───────── */
+  const ANCHOR_IMG = {
+    male: 'assets/icons/anchor_m.png', female: 'assets/icons/anchor_f.png', both: 'assets/icons/anchor_2s.png',
+    male_vcr: 'assets/icons/anchor_m.png', female_vcr: 'assets/icons/anchor_f.png', both_vcr: 'assets/icons/anchor_2s.png',
+  };
+  let pOnly = localStorage.getItem('nd.p.only') === '1';
+  let shownItems = [];
+  let voiceMode = localStorage.getItem('nd.p.voice') || 'off';
+  if (!['off', 'volume', 'word'].includes(voiceMode)) voiceMode = 'off';
+  let voicePausedByUser = false;
+  let voiceHoldUntil = 0;          // 휠/터치 조작 직후 잠시 수동 제어 우선
+  let wordHoldUntil = 0;
+  let wordCursor = 0;              // 단어 추적 전진 전용 기준선(문서 Y)
+  let wordStream = null, wordCtx = null, wordAnalyser = null, wordBuf = null, wordRaf = 0;
+  let wordThreshold = Number(localStorage.getItem('nd.p.vthr') || 16);
+  let wordMicId = localStorage.getItem('nd.p.mic') || '';
+  let wordRec = null, wordRecActive = false;
+  let wordLastPartial = '';
+  /* 향후 로컬 Whisper 서버 연동 어댑터 슬롯(사내 오프라인용):
+     localStorage 'nd.p.whisper' 에 ws:// 또는 http:// 주소를 넣으면 쓸 수 있는 자리만 잡아 둔다. */
+  const LOCAL_WHISPER_ENDPOINT = localStorage.getItem('nd.p.whisper') || '';
+  function connectLocalWhisper() {
+    if (!LOCAL_WHISPER_ENDPOINT) return null;
+    try {
+      if (/^wss?:\/\//i.test(LOCAL_WHISPER_ENDPOINT) && window.WebSocket) {
+        const ws = new WebSocket(LOCAL_WHISPER_ENDPOINT);
+        ws.onmessage = (ev) => { try { const d = JSON.parse(ev.data); if (d && d.text) wordAdvanceFromText(d.text); } catch (e) {} };
+        return ws;
+      }
+    } catch (e) {}
+    return null;
+  }
 
   /* ───────────── 단축키(넘패드·방향키·페이지키, 사용자가 바꿀 수 있음) ─────────────
      키는 event.code 로 구분한다 → 넘패드 4(Numpad4)와 숫자 4(Digit4)를 따로 쓸 수 있다. */
@@ -147,6 +181,9 @@
     applyMirror();
     $('#pspeed').value = speed; $('#pspeed-val').textContent = speed;
     $('#pfont').value = fontSize; $('#pfont-val').textContent = fontSize;
+    const thrEl = $('#pvoice-threshold');
+    if (thrEl) { thrEl.value = wordThreshold; $('#pvoice-threshold-val').textContent = wordThreshold; }
+    const mark = $('#pvoice-thr-mark'); if (mark) mark.style.left = Math.round(wordThreshold / 60 * 100) + '%';
     bind();
     syncHeader();
     window.addEventListener('resize', syncHeader);
@@ -165,13 +202,42 @@
       speed = Number(e.target.value); $('#pspeed-val').textContent = speed;
       localStorage.setItem('nd.p.speed', String(speed));
     });
+    $('#pspeed-dec').addEventListener('click', () => setSpeed(speed - 4));
+    $('#pspeed-inc').addEventListener('click', () => setSpeed(speed + 4));
     $('#pfont').addEventListener('input', (e) => {
       fontSize = Number(e.target.value); $('#pfont-val').textContent = fontSize;
       localStorage.setItem('nd.p.font', String(fontSize)); applyFont();
     });
+    $('#pfont-dec').addEventListener('click', () => setFontSize(fontSize - 4));
+    $('#pfont-inc').addEventListener('click', () => setFontSize(fontSize + 4));
     $('#pmirror').addEventListener('click', () => {
       mirrored = !mirrored; localStorage.setItem('nd.p.mirror', mirrored ? '1' : '0');
       applyMirror();
+    });
+    $('#pfull').addEventListener('click', toggleFullscreen);
+    $('#ponly').addEventListener('click', () => {
+      pOnly = !pOnly;
+      localStorage.setItem('nd.p.only', pOnly ? '1' : '0');
+      updateOnlyBtn(); render();
+      toast(pOnly ? 'P(프롬프터) 표시 항목만 봅니다.' : '전체 항목을 봅니다.');
+    });
+    const vseg = $('#pvoice-mode');
+    if (vseg) vseg.addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-vmode]');
+      if (b) setVoiceMode(b.dataset.vmode);
+    });
+    const thr = $('#pvoice-threshold');
+    if (thr) thr.addEventListener('input', () => {
+      wordThreshold = Math.max(4, Math.min(60, Number(thr.value) || 16));
+      $('#pvoice-threshold-val').textContent = wordThreshold;
+      $('#pvoice-thr-mark').style.left = Math.round(wordThreshold / 60 * 100) + '%';
+      localStorage.setItem('nd.p.vthr', String(wordThreshold));
+    });
+    const msel = $('#pmic-sel');
+    if (msel) msel.addEventListener('change', () => {
+      wordMicId = msel.value || '';
+      localStorage.setItem('nd.p.mic', wordMicId);
+      if (voiceMode === 'volume') startVolumeMode();
     });
     $('#prefresh').addEventListener('click', () => loadScript(false, true));
     $('#pclose').addEventListener('click', () => window.close());
@@ -232,12 +298,43 @@
       e.preventDefault();
       runAction(action);
     });
-    // 손으로 스크롤하면 잠시 멈춘다(아나운서가 위치를 잡을 때)
-    window.addEventListener('wheel', () => { if (playing) pause(); }, { passive: true });
-    window.addEventListener('touchmove', () => { if (playing) pause(); }, { passive: true });
+    // 손으로 스크롤하면 잠시 멈춘다(아나운서가 위치를 잡을 때) — 음성 추적도 즉시 수동 우선으로 양보
+    const manualYield = () => {
+      if (playing) pause();
+      if (voiceMode !== 'off') {
+        voiceHoldUntil = performance.now() + 2500;
+        wordHoldUntil = performance.now() + 3000;
+        if (voiceMode === 'word') wordCursor = window.scrollY + window.innerHeight * 0.28;
+        setVoiceState('수동 제어 우선', 'warn');
+      }
+    };
+    window.addEventListener('wheel', manualYield, { passive: true });
+    window.addEventListener('touchmove', manualYield, { passive: true });
     window.addEventListener('scroll', onScroll, { passive: true });
+    document.addEventListener('fullscreenchange', () => {
+      const b = $('#pfull'); if (b) b.textContent = document.fullscreenElement ? '전체화면 해제' : '전체화면';
+    });
     renderKeys();
     refreshHint();
+    updateOnlyBtn();
+    applyVoiceUi();
+  }
+
+  function setFontSize(v) {
+    fontSize = Math.max(26, Math.min(110, Math.round(v)));
+    $('#pfont').value = fontSize; $('#pfont-val').textContent = fontSize;
+    localStorage.setItem('nd.p.font', String(fontSize)); applyFont();
+  }
+  function toggleFullscreen() {
+    const el = document.documentElement;
+    if (!document.fullscreenElement) {
+      if (el.requestFullscreen) el.requestFullscreen().catch(() => toast('이 브라우저에서는 전체화면을 열 수 없습니다.'));
+    } else if (document.exitFullscreen) document.exitFullscreen().catch(() => {});
+  }
+  function updateOnlyBtn() {
+    const b = $('#ponly'); if (!b) return;
+    b.classList.toggle('on', pOnly);
+    b.textContent = pOnly ? '전체 보기' : 'P만 보기';
   }
 
   function setSpeed(v) {
@@ -259,9 +356,14 @@
   }
 
   async function loadBranding() {
+    const el = $('#plogo');
+    const useDefault = () => {
+      if (!el) return;
+      el.innerHTML = '<img class="plogo-img" src="assets/ubc_logo.png" alt="UBC 울산방송">';
+      el.classList.add('has-img');
+    };
     try {
       const b = await API.getBranding();
-      const el = $('#plogo');
       if (b && b.logo_data) {
         el.innerHTML = `<img class="plogo-img" src="${b.logo_data}" alt="로고">`;
         el.classList.add('has-img');
@@ -276,8 +378,8 @@
             if (n && sum / n < 140) img.style.filter = 'brightness(0) invert(1)';
           } catch (e) {}
         });
-      }
-    } catch (e) { /* 무시 */ }
+      } else { useDefault(); }
+    } catch (e) { useDefault(); }
   }
 
   async function loadNewsList() {
@@ -338,8 +440,15 @@
   }
 
   function render() {
-    const items = script.items || [];
-    if (!items.length) return renderEmpty();
+    const allItems = (script && script.items) || [];
+    const items = pOnly ? allItems.filter(x => x.prompter) : allItems;
+    shownItems = items;
+    if (!allItems.length) return renderEmpty();
+    if (!items.length) {
+      $('#jump').innerHTML = '';
+      $('#script').innerHTML = '<p class="loading">프롬프터(P) 표시가 켜진 항목이 없습니다.<br>[전체 보기]를 누르면 전체 큐시트가 보입니다.</p>';
+      return;
+    }
     const READ = { male: '남자 앵커', female: '여자 앵커', both: '남+여 투샷', vcr: 'VCR 완제품',
                    male_vcr: '남자 앵커·VCR', female_vcr: '여자 앵커·VCR', both_vcr: '투샷·VCR' };
     $('#jump').innerHTML = items.map((it, i) => `
@@ -349,13 +458,19 @@
 
     const html = items.map((it, i) => {
       const paras = paragraphs(it.body);
+      const aimg = ANCHOR_IMG[it.read] ? `<img class="panchor" src="${ANCHOR_IMG[it.read]}" alt="${esc((READ[it.read] || '').slice(0, 2))}" title="${esc(READ[it.read] || '')}">` : '';
+      const fmt = it.fmt || (it.custom ? (it.type && it.type !== '기타' ? it.type : '') : '');
+      const micOn = (it.mic === 'on') || it.mic_on === true;
       return `
       <section class="item ${it.status === 'SKIP' ? 'skip' : ''} ${it.status === 'ON AIR' ? 'onair' : ''}" data-idx="${i}" id="it-${i}">
         <div class="ihead">
           <span class="onum">${String(it.order).padStart(2, '0')}</span>
+          ${aimg}
           <span class="badge ${esc(it.badge || '–')}">${esc(it.badge || '–')}</span>
+          ${fmt ? `<span class="fmtchip f-${esc(fmt)}">${esc(fmt)}</span>` : ''}
+          <span class="micchip ${micOn ? 'on' : 'off'}" title="마이크 ${micOn ? '유지 (말하는 중)' : '끔'}">${micOn ? 'MIC ON · 유지' : 'MIC OFF'}</span>
           ${it.read ? `<span class="readchip r-${esc(it.read)}">${READ[it.read] || ''}</span>` : ''}
-          ${it.custom ? `<span class="kindchip">${esc(it.type || '비기사')}</span>` : ''}
+          ${it.custom && !it.placeholder && it.type && it.type !== it.title && !(it.type === '기타' && fmt) ? `<span class="kindchip">${esc(it.type || '비기사')}</span>` : ''}
           <span class="ititle">${esc(it.title)}</span>
           ${it.breaking ? '<span class="brk">속보</span>' : ''}
           <span class="idur">${esc(it.duration_text)} · ${esc(it.start_text)}</span>
@@ -369,6 +484,7 @@
       </section>`;
     }).join('<div class="sep"></div>');
     $('#script').innerHTML = html;
+    resetWordCursor();
     detectActive();
   }
 
@@ -379,8 +495,29 @@
     return splitBody(text).map(p => `<p>${esc(p)}</p>`).join('');
   }
 
+  function updatePlayBtn() {
+    const btn = $('#pplay');
+    if (!btn) return;
+    const on = voiceMode !== 'off' ? !voicePausedByUser : playing;
+    btn.textContent = on ? '❚❚' : '▶';
+    btn.classList.toggle('on', on);
+  }
   /* ── 자동 스크롤 ── */
-  function togglePlay() { playing ? pause() : play(); }
+  function togglePlay() {
+    if (voiceMode !== 'off') {
+      // 음성 모드에서도 Space/재생 버튼은 언제나 수동 우선 — 즉시 일시정지/재개
+      voicePausedByUser = !voicePausedByUser;
+      voiceHoldUntil = 0; wordHoldUntil = 0;
+      if (!voicePausedByUser) {
+        resetWordCursor();
+        if (voiceMode === 'word' && wordRec && !wordRecActive) { try { wordRec.start(); } catch (e) {} }
+      }
+      updatePlayBtn();
+      setVoiceState(voicePausedByUser ? '일시정지 (수동)' : (voiceMode === 'volume' ? '음량 감지 중' : '단어 추적 중'), voicePausedByUser ? 'warn' : 'live');
+      return;
+    }
+    playing ? pause() : play();
+  }
   function play() {
     if (!script || !(script.items || []).length) return;
     playing = true;
@@ -432,16 +569,242 @@
   }
 
   function jumpItem(i) {
-    if (!script || !script.items) return;
-    const items = script.items;
-    const clamped = Math.max(0, Math.min(items.length - 1, i));
+    if (!shownItems || !shownItems.length) return;
+    const clamped = Math.max(0, Math.min(shownItems.length - 1, i));
     const el = document.getElementById('it-' + clamped);
     if (!el) return;
     pause();
     activeIndex = clamped;
     document.body.dataset.activeIndex = String(activeIndex);   // 현재 꼭지(점검·자동화용)
     window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY - 108, behavior: 'smooth' });
+    wordCursor = window.scrollY + el.getBoundingClientRect().top + 108 + window.innerHeight * 0.2;
     setTimeout(detectActive, 320);
+  }
+
+  /* ═══════════ v2.0.2 — 음성 자동 스크롤 3단 ═══════════ */
+  function setVoiceState(text, cls) {
+    const el = (voiceMode === 'word' ? $('#pword-state') : $('#pvoice-state')) || $('#pvoice-state');
+    if (!el) return;
+    el.textContent = text;
+    el.className = 'vstate' + (cls ? ' ' + cls : '');
+  }
+  function applyVoiceUi() {
+    $$('#pvoice-mode button[data-vmode]').forEach(b => b.classList.toggle('on', b.dataset.vmode === voiceMode));
+    const v = $('#pvoice-volume'), w = $('#pvoice-word');
+    if (v) v.classList.toggle('hidden', voiceMode !== 'volume');
+    if (w) w.classList.toggle('hidden', voiceMode !== 'word');
+    updatePlayBtn();
+  }
+  function stopVoiceEngines() {
+    if (wordRaf) { cancelAnimationFrame(wordRaf); wordRaf = 0; }
+    if (wordStream) { try { wordStream.getTracks().forEach(t => t.stop()); } catch (e) {} wordStream = null; }
+    if (wordCtx) { try { wordCtx.close(); } catch (e) {} wordCtx = null; }
+    wordAnalyser = null; wordBuf = null;
+    if (wordRec) { wordRecActive = false; try { wordRec.stop(); } catch (e) {} }
+    wordLastPartial = '';
+  }
+  async function setVoiceMode(mode) {
+    if (!['off', 'volume', 'word'].includes(mode)) mode = 'off';
+    stopVoiceEngines();
+    voiceMode = mode;
+    voicePausedByUser = false;
+    voiceHoldUntil = 0; wordHoldUntil = 0;
+    localStorage.setItem('nd.p.voice', mode);
+    if (playing) pause();
+    applyVoiceUi();
+    const lv = $('#pvoice-level'); if (lv) lv.style.width = '0%';
+    if (mode === 'off') {
+      setVoiceState('꺼짐 — 수동 제어', '');
+      toast('음성 자동 스크롤을 껐습니다. (Space·휠·페달로 수동 제어)');
+      return;
+    }
+    if (mode === 'volume') { await startVolumeMode(); }
+    else if (mode === 'word') { startWordMode(); }
+  }
+
+  /* ── 볼륨 감지(100% 오프라인 · 조정실 라인 입력) ──
+     오디오는 마이크가 아니라 믹서 라인 입력을 쓴다. 브라우저가 임의로 보정(에코 제거·노이즈 억제·자동 게인)을
+     걸면 무음 구간 노이즈가 증폭돼 오작동하므로, 원음(RMS) 보존을 위해 세 옵션을 모두 명시적으로 끈다. */
+  const LINE_INPUT_CONSTRAINTS = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+  async function startVolumeMode() {
+    const state = $('#pvoice-state');
+    const md = navigator.mediaDevices;
+    if (!md || !md.getUserMedia) {
+      if (state) { state.textContent = '오디오 입력 장치 없음 — 꺼짐으로 복귀'; state.className = 'vstate err'; }
+      toast('이 브라우저에서는 오디오 입력(라인/마이크)을 쓸 수 없습니다.');
+      return fallbackOff();
+    }
+    try {
+      const constraints = { audio: { ...LINE_INPUT_CONSTRAINTS } };
+      if (wordMicId) constraints.audio.deviceId = { exact: wordMicId };
+      wordStream = await md.getUserMedia(constraints);
+    } catch (e) {
+      if (state) { state.textContent = '오디오 입력 권한 거부/장치 없음 — 꺼짐'; state.className = 'vstate err'; }
+      toast('오디오 입력 권한이 없습니다. 꺼짐(수동)으로 돌아갑니다.');
+      return fallbackOff();
+    }
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      wordCtx = new AC();
+      if (wordCtx.state === 'suspended' && wordCtx.resume) { try { await wordCtx.resume(); } catch (e) {} }
+      const src = wordCtx.createMediaStreamSource(wordStream);
+      wordAnalyser = wordCtx.createAnalyser();
+      wordAnalyser.fftSize = 1024;
+      wordAnalyser.smoothingTimeConstant = 0.55;
+      src.connect(wordAnalyser);
+      wordBuf = new Float32Array(wordAnalyser.fftSize);
+    } catch (e) {
+      toast('오디오 분석기를 열지 못했습니다.');
+      return fallbackOff();
+    }
+    try {
+      const devs = await md.enumerateDevices();
+      const sel = $('#pmic-sel');
+      if (sel) {
+        const inputs = (devs || []).filter(d => d.kind === 'audioinput');
+        const cur = wordStream.getAudioTracks()[0] && wordStream.getAudioTracks()[0].getSettings
+          ? (wordStream.getAudioTracks()[0].getSettings().deviceId || '') : '';
+        // 장치 이름에 Line · USB · Audio · 마이크가 들어 있으면 그대로 보여 주고, 이름이 없을 때만 번호로 부른다.
+        sel.innerHTML = '<option value="">오디오 입력 (라인/마이크)</option>' + inputs.map((d, i) =>
+          `<option value="${esc(d.deviceId)}" ${d.deviceId === wordMicId ? 'selected' : ''}>${esc(d.label || ('오디오 입력 ' + (i + 1)))}</option>`).join('');
+      }
+    } catch (e) { /* 장치 목록은 선택 사항 */ }
+    if (!voiceMode || voiceMode !== 'volume') return;
+    if (state) { state.textContent = '음량 감지 중'; state.className = 'vstate live'; }
+    let lastTs = performance.now();
+    const loop = (ts) => {
+      if (voiceMode !== 'volume' || !wordAnalyser) return;
+      const dt = Math.min(0.1, (ts - lastTs) / 1000); lastTs = ts;
+      wordAnalyser.getFloatTimeDomainData(wordBuf);
+      let sum = 0;
+      for (let i = 0; i < wordBuf.length; i++) sum += wordBuf[i] * wordBuf[i];
+      const rms = Math.sqrt(sum / wordBuf.length);
+      const level = Math.min(100, Math.round(rms * 320));
+      const bar = $('#pvoice-level'); if (bar) bar.style.width = level + '%';
+      const now = performance.now();
+      const held = now < voiceHoldUntil;
+      const speaking = level >= wordThreshold && !voicePausedByUser && !held;
+      if (state) {
+        if (held) { state.textContent = '수동 제어 우선'; state.className = 'vstate warn'; }
+        else if (voicePausedByUser) { state.textContent = '일시정지 (수동)'; state.className = 'vstate warn'; }
+        else if (speaking) { state.textContent = '말하는 중 → 스크롤'; state.className = 'vstate live'; }
+        else { state.textContent = '소리 대기'; state.className = 'vstate'; }
+      }
+      if (speaking) {
+        const max = document.body.scrollHeight - window.innerHeight;
+        if (window.scrollY < max - 1) window.scrollTo(0, Math.min(max, window.scrollY + speed * dt));
+      }
+      wordRaf = requestAnimationFrame(loop);
+    };
+    wordRaf = requestAnimationFrame(loop);
+  }
+  function fallbackOff() {
+    stopVoiceEngines();
+    voiceMode = 'off'; voicePausedByUser = false;
+    localStorage.setItem('nd.p.voice', 'off');
+    applyVoiceUi();
+    const st = $('#pvoice-state'); if (st) { st.textContent = '꺼짐 (수동)'; st.className = 'vstate'; }
+  }
+
+  /* ── 단어 추적(브라우저 SpeechRecognition ko-KR · 전진 전용) ── */
+  function normalizeWords(text) {
+    return String(text || '').toLowerCase().replace(/[^\uac00-\ud7a3a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+  function bigramsOf(text) {
+    const out = new Set();
+    normalizeWords(text).split(' ').forEach(w => {
+      if (w.length >= 2) out.add(w);
+      for (let i = 0; i < w.length - 1; i++) out.add(w.slice(i, i + 2));
+    });
+    out.delete('');
+    return out;
+  }
+  /* 단어 매칭은 '지금 화면보다 아래(앞쪽)' 문장만 보고, 뒤로는 절대 돌아가지 않는다(역행 방지). */
+  function pickForwardY(candidates, grams, floor, limit) {
+    const list = Array.from(candidates || []).slice().sort((a, b) => a.y - b.y);
+    for (const c of list) {
+      if (c.y <= floor) continue;         // 이미 지난 줄(뒤)은 건너뛴다 — 역행 금지
+      if (c.y > limit) break;             // 너무 먼 문장은 이번 차례에 넘긴다
+      const norm = normalizeWords(c.text);
+      for (const g of grams) {
+        if (norm.includes(g)) return { y: c.y, hit: g };
+      }
+    }
+    return null;
+  }
+  function wordAdvanceFromText(text) {
+    if (voiceMode !== 'word' || voicePausedByUser) return;
+    if (performance.now() < wordHoldUntil) return;
+    const grams = bigramsOf(text || wordLastPartial);
+    if (!grams.size) return;
+    const anchorY = window.scrollY + 108;
+    if (!wordCursor) wordCursor = window.scrollY + window.innerHeight * 0.28;
+    const floor = Math.max(wordCursor, anchorY + window.innerHeight * 0.12);
+    const limit = wordCursor + window.innerHeight * 4.5;
+    const ps = Array.from(document.querySelectorAll('#script .item .anchor p, #script .item .body p, #script .item .note'));
+    const cands = ps.map(p => ({ y: p.getBoundingClientRect().top + window.scrollY, text: p.textContent }))
+      .filter(c => c.y <= limit);
+    const best = pickForwardY(cands, grams, floor, limit);
+    if (!best) return;
+    wordCursor = best.y;
+    const target = Math.max(0, best.y - window.innerHeight * 0.28);
+    window.scrollTo({ top: target, behavior: 'smooth' });
+    setVoiceState('단어 추적 → "' + best.hit + '"', 'live');
+  }
+  function resetWordCursor() {
+    wordCursor = window.scrollY + window.innerHeight * 0.28;
+  }
+  function startWordMode() {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const hint = $('#pword-hint');
+    if (!SR) {
+      setVoiceState('단어 추적 미지원 브라우저', 'warn');
+      if (hint) hint.textContent = '이 브라우저는 음성 인식을 지원하지 않습니다. 크롬·엣지(인터넷 필요)에서 쓰거나, 사내 오프라인이면 로컬 Whisper 서버 연결(준비 중)을 사용하세요. 지금은 수동(Space·휠)으로 제어됩니다.';
+      return;
+    }
+    if (LOCAL_WHISPER_ENDPOINT) { connectLocalWhisper(); }
+    try {
+      wordRec = new SR();
+      wordRec.lang = 'ko-KR';
+      wordRec.continuous = true;
+      wordRec.interimResults = true;
+      wordRec.maxAlternatives = 1;
+      wordRec.onstart = () => { wordRecActive = true; setVoiceState('단어 추적 중 (ko-KR)', 'live'); };
+      wordRec.onerror = (e) => {
+        wordRecActive = false;
+        if (e && (e.error === 'not-allowed' || e.error === 'service-not-allowed')) {
+          setVoiceState('마이크 권한 거부 — 수동 제어', 'err');
+          if (hint) hint.textContent = '브라우저 음성 인식 권한이 거부되었습니다. 수동(Space·휠)으로 제어하거나 볼륨 감지(오프라인)를 쓰세요.';
+        } else if (e && e.error === 'network') {
+          if (hint) hint.textContent = '음성 인식 서버에 연결할 수 없습니다(오프라인?). 대신 [볼륨 감지]는 100% 오프라인으로 동작합니다.';
+          setVoiceState('오프라인 — 볼륨 감지를 쓰세요', 'warn');
+        } else {
+          setVoiceState('단어 추적 대기', 'warn');
+        }
+      };
+      wordRec.onend = () => {
+        wordRecActive = false;
+        if (voiceMode === 'word' && !voicePausedByUser && !document.hidden) {
+          setTimeout(() => { if (voiceMode === 'word' && wordRec && !wordRecActive) { try { wordRec.start(); } catch (e) {} } }, 600);
+        }
+      };
+      wordRec.onresult = (ev) => {
+        let interim = '';
+        for (let i = ev.resultIndex; i < ev.results.length; i++) {
+          const r = ev.results[i];
+          if (r.isFinal) { wordLastPartial = ''; wordAdvanceFromText(r[0].transcript); }
+          else interim += ' ' + r[0].transcript;
+        }
+        if (interim.trim()) {
+          wordLastPartial = interim.trim();
+          wordAdvanceFromText(wordLastPartial);
+        }
+      };
+      if (hint) hint.textContent = '브라우저 음성 인식(ko-KR) — 현재 화면보다 앞쪽 문장에서 단어를 찾아 부드럽게 내려갑니다.';
+      wordRec.start();
+    } catch (e) {
+      setVoiceState('단어 추적을 시작하지 못했습니다', 'err');
+    }
   }
 
   function startPolling() {
@@ -449,6 +812,8 @@
     pollTimer = setInterval(() => { if (!document.hidden) loadScript(false); }, 8000);
   }
 
+  // 테스트/점검용 훅 — 단어 매칭 전진 전용 규칙을 브라우저에서 직접 검증한다.
+  window.__NDPrompter = { bigramsOf, normalizeWords, pickForwardY, setVoiceMode, getVoiceMode: () => voiceMode };
   document.addEventListener('DOMContentLoaded', boot);
   if (document.readyState !== 'loading') boot();
 })();

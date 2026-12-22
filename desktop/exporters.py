@@ -268,8 +268,9 @@ MAXNINE_BOARD = 90
 MAXNINE_EMPTY = "\r\n    "
 
 MAXNINE_TYPE_MAP = {
-    "리포트": 1, "스팟": 1,
+    "리포트": 1, "스팟": 1, "전화": 1, "중계": 1,
     "단신": 0, "대담": 0, "인터뷰": 0, "영상": 0, "기타": 0,
+    "스트레이트": 0, "자막": 0,
 }
 
 
@@ -456,7 +457,7 @@ class SonyAdapter(ExportAdapter):
     def _gubun(item: dict) -> str:
         if item.get("custom") or not item.get("article_id"):
             return "3"
-        return "1" if str(item.get("type") or "") in ("리포트", "스팟") else "0"
+        return "1" if str(item.get("type") or "") in ("리포트", "스팟", "전화", "중계") else "0"
 
     @staticmethod
     def _date_of(doc: dict, item: dict) -> str:

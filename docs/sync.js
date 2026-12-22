@@ -128,7 +128,7 @@
       return (await this._json('/api/cuesheets' + (date ? '?date=' + encodeURIComponent(date) : ''), 'GET')).cuesheets;
     },
     async getCuesheet(date, news) {
-      try { return (await this._json(`/api/cuesheets/${date}/${news}`, 'GET')).cuesheet; }
+      try { return (await this._json(`/api/cuesheets/${date}/${news}?probe=1`, 'GET')).cuesheet; }
       catch (e) { if (e.status === 404) return null; throw e; }
     },
     async saveCuesheet(date, news, patch) { return (await this._json(`/api/cuesheets/${date}/${news}`, 'PUT', patch)).cuesheet; },
@@ -160,6 +160,20 @@
     async setCueFlags(date, news, itemId, patch) {
       return (await this._json(`/api/cuesheets/${date}/${news}/items/${itemId}/flags`, 'POST', patch)).cuesheet;
     },
+    async applyCueSkeleton(date, news) {
+      return (await this._json(`/api/cuesheets/${date}/${news}/skeleton`, 'POST', {})).cuesheet;
+    },
+    async setCueArticle(date, news, itemId, articleId) {
+      return (await this._json(`/api/cuesheets/${date}/${news}/items/${itemId}/article`, 'POST', { article_id: articleId })).cuesheet;
+    },
+    async setCueFormat(date, news, itemId, fmt) {
+      return (await this._json(`/api/cuesheets/${date}/${news}/items/${itemId}/format`, 'POST', { fmt })).cuesheet;
+    },
+    async setCueMic(date, news, itemId, mic) {
+      return (await this._json(`/api/cuesheets/${date}/${news}/items/${itemId}/mic`, 'POST', { mic })).cuesheet;
+    },
+    async seedDemoArticles() { return this._json('/api/demo/articles/seed', 'POST', {}); },
+    async clearDemoArticles() { return this._json('/api/demo/articles/clear', 'POST', {}); },
     async snapshotCue(date, news) { return this._json(`/api/cuesheets/${date}/${news}/snapshot`, 'POST', {}); },
     async listSnapshots() { return (await this._json('/api/snapshots', 'GET')).snapshots; },
     async viewerState(date, news) { return this._json(`/api/viewer?date=${encodeURIComponent(date || '')}&news=${encodeURIComponent(news || '')}`, 'GET'); },
@@ -440,6 +454,19 @@
     }
     function mustAdmin() { const d = db(); if (!d.session || d.session.role !== 'admin') throw new ApiError('데스크 권한이 필요합니다.', 403); }
 
+    const ROLE_PERMS_LOCAL = {
+      admin: ['*'],
+      desk: ['articles.view', 'article.create', 'article.edit_all', 'article.review', 'cues.view', 'prompter.open', 'viewer.open', 'cue.edit', 'cue.confirm', 'export', 'planning.view', 'planning.edit_all', 'inbox.view', 'inbox.add', 'notice.own', 'viewer'],
+      reporter: ['articles.view', 'article.create', 'cues.view', 'prompter.open', 'viewer.open', 'planning.view', 'planning.own', 'inbox.view', 'inbox.add', 'notice.own', 'viewer'],
+      editor: ['articles.view', 'cues.view', 'prompter.open', 'viewer.open', 'export', 'viewer'],
+      anchor: ['cues.view', 'prompter.open', 'viewer.open', 'viewer'],
+      viewer: ['articles.view', 'cues.view', 'prompter.open', 'viewer.open'],
+    };
+    function permsFor(u) {
+      if (!u) return [];
+      if (u.role === 'admin') return ['*'];
+      return Array.isArray(u.perms) ? u.perms.slice() : (ROLE_PERMS_LOCAL[u.role] || []);
+    }
     const api = {
       mode: opts.mode || 'demo',
       get token() { return this.mode; },
@@ -448,7 +475,7 @@
         const d = db();
         const extra = opts.statusExtra ? (opts.statusExtra(d) || {}) : {};
         return {
-          app: 'NewsDesk', version: opts.version || '2.0.1', mode: api.mode, first_run: false,
+          app: 'NewsDesk', version: opts.version || '2.0.2', mode: api.mode, first_run: false,
           server: { host: '0.0.0.0', port: 0, lan: { local_url: location.href, lan_urls: [], primary_lan_url: null } },
           settings: d.settings, drive: d.settings.drive, sync: { last_sync: null },
           stats: { articles: d.articles.length, cuesheets: d.cuesheets.length, notices: d.notices.length, users: d.users.length },
@@ -467,12 +494,12 @@
           if (!(await ADMIN.verify(String(body.password || ''), d.admin))) {
             throw new ApiError('관리자 비밀번호가 맞지 않습니다.', 401);
           }
-          d.session = { id: 'admin', name: '데스크', role: 'admin' };
+          d.session = { id: 'admin', name: '데스크', role: 'admin', perms: ['*'] };
         } else {
           const u = d.users.find(x => x.name === body.name && x.active);
           if (!u) throw new ApiError('등록되지 않은 이름입니다.', 401);
           if (!(await PIN.verify(String(body.pin || ''), u))) throw new ApiError('PIN이 맞지 않습니다.', 401);
-          d.session = { id: u.id, name: u.name, role: u.role };
+          d.session = { id: u.id, name: u.name, role: u.role, perms: permsFor(u) };
         }
         save(d); setSession(api.mode, d.session);
         return { token: api.mode, user: d.session };
@@ -484,7 +511,7 @@
         if (d.users.some(u => u.name === body.name)) throw new ApiError('이미 등록된 이름입니다.', 409);
         const u = { id: uid('u_'), name: body.name, role: 'reporter', active: true,
                     created_at: nowISO(), ...(await PIN.fields(String(body.pin))) };
-        d.users.push(u); d.session = { id: u.id, name: u.name, role: u.role }; save(d);
+        d.users.push(u); d.session = { id: u.id, name: u.name, role: u.role, perms: permsFor(u) }; save(d);
         setSession(api.mode, d.session);
         return { token: api.mode, user: d.session };
       },
@@ -942,7 +969,7 @@
       async driveConnect() { throw new ApiError('데모 모드에서는 구글 연결을 쓸 수 없습니다. PC 서버에서 연결하세요.', 400); },
       async driveSync() { throw new ApiError('데모 모드에서는 동기화할 드라이브가 없습니다.', 400); },
       async driveDisconnect() { throw new ApiError('데모 모드입니다.', 400); },
-      async checkUpdate() { return { current: opts.version || '2.0.1', latest: opts.version || '2.0.1', update_available: false, demo: true }; },
+      async checkUpdate() { return { current: opts.version || '2.0.2', latest: opts.version || '2.0.2', update_available: false, demo: true }; },
       async applyUpdate() { throw new ApiError('데모 모드에서는 업데이트할 수 없습니다.', 400); },
       async startupState() { return { supported: false, enabled: false, command: '' }; },
       async setStartup() { throw new ApiError('서버로 실행할 때만 설정할 수 있습니다.', 400); },
@@ -1002,6 +1029,61 @@
       async cacheSync() { return { ok: true, docs: 0 }; },
       async setCueIcons(date, news, itemId, iconsList) { const cue = await api.getCuesheet(date, news); const it = ((cue || {}).items || []).find(x => x.id === itemId); if (it) { it.icons = iconsList; it.icon_badges = iconsList; } return cue; },
       async setCueFlags(date, news, itemId, patch) { const cue = await api.getCuesheet(date, news); const it = ((cue || {}).items || []).find(x => x.id === itemId); if (it) Object.assign(it, patch); return cue; },
+      async applyCueSkeleton(date, news) {
+        mustAdmin(); const d = db(); const c = await this._cue(date, news, true);
+        if ((c.items || []).length) throw new ApiError('이미 편성된 항목이 있어 기본 틀을 덮어쓰지 않습니다.', 409);
+        const SK = window.ND_CUE_SKELETON || null;
+        const prof = { news1: { slots: 6, target: 3600, open: 40, close: 25, w: 40, b: 60 },
+          news2: { slots: 5, target: 1800, open: 30, close: 20, w: 30, b: 45 },
+          news3: { slots: 4, target: 1500, open: 25, close: 20, w: 25, b: 30 },
+          news4: { slots: 6, target: 1800, open: 30, close: 25, w: 30, b: 60 } }[news]
+          || { slots: 4, target: 1800, open: 25, close: 20, w: 25, b: 30 };
+        const reads = ['male_vcr', 'female_vcr', 'both_vcr'];
+        const items = [
+          { title: '전타이틀', type: '전타이틀', duration_sec: 5, read: 'vcr', audio: 'vcr', icons: ['title'], custom: true },
+          { title: '오프닝멘트', type: '기타', duration_sec: prof.open, read: 'male', audio: 'a', icons: ['am', 'head'], fmt: '앵커리드', custom: true },
+        ];
+        for (let i = 0; i < prof.slots; i++) items.push({ title: '리포트 ' + (i + 1), type: '기타', duration_sec: 0, read: reads[i % 3], audio: 'a_vcr_r', icons: [], fmt: '리포트', placeholder: true, custom: true });
+        items.push({ title: '날씨', type: '단신', duration_sec: prof.w, read: 'female', audio: 'a_s', icons: ['chart'], fmt: '단신', custom: true });
+        items.push({ title: '브레이크(광고)', type: '브레이크', duration_sec: prof.b, read: 'vcr', audio: 'vcr', icons: ['cm'], break: true, custom: true });
+        items.push({ title: '클로징멘트', type: '기타', duration_sec: prof.close, read: 'female', audio: 'a', icons: ['af', 'head'], fmt: '앵커리드', custom: true });
+        items.push({ title: '후타이틀', type: '후타이틀', duration_sec: 5, read: 'vcr', audio: 'vcr', icons: ['title'], custom: true });
+        c.items = items.map(it => ({ ...it, id: uid('it_'), article_id: '', status: '대기' }));
+        if (!c.target_sec) c.target_sec = prof.target;
+        c.skeleton_seeded = true; c.updated_at = nowISO(); c.rev++; save(d); return normalizeCue(c);
+      },
+      async setCueArticle(date, news, itemId, articleId) {
+        mustAdmin(); const d = db(); const c = await this._cue(date, news, true);
+        if (c.locked) throw new ApiError('확정된 큐시트입니다.', 409);
+        const idx = c.items.findIndex(x => x.id === itemId);
+        if (idx < 0) throw new ApiError('큐시트 항목을 찾을 수 없습니다.', 404);
+        if (c.items.some(x => x.id !== itemId && x.article_id === articleId)) throw new ApiError('이미 담긴 기사입니다.', 409);
+        const a = d.articles.find(x => x.id === articleId);
+        if (!a) throw new ApiError('기사를 찾을 수 없습니다.', 404);
+        const old = c.items[idx];
+        c.items[idx] = { id: old.id, article_id: a.id, title: a.title, type: a.type, author: a.author,
+          duration_sec: a.duration_sec, status: old.status || '대기', breaking: !!a.breaking, note: old.note || '',
+          subtitles: cleanSubtitles(a.subtitles), embargo_at: a.embargo_at || '', clip_id: a.clip_id || '',
+          fmt: ['리포트', '단신'].includes(a.type) ? a.type : (old.fmt || ''), placeholder: false };
+        c.updated_at = nowISO(); c.rev++; save(d); return normalizeCue(c);
+      },
+      async setCueFormat(date, news, itemId, fmt) {
+        mustAdmin(); const d = db(); const c = await this._cue(date, news, true);
+        const it = c.items.find(x => x.id === itemId); if (!it) throw new ApiError('큐시트 항목을 찾을 수 없습니다.', 404);
+        it.fmt = fmt || '';
+        const AUD = { '리포트': 'a_vcr_r', '단신': 'a_s', '스트레이트': 'a_s', '앵커리드': 'a', '전화': 'a', '중계': 'a_vcr', '자막': 'a_s' };
+        if (AUD[fmt]) it.audio = AUD[fmt];
+        if (!it.article_id && ['리포트', '단신', '스트레이트', '앵커리드', '전화', '중계', '자막'].includes(fmt)) it.type = fmt;
+        c.updated_at = nowISO(); c.rev++; save(d); return normalizeCue(c);
+      },
+      async setCueMic(date, news, itemId, mic) {
+        mustAdmin(); const d = db(); const c = await this._cue(date, news, true);
+        const it = c.items.find(x => x.id === itemId); if (!it) throw new ApiError('큐시트 항목을 찾을 수 없습니다.', 404);
+        it.mic = ['on', 'off'].includes(mic) ? mic : '';
+        c.updated_at = nowISO(); c.rev++; save(d); return normalizeCue(c);
+      },
+      async seedDemoArticles() { throw new ApiError('테스트 기사 채우기는 PC 서버(관리자)에서만 됩니다.', 400); },
+      async clearDemoArticles() { throw new ApiError('테스트 기사 비우기는 PC 서버(관리자)에서만 됩니다.', 400); },
       async snapshotCue() { return { ok: true, name: 'demo_snapshot' }; },
       async listSnapshots() { return []; },
       async viewerState(date, news) {

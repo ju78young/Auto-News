@@ -14,6 +14,7 @@ import icons
 # CUD_MAIN 한 글자 코드 (기존 S/R/I/T/E + 비기사 V/H/F/A/Y/B/C)
 MAIN_BY_TYPE = {
     "리포트": "R", "단신": "S", "대담": "T", "인터뷰": "I", "스팟": "S", "영상": "V", "기타": "E",
+    "스트레이트": "S", "전화": "R", "중계": "R", "자막": "S",
 }
 MAIN_BY_CUSTOM = {
     "전타이틀": "H", "후타이틀": "F", "타이틀": "H", "광고": "A", "CM": "A",
@@ -67,7 +68,7 @@ def story_type(item: dict) -> int:
     if not item.get("article_id") or item.get("custom"):
         code = main_code(item)
         return 0 if code == "S" else (1 if code in ("R", "I", "T", "E") else 3)
-    return 1 if str(item.get("type") or "") in ("리포트", "스팟") else 0
+    return 1 if str(item.get("type") or "") in ("리포트", "스팟", "전화", "중계") else 0
 
 
 def extra_icon_tags(item: dict) -> list[str]:

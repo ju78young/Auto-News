@@ -67,6 +67,10 @@
 - **비기사 항목**(전타이틀·후타이틀·광고(CM)·오늘의 영상·주요 단신·직접 입력) — 아이콘과 기본 소요시간(5/5/15/30/30초)이 붙은 **원클릭 프리셋**으로 추가하고 총 소요에 포함
 - **행별 진행/읽기 아이콘** — `남자 앵커`(파랑) · `여자 앵커`(분홍) · `남+여 투샷`(보라) · `완제품 VCR`(검정) · `남/여/투샷 + VCR` · `없음`을 색 배지와 SVG 아이콘으로 표시.
   구분/송출 형태(전타이틀·후타이틀·광고·오늘의 영상·주요 단신)도 종류별 색 배지로 보여 **큐시트만 봐도 방송 진행이 읽힙니다**.
+- **제목이 맨 앞**(v2.0.2) — 각 행은 `NO · 소요/누적 → 기사 제목`(누르면 기사 선택 팝업) 순이고, 제목 아래에 항목별 선택 칩(`앵커` · `영상·중계` · `MIC/오디오` · `편성·상태` · `형식` · `상태`)이 붙습니다.
+- **항목별 아이콘 팝업**(v2.0.2) — 누른 칩의 그룹만 띄웁니다: `앵커`는 남(A-M)·여(A-F)·투샷(2S) **큰 카드 3장**(한 번 누르면 즉시 반영), `영상·중계`는 영상·소스+현장 중계·전송 11종, `오디오/MIC`는 `MIC ON(유지)`/`MIC OFF` + 오디오 5종, `편성·상태`는 제보/속보까지 9종. 팝업 아래 `전체 아이콘 보기`로 30종 전체.
+- 상단 **`라이트 / 다크` 테마 토글**(v2.0.2) — 조정실용 고대비 다크 테마, 선택은 기기에 저장되며 B4 인쇄 미리보기는 항상 흰 종이입니다.
+- 상단 내비의 **`▷ 프롬프터`** 주력 버튼 · **`인쇄(B4)` · `확정` · `방송 완료 확정`** 강조, `기본 틀 불러오기`·`지금 스냅샷`·`내보내기`는 `⋯ 더보기` 메뉴로 정리.
 - **행별 AUDIO · P · S** — 사진 양식의 `A` / `A S` / `A/VCR R` / `VCR 完` 을 고르고, 프롬프터(P)를 켜고 끄며, 서브·슬레이트 번호(S)를 적습니다.
   새 행은 종류에 맞는 값이 자동으로 들어갑니다(리포트 `A/VCR R` · 단신 `A S` · 타이틀·광고 `VCR 完` · 기사는 P 켜짐).
 - **자막·엠바고 배지** — 기사에 단 자막 수와 보도유예 시각을 편성표에서 바로 확인
@@ -94,6 +98,8 @@
   · 재생·일시정지 `5`·`0`·`넘패드5`·`넘패드0`·`Space`·`Enter` · 거울 `M`
 - **[단축키] 버튼 → 키 변경**: 동작마다 `[키 지정]` 을 누르고 원하는 키(넘패드·펑션키·일반키)를 누르면
   그 브라우저(`localStorage`)에 저장되어 그 키로 동작합니다. `[기본값 복원]` 도 있습니다.
+- **음성 자동 스크롤(볼륨 감지)** 은 마이크가 아니라 **오디오 입력(라인/마이크)** 을 씁니다 — 조정실 믹서 라인 출력을 고르면 되고,
+  브라우저 보정(에코 제거·노이즈 억제·자동 게인)을 모두 끄고(`echoCancellation/noiseSuppression/autoGainControl: false`) 원음 RMS로 감지합니다.
 
 ### 5. 공지사항
 - 데스크·기자 모두 작성, **중요 공지 상단 고정**, 작성자·시간 표시
@@ -350,6 +356,8 @@ python3 tests/test_v120.py       # v1.2.0 회귀 — 자막·잠금·데스킹·
 python3 tests/test_v122.py       # v1.2.2 — 큐시트 인쇄 양식 VIDEO/AUDIO/P/S (15개)
 python3 tests/test_v200.py       # v2.0 — 통합 아이콘·BACK-TIMING·이력·스냅샷·RBAC·UBC 어댑터·뷰어·훅 (19개)
 python3 tests/test_v201.py       # v2.0.1 — 설치파일 경로(stage 평탄화·단일 백슬래시)·ubc_adapter 포함·새 아이콘·버전 (15개)
+python3 tests/test_v202.py       # v2.0.2 — 큐시트 UX 개편(항목별 아이콘 팝업·기본 틀·형식·MIC)·테스트 기사 50건·아나운서 RBAC·프롬프터 음성 스크롤·라이트/다크 (14개)
+python3 tests/make_v202_final_shots.py  # v2.0.2 최종 UI 캡처·검증(/workspace/downloads/ubc_news_v202_final_*.png)
 python3 tests/make_v2_shots.py   # 실제 서버 + Playwright 화면 캡처(/workspace/downloads/ubc_news_v2_*.png)
 python3 tests/e2e_playwright.py  # 폰 390×844 / PC 1440×900 화면 30단계 (Playwright)
 python3 tests/e2e_cloud.py       # Supabase 클라우드 모드 13단계 (모의 PostgREST + Playwright)
@@ -364,13 +372,13 @@ Playwright 실행에는 브라우저 라이브러리가 필요합니다(Linux �
 
 ```bash
 # 포터블 ZIP (파이썬 런타임 포함)
-python3 desktop/build_pc.py --version 2.0.1
+python3 desktop/build_pc.py --version 2.0.2
 
 # 개인용(로고 미리 적용) — 공개 배포물에는 절대 포함하지 않음
-python3 desktop/build_pc.py --version 2.0.1 --brand-logo path/to/logo.png --personal
+python3 desktop/build_pc.py --version 2.0.2 --brand-logo path/to/logo.png --personal
 
 # Windows 설치파일 (NSIS 필요)
-python3 desktop/build_setup.py --version 2.0.1
+python3 desktop/build_setup.py --version 2.0.2
 ```
 
 릴리즈 자산 이름 규칙: `NewsDesk_Portable_v<버전>.zip`, `NewsDesk_Setup_v<버전>.exe`

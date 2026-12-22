@@ -24,6 +24,28 @@
     <button type="button" id="prefresh" title="지금 새로고침">↻</button>
     <button type="button" id="pclose" title="닫기">✕</button>
   </div>
+  <div class="pvoice" id="pvoice">
+    <div class="pgroup vmode">
+      <span class="lab">음성 자동 스크롤</span>
+      <div class="vseg" id="pvoice-mode" role="tablist" aria-label="음성 자동 스크롤 모드">
+        <button type="button" data-vmode="off" class="on" title="수동 제어(Space·휠·페달)">꺼짐</button>
+        <button type="button" data-vmode="volume" title="100% 오프라인 — 라인 입력(오디오 믹서) 음량 감지">볼륨 감지</button>
+        <button type="button" data-vmode="word" title="브라우저 음성 인식으로 읽는 줄 추적">단어 추적</button>
+      </div>
+    </div>
+    <div class="pgroup vonly-volume hidden" id="pvoice-volume">
+      <select id="pmic-sel" title="오디오 입력 선택 (라인 입력 · USB · 마이크)"><option value="">오디오 입력 (라인/마이크)</option></select>
+      <span class="lab">감도</span>
+      <input type="range" id="pvoice-threshold" min="4" max="60" value="16" title="이 값 이상 소리가 들어오면 스크롤">
+      <span class="val" id="pvoice-threshold-val">16</span>
+      <div class="lmeter" id="pvoice-meter" title="실시간 입력 레벨"><i id="pvoice-level"></i><b class="thr" id="pvoice-thr-mark"></b></div>
+      <span class="vstate" id="pvoice-state">대기</span>
+    </div>
+    <div class="pgroup vonly-word hidden" id="pvoice-word">
+      <span class="vstate" id="pword-state">단어 추적 대기</span>
+      <span class="hint-v" id="pword-hint">브라우저 음성 인식(ko-KR) — 미지원 브라우저는 안내가 표시됩니다.</span>
+    </div>
+  </div>
 </header>
 
 <div class="jump" id="jump"></div>
@@ -40,16 +62,22 @@
   </div>
   <div class="pgroup gspeed">
     <span class="lab">속도</span>
+    <button type="button" id="pspeed-dec" title="속도 느리게 (↓)">−</button>
     <input type="range" id="pspeed" min="8" max="140" value="40" step="2">
+    <button type="button" id="pspeed-inc" title="속도 빠르게 (↑)">+</button>
     <span class="val" id="pspeed-val">40</span>
   </div>
   <div class="pgroup gsize">
     <span class="lab">글씨</span>
+    <button type="button" id="pfont-dec" title="글씨 작게">가−</button>
     <input type="range" id="pfont" min="26" max="110" value="46" step="2">
+    <button type="button" id="pfont-inc" title="글씨 크게">가+</button>
     <span class="val" id="pfont-val">46</span>
   </div>
   <div class="pgroup">
     <button type="button" id="pmirror" title="좌우 반전(거울)">거울</button>
+    <button type="button" id="pfull" title="전체화면">전체화면</button>
+    <button type="button" id="ponly" title="프롬프터(P) 표시 항목만 보기">P만 보기</button>
     <button type="button" id="pkeys" title="단축키 변경">단축키</button>
   </div>
   <div class="pgroup phint" id="phint">이전 4/← · 재생 5/0/Space · 다음 6/→ · 속도 8/2</div>

@@ -39,7 +39,7 @@ import supabase as supabase_mod   # noqa: E402
 import ubc_adapter   # noqa: E402
 import updater       # noqa: E402
 
-VERSION = "2.0.1"
+VERSION = "2.0.2"
 APP_NAME = "NewsDesk"
 KST = timezone(timedelta(hours=9))
 DATE_RX = r"\d{4}-\d{2}-\d{2}"
@@ -109,6 +109,12 @@ class App:
         self.port = port
         self.started_at = datetime.now(KST).isoformat(timespec="seconds")
         self.store = store_mod.Store(self.data_dir)
+        try:
+            seeded = self.store.auto_seed_demo_if_empty()
+            if seeded:
+                log(f"[demo] 테스트 기사 {seeded}건을 빈 DB에 채웠습니다.")
+        except Exception as exc:  # pragma: no cover
+            log(f"[demo] 테스트 기사 시드 실패: {exc!r}")
         self.ubc = ubc_adapter.UbcAdapter(self.store)
         self.local_cache = local_cache_mod.LocalCache(self.store)
         self.throttle = auth.LoginThrottle()
@@ -431,11 +437,10 @@ def need_perm(ctx: dict, perm: str, message: str = "이 작업을 할 권한이 
     return actor
 
 
-def need_desk(ctx: dict) -> dict:
-    actor = need_auth(ctx)
-    if actor.get("role") not in ("admin", "desk"):
-        raise ApiError(403, "forbidden", "데스크(관리자) 권한이 필요합니다.")
-    return actor
+def need_desk(ctx: dict, perm: str = "cue.edit",
+              message: str = "데스크(관리자) 권한이 필요합니다.") -> dict:
+    """큐시트 편집 권한 — 기본은 데스크·관리자지만, 관리자가 준 개별 권한(cue.edit)도 따른다."""
+    return need_perm(ctx, perm, message)
 
 
 def need_export(ctx: dict) -> dict:
@@ -507,7 +512,9 @@ class Handler(BaseHTTPRequestHandler):
             return None
         # 역할은 토큰이 아니라 명단의 현재 값을 쓴다(관리자 지정·해제가 바로 반영)
         role = user.get("role") or "reporter"
-        return {"id": user["id"], "name": user.get("name") or payload.get("name"), "role": role}
+        eff = sorted(store_mod.effective_perms({"role": role, "perms": user.get("perms")}) - {"*"})
+        return {"id": user["id"], "name": user.get("name") or payload.get("name"), "role": role,
+                "perms": eff}
 
     def _dispatch(self, method: str) -> None:
         parsed = urllib.parse.urlparse(self.path)
@@ -742,6 +749,7 @@ class Handler(BaseHTTPRequestHandler):
         body = ctx["body"]
         app: App = ctx["app"]
         actor = app.store.create_user(str(body.get("name") or ""), str(body.get("pin") or ""), "reporter")
+        actor["perms"] = sorted(store_mod.effective_perms(actor) - {"*"})
         return {"token": app.issue_token(actor), "user": actor}
 
     @route("POST", r"/api/auth/logout")
@@ -780,7 +788,7 @@ class Handler(BaseHTTPRequestHandler):
     # ------------------------------------------------------------ 기사
     @route("GET", r"/api/articles")
     def api_articles(self, ctx):
-        actor = need_auth(ctx)
+        actor = need_perm(ctx, "articles.view", "기사 보기 권한이 없습니다.")
         q = ctx["query"]
         return {"articles": ctx["app"].store.list_articles(
             q=q.get("q", ""), author=q.get("author", ""), date=q.get("date", ""),
@@ -794,7 +802,7 @@ class Handler(BaseHTTPRequestHandler):
 
     @route("GET", r"/api/articles/(?P<id>[A-Za-z0-9_\-]+)")
     def api_article_get(self, ctx):
-        actor = need_auth(ctx)
+        actor = need_perm(ctx, "articles.view", "기사 보기 권한이 없습니다.")
         return {"article": ctx["app"].store.get_article_public(ctx["params"]["id"], actor)}
 
     @route("PUT", r"/api/articles/(?P<id>[A-Za-z0-9_\-]+)")
@@ -818,7 +826,7 @@ class Handler(BaseHTTPRequestHandler):
 
     @route("GET", r"/api/articles/(?P<id>[A-Za-z0-9_\-]+)/revisions")
     def api_article_revisions(self, ctx):
-        actor = need_auth(ctx)
+        actor = need_perm(ctx, "articles.view", "기사 보기 권한이 없습니다.")
         return {"revisions": ctx["app"].store.list_revisions(ctx["params"]["id"], actor)}
 
     @route("GET", r"/api/articles/(?P<id>[A-Za-z0-9_\-]+)/revisions/(?P<rid>rev_[0-9]+)")
@@ -834,7 +842,7 @@ class Handler(BaseHTTPRequestHandler):
 
     @route("GET", r"/api/archive")
     def api_archive(self, ctx):
-        actor = need_auth(ctx)
+        actor = need_perm(ctx, "articles.view", "기사 보기 권한이 없습니다.")
         q = ctx["query"]
         return {"articles": ctx["app"].store.archive_search(
             q=q.get("q", ""), date_from=q.get("date_from", ""), date_to=q.get("date_to", ""),
@@ -867,13 +875,19 @@ class Handler(BaseHTTPRequestHandler):
     # ------------------------------------------------------------ 큐시트(뉴스별)
     @route("GET", r"/api/cuesheets")
     def api_cuesheets(self, ctx):
-        need_auth(ctx)
+        need_perm(ctx, "cues.view", "큐시트 보기 권한이 없습니다.")
         return {"cuesheets": ctx["app"].store.list_cuesheets(ctx["query"].get("date") or None)}
 
     @route("GET", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")")
     def api_cue_get(self, ctx):
-        need_auth(ctx)
-        return {"cuesheet": ctx["app"].store.get_cuesheet(ctx["params"]["date"], ctx["params"]["news"], create=False)}
+        need_perm(ctx, "cues.view", "큐시트 보기 권한이 없습니다.")
+        try:
+            return {"cuesheet": ctx["app"].store.get_cuesheet(ctx["params"]["date"], ctx["params"]["news"], create=False)}
+        except store_mod.NotFound:
+            # 화면이 빈 큐시트를 확인할 때는 404 대신 null 로 답한다(브라우저 콘솔 404 오류 방지)
+            if str(ctx["query"].get("probe") or "") in ("1", "true", "yes"):
+                return {"cuesheet": None}
+            raise
 
     @route("PUT", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")")
     def api_cue_save(self, ctx):
@@ -951,6 +965,39 @@ class Handler(BaseHTTPRequestHandler):
             ctx["params"]["date"], ctx["params"]["news"], ctx["params"]["item"],
             ctx["body"] if isinstance(ctx["body"], dict) else {}, actor)}
 
+    @route("POST", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")/skeleton")
+    def api_cue_skeleton(self, ctx):
+        """빈 큐시트(0건)에 프로그램 기본 틀을 채운다 — 항목이 있으면 덮어쓰지 않는다(409)."""
+        actor = need_desk(ctx)
+        return {"cuesheet": ctx["app"].store.apply_cue_skeleton(
+            ctx["params"]["date"], ctx["params"]["news"], actor)}
+
+    @route("POST", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")/items/(?P<item>[A-Za-z0-9_\-]+)/article")
+    def api_cue_item_article(self, ctx):
+        """행(빈칸·기존 행)을 고른 기사로 채운다 — 제목·소요·기자·기본 배지·누적 시간 즉시 반영."""
+        actor = need_desk(ctx)
+        body = ctx["body"] if isinstance(ctx["body"], dict) else {}
+        return {"cuesheet": ctx["app"].store.set_item_article(
+            ctx["params"]["date"], ctx["params"]["news"], ctx["params"]["item"],
+            str(body.get("article_id") or ""), actor)}
+
+    @route("POST", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")/items/(?P<item>[A-Za-z0-9_\-]+)/format")
+    def api_cue_item_format(self, ctx):
+        """행 형식(구분) 변경 — 리포트/단신/스트레이트/앵커리드/전화/중계/자막 등."""
+        actor = need_desk(ctx)
+        body = ctx["body"] if isinstance(ctx["body"], dict) else {}
+        return {"cuesheet": ctx["app"].store.set_item_format(
+            ctx["params"]["date"], ctx["params"]["news"], ctx["params"]["item"],
+            str(body.get("fmt") or ""), actor)}
+
+    @route("POST", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")/items/(?P<item>[A-Za-z0-9_\-]+)/mic")
+    def api_cue_item_mic(self, ctx):
+        """MIC ON/OFF 수동 지정 — 빈 값이면 형식 연동 자동값으로 되돌린다."""
+        actor = need_desk(ctx)
+        body = ctx["body"] if isinstance(ctx["body"], dict) else {}
+        return {"cuesheet": ctx["app"].store.set_item_mic(
+            ctx["params"]["date"], ctx["params"]["news"], ctx["params"]["item"], body.get("mic"), actor)}
+
     @route("GET", r"/api/cue-presets")
     def api_cue_presets(self, ctx):
         need_auth(ctx)
@@ -976,7 +1023,9 @@ class Handler(BaseHTTPRequestHandler):
 
     @route("GET", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")/script")
     def api_cue_script(self, ctx):
-        need_auth(ctx)
+        actor = need_auth(ctx)
+        if not (store_mod.has_perm(actor, "cues.view") or store_mod.has_perm(actor, "prompter.open")):
+            raise ApiError(403, "forbidden", "프롬프터 열기 권한이 없습니다.")
         return {"script": ctx["app"].store.cuesheet_script(ctx["params"]["date"], ctx["params"]["news"])}
 
     @route("GET", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")/export")
@@ -1043,7 +1092,7 @@ class Handler(BaseHTTPRequestHandler):
     # ------------------------------------------------------------ 기획 보드·취재 배차
     @route("GET", r"/api/planning/(?P<date>" + DATE_RX + r")")
     def api_plan_get(self, ctx):
-        need_auth(ctx)
+        need_perm(ctx, "planning.view", "기획 보기 권한이 없습니다.")
         return {"plan": ctx["app"].store.get_plan(ctx["params"]["date"])}
 
     @route("POST", r"/api/planning/(?P<date>" + DATE_RX + r")/issues")
@@ -1113,7 +1162,7 @@ class Handler(BaseHTTPRequestHandler):
     # ------------------------------------------------------------ 사용자 관리
     @route("GET", r"/api/users")
     def api_users(self, ctx):
-        need_auth(ctx)
+        need_admin(ctx)
         return {"users": ctx["app"].store.list_users(include_admin=True)}
 
     @route("POST", r"/api/users")
@@ -1122,7 +1171,8 @@ class Handler(BaseHTTPRequestHandler):
         body = ctx["body"]
         return 201, {"user": ctx["app"].store.create_user(
             str(body.get("name") or ""), str(body.get("pin") or ""),
-            str(body.get("role") or "reporter"), actor)}
+            str(body.get("role") or "reporter"), actor,
+            perms=body.get("perms") if isinstance(body.get("perms"), list) else None)}
 
     @route("PATCH", r"/api/users/(?P<id>[A-Za-z0-9_\-]+)")
     def api_user_update(self, ctx):
@@ -1138,7 +1188,9 @@ class Handler(BaseHTTPRequestHandler):
     # ------------------------------------------------------------ 설정
     @route("GET", r"/api/settings")
     def api_settings(self, ctx):
-        need_admin(ctx)
+        actor = need_auth(ctx)
+        if actor.get("role") != "admin" and not store_mod.has_perm(actor, "settings.view"):
+            raise ApiError(403, "forbidden", "데스크(관리자) 권한이 필요합니다.")
         app: App = ctx["app"]
         settings = dict(app.store.settings)
         settings.pop("admin", None)
@@ -1280,7 +1332,19 @@ class Handler(BaseHTTPRequestHandler):
 
     @route("GET", r"/api/roles")
     def api_roles(self, ctx):
-        return {"roles": ctx["app"].store.roles_payload()}
+        return {"roles": ctx["app"].store.roles_payload(),
+                "permissions": ctx["app"].store.permissions_catalog()}
+
+    # ------------------------------------------------------------ v2.0.2 테스트 기사 50건 시드
+    @route("POST", r"/api/demo/articles/seed")
+    def api_demo_seed(self, ctx):
+        actor = need_admin(ctx)
+        return {"ok": True, **ctx["app"].store.seed_demo_articles(actor)}
+
+    @route("POST", r"/api/demo/articles/clear")
+    def api_demo_clear(self, ctx):
+        actor = need_admin(ctx)
+        return {"ok": True, **ctx["app"].store.clear_demo_articles(actor)}
 
     # ------------------------------------------------------------ v2.0 태블릿 생방송 뷰어
     def _viewer_news(self, q: dict) -> str:
@@ -1295,14 +1359,16 @@ class Handler(BaseHTTPRequestHandler):
 
     @route("GET", r"/api/viewer")
     def api_viewer(self, ctx):
-        need_auth(ctx)
+        actor = need_auth(ctx)
+        if not (store_mod.has_perm(actor, "cues.view") or store_mod.has_perm(actor, "viewer.open")):
+            raise ApiError(403, "forbidden", "태블릿 뷰어 권한이 없습니다.")
         q = ctx["query"]
         date = q.get("date") or datetime.now(KST).strftime("%Y-%m-%d")
         return self.app.store.viewer_state(date, self._viewer_news(q))
 
     @route("POST", r"/api/viewer/check")
     def api_viewer_check(self, ctx):
-        actor = need_auth(ctx)
+        actor = need_perm(ctx, "viewer", "뷰어 진행 체크 권한이 없습니다.")
         body = ctx["body"]
         date = str(body.get("date") or datetime.now(KST).strftime("%Y-%m-%d"))
         news = self._viewer_news({"news": body.get("news") or ""})
@@ -1341,7 +1407,7 @@ class Handler(BaseHTTPRequestHandler):
     # ------------------------------------------------------------ v2.0 보도자료·와이어 수신함
     @route("GET", r"/api/inbox")
     def api_inbox(self, ctx):
-        need_auth(ctx)
+        need_perm(ctx, "inbox.view", "수신함 보기 권한이 없습니다.")
         cfg = self.app.store.settings.get("inbox") or {}
         return {"inbox": self.app.store.list_inbox(),
                 "imap": {"enabled": bool(cfg.get("imap_enabled")), "host_set": bool(cfg.get("imap_host")),

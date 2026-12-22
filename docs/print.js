@@ -178,9 +178,11 @@
 
   function audioCell(it) {
     const text = it.audio_text !== undefined ? it.audio_text : '';
-    if (!text) return '';
-    if (/^VCR/.test(text)) return '<span class="vcr">VCR</span>' + KAN;
-    return '<span class="atxt">' + esc(text) + '</span>';
+    const micOn = (it.mic === 'on') || it.mic_on === true;
+    const mic = `<span class="pmic ${micOn ? 'on' : 'off'}">${micOn ? 'MIC ON' : 'MIC OFF'}</span>`;
+    if (!text) return mic;
+    if (/^VCR/.test(text)) return '<span class="vcr">VCR</span>' + KAN + mic;
+    return '<span class="atxt">' + esc(text) + '</span>' + mic;
   }
 
   function rowHtml(it) {

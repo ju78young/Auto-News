@@ -260,7 +260,9 @@
         else sub = [it.author || (it.custom ? '비기사 프리셋' : ''), memo, nsub ? `자막 ${nsub}건` : ''].filter(Boolean).join(' · ');
         const tags = (it.breaking ? '<span class="tag on">속보</span>' : '')
           + (it.float ? '<span class="tag fx">FLOAT</span>' : '')
-          + (it.break ? '<span class="tag brk">BREAK</span>' : '');
+          + (it.break ? '<span class="tag brk">BREAK</span>' : '')
+          + (it.fmt ? `<span class="tag fmt">${esc(it.fmt)}</span>` : '')
+          + `<span class="tag mic ${it.mic_on ? 'on' : 'off'}" title="마이크 ${it.mic_on ? '유지' : '끔'}">${it.mic_on ? 'MIC 유지' : 'MIC OFF'}</span>`;
         return `
         <div class="vrow ${cls}" data-item="${esc(it.id)}">
           <span class="no">${i + 1}</span>

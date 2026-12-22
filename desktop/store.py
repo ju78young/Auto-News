@@ -27,13 +27,34 @@ import threading
 from datetime import datetime, timedelta, timezone
 
 import auth
+import demo_articles
 import exporters
 import icons
 
 KST = timezone(timedelta(hours=9))
 
-ARTICLE_TYPES = ["리포트", "단신", "대담", "스팟", "인터뷰", "영상", "기타"]
-TYPE_BADGE = {"리포트": "R", "단신": "S", "대담": "T", "스팟": "SB", "인터뷰": "I", "영상": "V", "기타": "–"}
+ARTICLE_TYPES = ["리포트", "단신", "대담", "스팟", "인터뷰", "영상", "기타",
+                 "스트레이트", "전화", "중계", "자막"]
+TYPE_BADGE = {"리포트": "R", "단신": "S", "대담": "T", "스팟": "SB", "인터뷰": "I", "영상": "V", "기타": "–",
+              "스트레이트": "S", "전화": "TEL", "중계": "LIVE", "자막": "CG"}
+# v2.0.2 — 큐시트 행의 형식(구분) · MIC 자동 기본값.
+# 기존 ARTICLE_TYPES·UBC 코드(S/R/T/I)와 호환되는 값만 쓴다.
+CUE_FORMATS = ["", "리포트", "단신", "스트레이트", "앵커리드", "전화", "중계", "자막",
+               "대담", "인터뷰", "스팟", "영상"]
+FORMAT_BY_TYPE = {"리포트": "리포트", "단신": "단신", "스트레이트": "스트레이트", "대담": "대담",
+                  "인터뷰": "인터뷰", "스팟": "스팟", "영상": "영상", "전화": "전화",
+                  "중계": "중계", "자막": "자막"}
+FORMAT_TYPE = {"리포트": "리포트", "단신": "단신", "스트레이트": "스트레이트", "앵커리드": "단신",
+               "대담": "대담", "인터뷰": "인터뷰", "스팟": "스팟", "영상": "영상",
+               "전화": "전화", "중계": "중계", "자막": "자막"}
+FORMAT_AUDIO = {"리포트": "a_vcr_r", "단신": "a_s", "스트레이트": "a_s", "앵커리드": "a",
+                "대담": "a_t", "인터뷰": "a_i", "스팟": "a_sb", "영상": "a_vcr",
+                "전화": "a", "중계": "a_vcr", "자막": "a_s"}
+FORMAT_ICON = {"전화": "tel", "중계": "live", "자막": "cg"}
+# 앵커 멘트/오프닝·클로징·단신·스트레이트는 마이크 유지(ON), 리포트·타이틀·광고·순수 VCR 은 OFF
+MIC_ON_FORMATS = ("단신", "스트레이트", "앵커리드")
+MIC_OFF_TYPES = ("전타이틀", "후타이틀", "타이틀", "광고", "CM", "브레이크", "오늘의 영상")
+PLACEHOLDER_NOTE = "클릭해서 기사 선택"
 
 # 기사 상태 흐름: 작성중 → 데스킹 요청 → 승인 완료/반려
 ARTICLE_STATUS = {"draft": "작성중", "submitted": "데스킹 요청", "approved": "승인 완료", "rejected": "반려"}
@@ -44,24 +65,60 @@ ROLES = {
     "desk": {"label": "데스크", "desc": "기사 승인 · 큐시트 편성/확정 · 송출 · 공지 관리"},
     "reporter": {"label": "기자", "desc": "기사 작성·송고 · 본인 글 수정/삭제 · 공지"},
     "editor": {"label": "편집/송출", "desc": "큐시트 열람 · 송출 내보내기 · LiveCG/UBC 송출"},
-    "anchor": {"label": "앵커/PD", "desc": "큐시트·프롬프터 열람 · 태블릿 뷰어 진행 체크/메모"},
+    "anchor": {"label": "아나운서", "desc": "큐시트 보기 · 프롬프터 · 태블릿 뷰어 (읽기 전용)"},
     "viewer": {"label": "보기 전용", "desc": "기사·큐시트 읽기 전용"},
 }
+# v2.0.2 — 관리자가 사람마다 켜고 끌 수 있는 개별 권한 목록(설정 → 사용자 관리 체크박스)
+PERMISSION_CATALOG = [
+    {"key": "cues.view", "label": "큐시트 보기"},
+    {"key": "prompter.open", "label": "프롬프터"},
+    {"key": "viewer.open", "label": "태블릿 뷰어"},
+    {"key": "viewer", "label": "뷰어 진행 체크·메모"},
+    {"key": "articles.view", "label": "기사 보기"},
+    {"key": "article.create", "label": "기사 작성"},
+    {"key": "article.edit_all", "label": "기사 수정(전체)"},
+    {"key": "article.review", "label": "기사 승인·반려"},
+    {"key": "cue.edit", "label": "큐시트 편집"},
+    {"key": "cue.confirm", "label": "큐시트 확정·잠금"},
+    {"key": "cue.complete", "label": "방송 완료 확정"},
+    {"key": "export", "label": "내보내기·송출"},
+    {"key": "planning.view", "label": "기획 보기"},
+    {"key": "planning.own", "label": "기획 편집"},
+    {"key": "inbox.view", "label": "수신함 보기"},
+    {"key": "inbox.add", "label": "수신함 추가"},
+    {"key": "notice.own", "label": "공지 작성"},
+    {"key": "settings.view", "label": "설정"},
+]
 ROLE_PERMS = {
     "admin": {"*"},
-    "desk": {"article.create", "article.edit_all", "article.review", "article.force_unlock",
-             "cue.edit", "cue.confirm", "cue.complete", "cue.snapshot", "export", "hooks", "ubc",
-             "inbox.add", "inbox.manage", "templates.manage", "notice.any", "planning.edit_all", "viewer"},
-    "reporter": {"article.create", "inbox.add", "notice.own", "planning.own", "viewer"},
-    "editor": {"export", "hooks", "ubc.export", "viewer"},
-    "anchor": {"viewer"},
-    "viewer": {"viewer"},
+    "desk": {"articles.view", "article.create", "article.edit_all", "article.review", "article.force_unlock",
+             "cues.view", "prompter.open", "viewer.open", "cue.edit", "cue.confirm", "cue.complete",
+             "cue.snapshot", "export", "hooks", "ubc", "planning.view", "planning.edit_all",
+             "inbox.view", "inbox.add", "inbox.manage", "templates.manage", "notice.any", "notice.own",
+             "viewer"},
+    "reporter": {"articles.view", "article.create", "cues.view", "prompter.open", "viewer.open",
+                 "planning.view", "planning.own", "inbox.view", "inbox.add", "notice.own", "viewer"},
+    "editor": {"articles.view", "cues.view", "prompter.open", "viewer.open", "export", "hooks",
+               "ubc", "ubc.export", "viewer"},
+    "anchor": {"cues.view", "prompter.open", "viewer.open", "viewer"},
+    "viewer": {"articles.view", "cues.view", "prompter.open", "viewer.open"},
 }
+
+
+def effective_perms(actor: dict | None) -> set[str]:
+    """역할 기본 권한 + 사용자별 개별 권한(perms 목록이 있으면 그것으로 덮어쓴다)."""
+    actor = actor or {}
+    role = actor.get("role") or ""
+    if role == "admin":
+        return {"*"}
+    custom = actor.get("perms")
+    if isinstance(custom, (list, tuple, set)):
+        return {str(p) for p in custom if p}
+    return set(ROLE_PERMS.get(role, set()))
 
 
 def has_perm(actor: dict | None, perm: str) -> bool:
-    role = (actor or {}).get("role") or ""
-    perms = ROLE_PERMS.get(role, set())
+    perms = effective_perms(actor)
     return "*" in perms or perm in perms
 
 
@@ -105,7 +162,8 @@ AUDIO_TEXT = {"": "", "a": "A", "a_s": "A S", "a_r": "A R", "a_t": "A T", "a_i":
               "a_sb": "A SB", "a_v": "A V", "a_vcr": "A/VCR", "a_vcr_r": "A/VCR R", "vcr": "VCR 完"}
 # 기사 종류·비기사 종류별 AUDIO 기본값 — 사진 양식의 관행(리포트는 A/VCR R, 단신은 A S)
 AUDIO_BY_TYPE = {"리포트": "a_vcr_r", "단신": "a_s", "대담": "a_t", "인터뷰": "a_i",
-                 "스팟": "a_sb", "영상": "a_vcr", "기타": "a"}
+                 "스팟": "a_sb", "영상": "a_vcr", "기타": "a",
+                 "스트레이트": "a_s", "전화": "a", "중계": "a_vcr", "자막": "a_s"}
 # 타이틀·광고처럼 영상만 나가는 비기사 항목은 VIDEO·AUDIO 모두 'VCR 完'
 VCR_ITEM_TYPES = ("전타이틀", "후타이틀", "타이틀", "광고", "CM", "오늘의 영상", "브레이크")
 SLATE_MAX = 6          # S 칸(서브·슬레이트 번호) 글자 수
@@ -134,6 +192,7 @@ DEFAULT_SETTINGS = {
     "port": 8765,
     "admin": None,          # {"hash":..., "salt":..., "updated_at":...}
     "demo_mode": True,      # 구글 연결 전에는 로컬 데모 모드
+    "main_server": "",      # v2.0.2 메인 서버 IP/주소 (예: 192.168.0.10:8765) — 상단 배지 판정
     "sync_mode": "",       # "drive" | "supabase" | "local"  (빈 값이면 자동 판단)
     "drive": {
         "connected": False,
@@ -391,6 +450,100 @@ def video_text(read: str) -> str:
     return "VCR" if read.endswith("_vcr") else ""
 
 
+def default_mic(it: dict) -> str:
+    """v2.0.2 — 행의 형식에 따른 MIC 기본값('on'/'off'). 사용자가 고른 값(mic)이 있으면 그쪽이 우선.
+
+    오프닝·클로징 멘트 · 단신 · 스트레이트 · 앵커리드 → MIC ON(유지)
+    리포트 · 전타이틀 · 후타이틀 · 브레이크(광고) · 순수 VCR → MIC OFF
+    """
+    type_ = str(it.get("type") or "")
+    fmt = str(it.get("fmt") or "")
+    read = str(it.get("read") or "")
+    custom = bool(it.get("custom"))
+    title = str(it.get("title") or "")
+    if read == "vcr":
+        return "off"
+    if fmt == "리포트":
+        return "off"
+    if fmt in MIC_ON_FORMATS:
+        return "on"
+    if custom:
+        if type_ in MIC_OFF_TYPES:
+            return "off"
+        if any(w in title for w in ("오프닝", "클로징", "멘트")):
+            return "on"
+        return "off"
+    if type_ in ("리포트", "스팟", "영상", "기타", "자막", "전화", "중계"):
+        return "off"
+    if type_ in ("단신", "스트레이트", "대담", "인터뷰"):
+        return "on"
+    if read and not read.endswith("_vcr"):
+        return "on"
+    return "off"
+
+
+# v2.0.2 — 뉴스별 기본 큐시트 틀(전타이틀 → 오프닝멘트 → 리포트 빈칸 → [날씨·브레이크] → 클로징멘트 → 후타이틀)
+CUE_SKELETON_PROGRAMS = {
+    "news1": {"match": ("모닝와이드", "모닝"), "target_sec": 3600, "slots": 6,
+              "open_sec": 40, "close_sec": 25, "weather_sec": 40, "break_sec": 60},
+    "news2": {"match": ("뉴스투데이", "투데이"), "target_sec": 1800, "slots": 5,
+              "open_sec": 30, "close_sec": 20, "weather_sec": 30, "break_sec": 45},
+    "news3": {"match": ("뉴스라인", "라인"), "target_sec": 1500, "slots": 4,
+              "open_sec": 25, "close_sec": 20, "weather_sec": 25, "break_sec": 30},
+    "news4": {"match": ("프라임뉴스", "프라임"), "target_sec": 1800, "slots": 6,
+              "open_sec": 30, "close_sec": 25, "weather_sec": 30, "break_sec": 60},
+}
+CUE_SKELETON_GENERIC = {"target_sec": 1800, "slots": 4, "open_sec": 25, "close_sec": 20,
+                        "weather_sec": 25, "break_sec": 30}
+
+
+def skeleton_profile(news_id: str | None = None, name: str | None = None) -> tuple[str, dict]:
+    """news_id 또는 프로그램 이름으로 기본 틀 프로파일을 고른다(없으면 범용 틀)."""
+    news_id = str(news_id or "")
+    name = str(name or "")
+    if news_id in CUE_SKELETON_PROGRAMS:
+        return news_id, dict(CUE_SKELETON_PROGRAMS[news_id])
+    for key, prof in CUE_SKELETON_PROGRAMS.items():
+        if any(w in name for w in prof["match"]):
+            return key, dict(prof)
+    return "generic", dict(CUE_SKELETON_GENERIC)
+
+
+def build_cue_skeleton(news_id: str | None = None, name: str | None = None) -> dict:
+    """기본 틀 항목 목록(새 dict) — 앞은 전타이틀·오프닝멘트, 뒤는 클로징멘트·후타이틀."""
+    key, prof = skeleton_profile(news_id, name)
+    items: list[dict] = [
+        {"title": "전타이틀", "type": "전타이틀", "duration_sec": 5, "read": "vcr", "audio": "vcr",
+         "prompter": False, "icons": ["title"], "note": "오프닝 타이틀"},
+        {"title": "오프닝멘트", "type": "기타", "duration_sec": prof["open_sec"], "read": "male", "audio": "a",
+         "prompter": True, "icons": ["am", "head"], "fmt": "앵커리드", "note": "앵커 오프닝 · 헤드라인"},
+    ]
+    reads = ["male_vcr", "female_vcr", "both_vcr"]
+    for i in range(int(prof["slots"])):
+        items.append({
+            "title": "리포트 %d" % (i + 1), "type": "기타", "duration_sec": 0,
+            "read": reads[i % len(reads)], "audio": "a_vcr_r", "prompter": True,
+            "icons": [], "fmt": "리포트", "placeholder": True, "note": PLACEHOLDER_NOTE,
+        })
+    items.append({
+        "title": "날씨", "type": "단신", "duration_sec": prof["weather_sec"], "read": "female", "audio": "a_s",
+        "prompter": True, "icons": ["chart"], "fmt": "단신", "note": "기상 정보",
+    })
+    items.append({
+        "title": "브레이크(광고)", "type": "브레이크", "duration_sec": prof["break_sec"], "read": "vcr",
+        "audio": "vcr", "prompter": False, "icons": ["cm"], "break": True, "note": "광고 · BREAK",
+    })
+    items.append({
+        "title": "클로징멘트", "type": "기타", "duration_sec": prof["close_sec"], "read": "female", "audio": "a",
+        "prompter": True, "icons": ["af", "head"], "fmt": "앵커리드", "note": "클로징 멘트",
+    })
+    items.append({
+        "title": "후타이틀", "type": "후타이틀", "duration_sec": 5, "read": "vcr", "audio": "vcr",
+        "prompter": False, "icons": ["title"], "note": "클로징 타이틀",
+    })
+    return {"key": key, "target_sec": prof["target_sec"], "slots": prof["slots"], "items": items}
+
+
 def audio_text(audio: str) -> str:
     return AUDIO_TEXT.get(audio or "", "")
 
@@ -610,6 +763,7 @@ class Store:
             "sony_body": bool(s.get("sony_body", True)),
             "admin_configured": bool(s.get("admin")),
             "demo_mode": bool(s.get("demo_mode")),
+            "main_server": str(s.get("main_server") or ""),
             "sync_mode": s.get("sync_mode") or "",
             "revision_keep": int(s.get("revision_keep") or 20),
             "revision_days": int(s.get("revision_days") or 7),
@@ -655,6 +809,9 @@ class Store:
                 self._settings["export_formats"] = fmts or ["json"]
             if "sony_body" in patch:
                 self._settings["sony_body"] = bool(patch["sony_body"])
+            if "main_server" in patch:
+                # v2.0.2 — 메인 서버 IP/주소(192.168.0.10:8765). 상단 메인/원격 배지 판정에 쓴다.
+                self._settings["main_server"] = str(patch["main_server"] or "").strip()[:120]
             if "drive" in patch and isinstance(patch["drive"], dict):
                 for k, v in patch["drive"].items():
                     if k in self._settings["drive"]:
@@ -801,6 +958,9 @@ class Store:
                 "id": u["id"], "name": u["name"], "role": u.get("role", "reporter"),
                 "role_label": (ROLES.get(u.get("role", "reporter")) or {}).get("label", u.get("role", "reporter")),
                 "active": bool(u.get("active", True)), "created_at": u.get("created_at"),
+                "perms": list(u["perms"]) if isinstance(u.get("perms"), list) else None,
+                "effective_perms": sorted(effective_perms({"role": u.get("role", "reporter"),
+                                                          "perms": u.get("perms")}) - {"*"}),
             })
         users.sort(key=lambda x: x["name"])
         return users
@@ -818,7 +978,8 @@ class Store:
                 return u
         return None
 
-    def create_user(self, name: str, pin: str, role: str = "reporter", actor: dict | None = None) -> dict:
+    def create_user(self, name: str, pin: str, role: str = "reporter", actor: dict | None = None,
+                    perms: list | None = None) -> dict:
         name = (name or "").strip()
         if not (1 <= len(name) <= 20):
             raise ValidationError("이름은 1~20자로 입력해 주세요.")
@@ -840,9 +1001,13 @@ class Store:
                 "active": True,
                 "created_at": now_iso(),
             }
+            if isinstance(perms, list):
+                user["perms"] = [str(p) for p in perms if str(p)]
             data["users"].append(user)
             self._save_users(data)
-        return {k: user[k] for k in ("id", "name", "role", "active", "created_at")}
+        out = {k: user[k] for k in ("id", "name", "role", "active", "created_at")}
+        out["perms"] = user.get("perms")
+        return out
 
     def update_user(self, user_id: str, patch: dict, actor: dict) -> dict:
         self._require_admin(actor)
@@ -860,6 +1025,15 @@ class Store:
                     u["active"] = bool(patch["active"])
                 if "role" in patch and patch["role"] in ROLES:
                     u["role"] = patch["role"]
+                if "perms" in patch:
+                    # 개별 권한 목록 — None/빈 표시는 역할 기본값으로 되돌린다
+                    raw_perms = patch.get("perms")
+                    if raw_perms is None or raw_perms == "" or raw_perms == "default":
+                        u.pop("perms", None)
+                    elif isinstance(raw_perms, (list, tuple)):
+                        u["perms"] = [str(p) for p in raw_perms if str(p)]
+                    else:
+                        raise ValidationError("perms 는 권한 키 목록이어야 합니다.")
                 if "name" in patch:
                     new_name = str(patch["name"]).strip()
                     if not (1 <= len(new_name) <= 20):
@@ -868,7 +1042,9 @@ class Store:
                         raise Conflict("이미 사용 중인 이름입니다.", code="name_taken")
                     u["name"] = new_name
                 self._save_users(data)
-                return {k: u[k] for k in ("id", "name", "role", "active", "created_at")}
+                out = {k: u[k] for k in ("id", "name", "role", "active", "created_at")}
+                out["perms"] = u.get("perms")
+                return out
         raise NotFound("사용자를 찾을 수 없습니다.")
 
     def delete_user(self, user_id: str, actor: dict) -> None:
@@ -887,7 +1063,9 @@ class Store:
             raise Unauthorized("등록되지 않은 이름입니다. 처음이면 '이름 등록'으로 만들어 주세요.")
         if not auth.verify_secret(str(pin or ""), user.get("pin_hash", ""), user.get("pin_salt", "")):
             raise Unauthorized("PIN이 맞지 않습니다.")
-        return {"id": user["id"], "name": user["name"], "role": user.get("role", "reporter")}
+        return {"id": user["id"], "name": user["name"], "role": user.get("role", "reporter"),
+                "perms": sorted(effective_perms({"role": user.get("role", "reporter"),
+                                                "perms": user.get("perms")}) - {"*"})}
 
     def change_own_pin(self, user_id: str, current: str, new: str) -> None:
         if not re.fullmatch(r"\d{4}", str(new or "")):
@@ -1073,6 +1251,7 @@ class Store:
                                or (doc.get("outputs") or {}).get("shorts", {}).get("summary_3lines")),
             "has_web": bool((doc.get("outputs") or {}).get("web", {}).get("summary")),
             "has_sns": bool((doc.get("outputs") or {}).get("sns", {}).get("text")),
+            "is_demo": bool(doc.get("is_demo")),
             "outputs": doc.get("outputs") or _clean_outputs({}),
         }
 
@@ -1329,6 +1508,72 @@ class Store:
             os.remove(self._article_path(article_id))
             self._add_tombstone(f"articles/art_{article_id}.json", actor)
         self._drop_lock(article_id)
+
+    # ------------------------------------------------------------ 테스트 기사 50건(데모 시드)
+    def demo_article_count(self) -> int:
+        return sum(1 for d in self._iter_articles() if d.get("is_demo"))
+
+    def seed_demo_articles(self, actor: dict | None = None) -> dict:
+        """테스트 기사 50건 채우기 — is_demo 로 표시해 실제 기사와 섞이지 않는다."""
+        if actor is not None:
+            self._require_admin(actor)
+        with self.lock:
+            existing = self.demo_article_count()
+            if existing:
+                return {"added": 0, "existing": existing, "total": existing}
+            base = datetime.now(KST)
+            today = base.strftime("%Y-%m-%d")
+            added = 0
+            for idx, row in enumerate(demo_articles.DEMO_ARTICLES):
+                title, type_, author, dur, status, anchor, body, subs = row
+                aid = "demo_%02d_%s" % (idx + 1, secrets.token_hex(3))
+                ts = (base - timedelta(seconds=idx * 7)).isoformat(timespec="seconds")
+                doc = {
+                    "id": aid, "title": title, "type": type_, "anchor": anchor, "body": body,
+                    "keywords": ["테스트", type_] + list(subs),
+                    "air_date": today, "clip_id": "DEMO_%02d" % (idx + 1),
+                    "breaking": idx in (0, 26),
+                    "duration_sec": int(dur), "duration_manual": True, "subtitles": list(subs),
+                    "embargo_at": "", "memo": "테스트 기사(더미) — 형식 필터·기사 선택 시험용",
+                    "outputs": _clean_outputs({}), "status": status, "review_note": "",
+                    "plan_ref": "", "copied_from": "", "author": author, "author_id": "demo_" + author,
+                    "is_demo": True, "created_at": ts, "updated_at": ts, "rev": 1,
+                }
+                _atomic_write(self._article_path(aid), _dump(doc))
+                self._changed(f"articles/art_{aid}.json")
+                added += 1
+            return {"added": added, "existing": 0, "total": self.demo_article_count()}
+
+    def clear_demo_articles(self, actor: dict | None = None) -> dict:
+        """테스트 기사 비우기 — is_demo 기사만 지우고 실제 운영 기사는 건드리지 않는다."""
+        if actor is not None:
+            self._require_admin(actor)
+        admin_actor = actor if (actor and has_perm(actor, "article.edit_all")) else \
+            {"id": "admin", "name": "관리자", "role": "admin"}
+        removed = skipped = 0
+        for doc in [d for d in self._iter_articles() if d.get("is_demo")]:
+            try:
+                self.delete_article(doc["id"], admin_actor)
+                removed += 1
+            except StoreError:
+                skipped += 1
+        return {"removed": removed, "skipped": skipped, "remaining": self.demo_article_count()}
+
+    def auto_seed_demo_if_empty(self) -> int:
+        """빈 DB(첫 설치·데모)일 때만 서버 시작 시 테스트 기사 50건을 한 번 채운다."""
+        marker = os.path.join(self.data_dir, ".demo_seeded")
+        if os.path.exists(marker):
+            return 0
+        added = 0
+        if not self._iter_articles():
+            added = self.seed_demo_articles().get("added", 0)
+        try:
+            os.makedirs(self.data_dir, exist_ok=True)
+            with open(marker, "w", encoding="utf-8") as f:
+                f.write(now_iso())
+        except OSError:
+            pass
+        return added
 
     def submit_article(self, article_id: str, actor: dict) -> dict:
         """기자 → 데스크로 송고."""
@@ -1600,6 +1845,25 @@ class Store:
             it["embargo_at"] = str(it.get("embargo_at") or "")
             it["clip_id"] = str(it.get("clip_id") or "")
             it["note"] = str(it.get("note") or "")[:300]
+            # v2.0.2 — 기본 틀 빈칸(placeholder) · 형식(fmt) · MIC ON/OFF
+            it["placeholder"] = bool(it.get("placeholder")) and it["custom"]
+            fmt = str(it.get("fmt") or "").strip()
+            if fmt not in CUE_FORMATS:
+                fmt = ""
+            if not fmt and not it["custom"] and it.get("type") in FORMAT_BY_TYPE:
+                fmt = FORMAT_BY_TYPE.get(it.get("type"))
+            it["fmt"] = fmt
+            it["fmt_label"] = fmt or ("비기사" if it["custom"] else (it.get("type") or ""))
+            mic_src = it.get("mic_override") if "mic_override" in it else it.get("mic")
+            mic_raw = str(mic_src or "").strip().lower()
+            if mic_raw not in ("on", "off"):
+                mic_raw = ""
+            auto_mic = default_mic(it)
+            it["mic_auto"] = auto_mic
+            it["mic_override"] = mic_raw
+            it["mic"] = mic_raw or auto_mic
+            it["mic_on"] = it["mic"] == "on"
+            it["mic_manual"] = bool(mic_raw)
             # v2.0 — 표준 아이콘 배지 · FLOAT/BREAK 행
             custom_keys = {c["key"] for c in self._load_custom_icons()}
             it["icons"] = icons.clean_keys(it.get("icons"), custom_keys)
@@ -1674,6 +1938,9 @@ class Store:
 
     def _cue_snapshot_item(self, art: dict, base: dict | None = None) -> dict:
         base = base or {}
+        fmt = str(base.get("fmt") or "").strip()
+        if fmt not in ("스트레이트", "전화", "중계", "자막", "앵커리드"):
+            fmt = FORMAT_BY_TYPE.get(str(art.get("type") or ""), "")
         return {
             "id": base.get("id") or "it_" + secrets.token_hex(4),
             "article_id": art["id"],
@@ -1688,6 +1955,8 @@ class Store:
             "note": str(base.get("note", ""))[:300],
             "subtitles": _clean_subtitles(art.get("subtitles")),
             "embargo_at": str(art.get("embargo_at") or ""),
+            "fmt": fmt,
+            "placeholder": False,
             **self._marks_from(base),
         }
 
@@ -1711,6 +1980,10 @@ class Store:
             out["break"] = bool(base.get("break"))
         if "row_kind" in base:
             out["row_kind"] = base.get("row_kind") or ""
+        if "mic" in base:
+            out["mic"] = str(base.get("mic") or "")
+        if "placeholder" in base:
+            out["placeholder"] = bool(base.get("placeholder"))
         return out
 
     def _cue_custom_item(self, raw: dict, base: dict | None = None) -> dict:
@@ -1737,6 +2010,9 @@ class Store:
             "clip_id": str(raw.get("clip_id") or base.get("clip_id") or "")[:80],
             "note": str(raw.get("note") or base.get("note") or "")[:300],
             "subtitles": [], "embargo_at": "",
+            "fmt": str(raw.get("fmt") if "fmt" in raw else base.get("fmt") or ""),
+            "placeholder": bool(raw.get("placeholder") if "placeholder" in raw else base.get("placeholder")),
+            "mic": str(raw.get("mic") if "mic" in raw else base.get("mic_override") or ""),
             **self._marks_from({**base, **({"read": raw["read"]} if raw.get("read") in READ_OPTIONS else {}),
                                 **({"audio": raw["audio"]} if raw.get("audio") in AUDIO_OPTIONS else {}),
                                 **({"prompter": raw["prompter"]} if "prompter" in raw else {}),
@@ -1775,17 +2051,26 @@ class Store:
                             merged = dict(base)
                             for k in ("title", "type", "duration_sec", "status", "note",
                                       "breaking", "author", "clip_id", "read", "audio",
-                                      "prompter", "slate", "icons", "float", "break", "row_kind"):
+                                      "prompter", "slate", "icons", "float", "break", "row_kind",
+                                      "fmt", "placeholder", "mic"):
                                 if k in raw:
                                     merged[k] = raw[k]
+                            if "mic" not in raw:
+                                merged["mic"] = base.get("mic_override") or ""
                             items.append(self._cue_custom_item(merged, base))
                         continue  # 이미 지워진 기사는 조용히 제외
                     base = old_by_id.get(raw.get("id")) or old_by_article.get(article_id) or {}
                     merged = dict(base)
                     for k in ("status", "note", "breaking", "read", "audio", "prompter", "slate",
-                              "icons", "float", "break", "row_kind"):
+                              "icons", "float", "break", "row_kind", "fmt", "mic"):
                         if k in raw:
                             merged[k] = raw[k]
+                    if "mic" not in raw:
+                        merged.pop("mic", None)
+                        if base.get("mic_override"):
+                            merged["mic"] = base["mic_override"]
+                    if base.get("mic_override") and "mic" not in raw:
+                        merged["mic"] = base["mic_override"]
                     if raw.get("duration_sec") not in (None, ""):
                         try:
                             art = {**art, "duration_sec": int(raw["duration_sec"])}
@@ -1842,6 +2127,115 @@ class Store:
                 doc["items"].append(item)
             else:
                 doc["items"].insert(max(0, min(len(doc["items"]), int(position))), item)
+            return self._write_cue(doc, actor)
+
+    def apply_cue_skeleton(self, date: str, news_id: str | None, actor: dict) -> dict:
+        """v2.0.2 — 빈 큐시트(0건)에 프로그램별 기본 틀을 채운다. 이미 항목이 있으면 덮어쓰지 않는다."""
+        with self.lock:
+            doc = self.get_cuesheet(date, news_id, create=True)
+            self._cue_writable(doc, actor)
+            if doc.get("items"):
+                raise Conflict("이미 편성된 항목이 있어 기본 틀을 덮어쓰지 않습니다.", code="not_empty")
+            prog = self.get_program(doc.get("news_id") or "") or {}
+            skel = build_cue_skeleton(doc.get("news_id"), prog.get("name"))
+            items = [self._cue_custom_item(dict(raw)) for raw in skel["items"]]
+            doc = {
+                **doc, "items": items, "status": "draft", "locked": False,
+                "target_sec": doc.get("target_sec") or skel["target_sec"],
+                "skeleton_seeded": True, "skeleton_id": skel["key"],
+            }
+            return self._write_cue(doc, actor)
+
+    def set_item_article(self, date: str, news_id: str | None, item_id: str, article_id: str,
+                         actor: dict) -> dict:
+        """행(빈칸·기존 행)에 기사를 연결한다 — 제목·소요·기자·기본 배지·누적 시간이 바로 바뀐다."""
+        with self.lock:
+            doc = self.get_cuesheet(date, news_id, create=True)
+            self._cue_writable(doc, actor)
+            it = next((x for x in doc["items"] if x["id"] == item_id), None)
+            if not it:
+                raise NotFound("큐시트 항목을 찾을 수 없습니다.")
+            art = self.get_article(article_id)
+            if any(x["id"] != item_id and x.get("article_id") == article_id for x in doc["items"]):
+                raise Conflict("이미 큐시트에 담긴 기사입니다.", code="duplicate_item")
+            base = {"id": it["id"], "status": it.get("status") or "대기",
+                    "note": "" if it.get("note") == PLACEHOLDER_NOTE else (it.get("note") or ""),
+                    "breaking": bool(it.get("breaking")), "float": bool(it.get("float")),
+                    "break": bool(it.get("break")), "row_kind": it.get("row_kind") or ""}
+            if it.get("icons"):
+                base["icons"] = list(it["icons"])
+            if it.get("placeholder") and it.get("read") in READ_OPTIONS:
+                # 기본 틀 빈칸의 앵커 캐릭터(남/여/투샷)를 기사 연결 뒤에도 그대로 이어받는다
+                base["read"] = it["read"]
+            if it.get("fmt") in ("스트레이트", "전화", "중계", "자막", "앵커리드"):
+                base["fmt"] = it["fmt"]
+            if it.get("mic_override"):
+                base["mic"] = it["mic_override"]
+            new = self._cue_snapshot_item(art, base)
+            new["id"] = it["id"]
+            new["placeholder"] = False
+            doc["items"][doc["items"].index(it)] = new
+            return self._write_cue(doc, actor)
+
+    def set_item_format(self, date: str, news_id: str | None, item_id: str, fmt: str, actor: dict) -> dict:
+        """v2.0.2 — 행의 형식(구분)을 바꾼다. 기존 type·badge·AUDIO·VIDEO·아이콘과 호환되는 값으로 맞춘다."""
+        fmt = str(fmt or "").strip()
+        if fmt not in CUE_FORMATS:
+            raise ValidationError("형식은 " + "/".join(x or "자동" for x in CUE_FORMATS) + " 중 하나입니다.")
+        with self.lock:
+            doc = self.get_cuesheet(date, news_id, create=True)
+            self._cue_writable(doc, actor)
+            found = False
+            for it in doc["items"]:
+                if it["id"] != item_id:
+                    continue
+                found = True
+                it["fmt"] = fmt
+                r = str(it.get("read") or "")
+                if fmt in FORMAT_AUDIO:
+                    it["audio"] = FORMAT_AUDIO[fmt]
+                if fmt == "리포트":
+                    if r == "":
+                        it["read"] = "male_vcr"
+                    elif r in ("male", "female", "both"):
+                        it["read"] = r + "_vcr"
+                elif fmt in ("단신", "스트레이트", "앵커리드"):
+                    if r in ("male_vcr", "female_vcr", "both_vcr"):
+                        it["read"] = r[:-4]
+                    elif r == "vcr":
+                        it["read"] = "male"
+                if not it.get("custom") and fmt in FORMAT_TYPE:
+                    it["type"] = FORMAT_TYPE[fmt]
+                key = FORMAT_ICON.get(fmt)
+                if key:
+                    cur = list(it.get("icons") or [])
+                    if key not in cur:
+                        cur.append(key)
+                        it["icons"] = cur
+            if not found:
+                raise NotFound("큐시트 항목을 찾을 수 없습니다.")
+            return self._write_cue(doc, actor)
+
+    def set_item_mic(self, date: str, news_id: str | None, item_id: str, mic, actor: dict) -> dict:
+        """v2.0.2 — MIC ON/OFF 수동 지정(''이면 형식 연동 자동값으로 되돌린다)."""
+        if isinstance(mic, bool):
+            mic = "on" if mic else "off"
+        mic = str(mic or "").strip().lower()
+        if mic in ("auto", "default"):
+            mic = ""
+        if mic not in ("", "on", "off"):
+            raise ValidationError("MIC 값은 on/off(또는 자동)입니다.")
+        with self.lock:
+            doc = self.get_cuesheet(date, news_id, create=True)
+            self._cue_writable(doc, actor)
+            found = False
+            for it in doc["items"]:
+                if it["id"] == item_id:
+                    it["mic"] = mic
+                    it["mic_override"] = mic
+                    found = True
+            if not found:
+                raise NotFound("큐시트 항목을 찾을 수 없습니다.")
             return self._write_cue(doc, actor)
 
     def remove_cue_item(self, date: str, news_id: str | None, item_id: str, actor: dict) -> dict:
@@ -1907,8 +2301,8 @@ class Store:
             raise ValidationError("VIDEO 아이콘은 " + "/".join(k or "없음" for k in READ_OPTIONS) + " 중 하나입니다.")
         if audio is not None and audio not in AUDIO_OPTIONS:
             raise ValidationError("AUDIO 표시는 " + "/".join(k or "없음" for k in AUDIO_OPTIONS) + " 중 하나입니다.")
-        if not any(k in patch for k in ("read", "audio", "prompter", "slate", "icons", "float", "break", "row_kind")):
-            raise ValidationError("바꿀 표시(read·audio·prompter·slate·icons·float·break)가 없습니다.")
+        if not any(k in patch for k in ("read", "audio", "prompter", "slate", "icons", "float", "break", "row_kind", "mic")):
+            raise ValidationError("바꿀 표시(read·audio·prompter·slate·icons·float·break·mic)가 없습니다.")
         with self.lock:
             doc = self.get_cuesheet(date, news_id, create=True)
             self._cue_writable(doc, actor)
@@ -1926,6 +2320,14 @@ class Store:
                     it["slate"] = str(patch.get("slate") or "").strip()[:SLATE_MAX]
                 if "icons" in patch:
                     it["icons"] = patch.get("icons")
+                if "mic" in patch:
+                    mv = patch.get("mic")
+                    if isinstance(mv, bool):
+                        mv = "on" if mv else "off"
+                    mv = str(mv or "").strip().lower()
+                    mv = mv if mv in ("on", "off") else ""
+                    it["mic"] = mv
+                    it["mic_override"] = mv
                 if "float" in patch:
                     it["float"] = bool(patch.get("float"))
                     if "row_kind" not in patch:
@@ -2072,6 +2474,10 @@ class Store:
                 "icons": it.get("icons") or [], "icon_badges": it.get("icon_badges") or [],
                 "float": bool(it.get("float")), "break": bool(it.get("break")),
                 "row_kind": it.get("row_kind", ""), "row_kind_label": it.get("row_kind_label", ""),
+                "fmt": it.get("fmt", ""), "fmt_label": it.get("fmt_label", ""),
+                "placeholder": bool(it.get("placeholder")),
+                "mic": it.get("mic", "off"), "mic_on": bool(it.get("mic_on")),
+                "mic_auto": it.get("mic_auto", "off"), "mic_manual": bool(it.get("mic_manual")),
                 "subtitles": it.get("subtitles") or [],
                 "embargo_at": it.get("embargo_at", ""),
                 "anchor": art.get("anchor", ""), "body": art.get("body", ""),
@@ -3168,6 +3574,9 @@ class Store:
             out.append({"key": key, "label": meta["label"], "desc": meta["desc"],
                         "perms": sorted(p for p in ROLE_PERMS.get(key, set()) if p != "*")})
         return out
+
+    def permissions_catalog(self) -> list[dict]:
+        return [dict(p) for p in PERMISSION_CATALOG]
 
     def _changed(self, key: str) -> None:
         self.change_count = int(getattr(self, "change_count", 0)) + 1

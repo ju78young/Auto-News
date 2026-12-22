@@ -31,6 +31,17 @@ tr.break td { background: #eef2f7; }
 b.brk-b { background: #334155 !important; color: #fff !important; padding: 0 calc(.9mm * var(--k)); border-radius: .8mm; }
 /* 남앵커·여앵커·투샷 캐릭터 이미지 (VIDEO 칸 · 아이콘 배지) */
 img.panchor { width: calc(7.6mm * var(--k)); height: calc(7.6mm * var(--k)); object-fit: contain; display: inline-block; vertical-align: middle; margin-right: calc(.9mm * var(--k)); }
+/* v2.0.2 — AUDIO 칸 MIC ON(유지)/MIC OFF 표기 */
+.cs-table td.aud .pmic {
+  display: block; width: fit-content; margin: calc(.35mm * var(--k)) 0 0 0; padding: 0 calc(.7mm * var(--k));
+  border-radius: calc(.8mm * var(--k)); font-size: calc(5.9pt * var(--k)); font-weight: 800;
+  letter-spacing: -.1pt; vertical-align: middle; border: .5pt solid #111; line-height: 1.25; white-space: nowrap;
+}
+.cs-table td.aud .pmic.on { background: #111; color: #fff; }
+.cs-table td.aud .pmic.off { background: #fff; color: #777; border-color: #999; }
+@media print {
+  .cs-table td.aud .pmic.on { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}
 @media print {
   .cs-brand, .cs-bt, .cs-table td.title .pb, .cs-table td.title .pbi, b.brk-b { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }

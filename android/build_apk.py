@@ -39,8 +39,8 @@ def sync_assets():
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="뉴스 데스크 안드로이드 APK 빌드")
-    ap.add_argument("--version", default="2.0.1")
-    ap.add_argument("--version-code", default="7")
+    ap.add_argument("--version", default="2.0.2")
+    ap.add_argument("--version-code", default="8")
     ap.add_argument("--release", action="store_true")
     ap.add_argument("--out", default=os.path.join(ROOT, "dist"))
     args = ap.parse_args(argv)

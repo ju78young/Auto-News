@@ -209,3 +209,78 @@ body.light .item .cc span { color: #1f4f8a; border-color: #b8d3f2; background: #
 .item .readchip.r-both, .item .readchip.r-both_vcr { background: #362a63; color: #ddd2ff; border-color: #5a4a92; }
 .item .readchip.r-vcr { background: #e9edf3; color: #17202c; border-color: #e9edf3; }
 .item .kindchip { background: rgba(120, 180, 255, .14); color: #9fd0ff; border-color: rgba(120, 180, 255, .35); }
+
+/* ═══════════════ v2.0.2 — 음성 자동 스크롤 · 앵커/형식/MIC 배지 · 컨트롤 보강 ═══════════════ */
+/* 상단 음성 자동 스크롤 바 (헤더 안 두 번째 줄 — 헤더 높이를 ResizeObserver 가 --hdr 로 자동 반영) */
+.pvoice {
+  flex: 1 1 100%; display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap;
+  padding: 5px 0 2px; border-top: 1px solid rgba(34, 48, 68, .7); margin-top: 2px;
+}
+.pvoice .pgroup { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.pvoice .lab { font-size: 11.5px; color: var(--dim); font-weight: 700; }
+.vseg { display: inline-flex; background: #121b28; border: 1px solid var(--line); border-radius: 9px; padding: 2px; gap: 2px; }
+.vseg button {
+  background: transparent; color: #94a3b8; border: 0; border-radius: 7px; padding: 4px 10px;
+  font-size: 12px; font-weight: 800; cursor: pointer; white-space: nowrap;
+}
+.vseg button:hover { color: #e2e8f0; }
+.vseg button.on { background: #2563eb; color: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
+.vseg button[data-vmode="volume"].on { background: #15803d; }
+.vseg button[data-vmode="word"].on { background: #7c3aed; }
+.pvoice select {
+  background: #131b27; color: var(--ink); border: 1px solid var(--line); border-radius: 8px;
+  padding: 4px 7px; font-size: 12px; max-width: 150px;
+}
+.pvoice input[type="range"] { width: 100px; accent-color: #22c55e; }
+.pvoice .val { font-size: 11.5px; color: var(--ink); width: 24px; text-align: right; font-variant-numeric: tabular-nums; }
+.lmeter {
+  position: relative; width: 150px; height: 12px; border-radius: 999px; background: #111a26;
+  border: 1px solid var(--line); overflow: hidden; flex: none;
+}
+.lmeter > i {
+  display: block; height: 100%; width: 0%; border-radius: 999px;
+  background: linear-gradient(90deg, #22c55e 0%, #a3e635 55%, #f59e0b 80%, #ef4444 100%);
+  transition: width .06s linear;
+}
+.lmeter > b.thr {
+  position: absolute; top: -1px; bottom: -1px; width: 2px; background: #f8fafc; opacity: .9; left: 26%;
+  box-shadow: 0 0 0 1px rgba(0,0,0,.4);
+}
+.vstate {
+  font-size: 11.5px; font-weight: 800; color: #93c5fd; background: #12233a; border: 1px solid #1e3a5f;
+  border-radius: 999px; padding: 2px 9px; white-space: nowrap;
+}
+.vstate.live { color: #86efac; background: #0f2b1c; border-color: #166534; }
+.vstate.warn { color: #fcd34d; background: #2c230d; border-color: #78591a; }
+.vstate.err { color: #fca5a5; background: #2d1215; border-color: #7f1d1d; }
+.hint-v { font-size: 11.5px; color: #8fa2b6; }
+
+/* 프롬프터 꼭지 머리 — 앵커 캐릭터 PNG · 형식 · MIC ON/OFF */
+.item .panchor { width: 1.25em; height: 1.25em; object-fit: contain; border-radius: 22%; background: #fff; border: 1px solid #93c5fd; vertical-align: middle; flex: none; }
+.item .fmtchip {
+  font-size: .42em; font-weight: 800; border-radius: 7px; padding: 2px 8px; border: 1px solid #2f5f92;
+  background: #15304f; color: #bfdcff; white-space: nowrap; vertical-align: middle;
+}
+.item .fmtchip.f-리포트 { background: #1e2a5a; border-color: #3b4f9a; color: #c7d2fe; }
+.item .fmtchip.f-단신, .item .fmtchip.f-스트레이트 { background: #103a2a; border-color: #1f7a55; color: #a7f3d0; }
+.item .fmtchip.f-전화 { background: #0b3340; border-color: #0e7490; color: #a5f3fc; }
+.item .fmtchip.f-중계 { background: #4a1414; border-color: #b91c1c; color: #fecaca; }
+.item .fmtchip.f-자막 { background: #33165a; border-color: #7c3aed; color: #ddd6fe; }
+.item .micchip {
+  font-size: .42em; font-weight: 900; border-radius: 999px; padding: 2px 10px; letter-spacing: .02em;
+  white-space: nowrap; vertical-align: middle; border: 1px solid transparent;
+}
+.item .micchip.on { background: #16a34a; color: #04220f; box-shadow: 0 0 0 2px rgba(22, 163, 74, .28); }
+.item .micchip.off { background: #1e293b; color: #7c8ba1; border-color: #334155; }
+.item .ihead { align-items: center; }
+
+/* 하단 컨트롤 보강 버튼 */
+.pcontrols button.small { min-width: 34px; height: 34px; padding: 0 8px; font-size: 14px; font-weight: 800; }
+.pcontrols button.toggle.on { background: #1d4ed8; border-color: #3b82f6; color: #fff; }
+.pcontrols button.toggle { white-space: nowrap; padding: 0 10px; font-size: 12.5px; font-weight: 800; }
+@media (max-width: 900px) {
+  .pvoice .lab { display: none; }
+  .lmeter { width: 100px; }
+  .pvoice input[type="range"] { width: 78px; }
+  .vseg button { padding: 4px 8px; font-size: 11.5px; }
+}

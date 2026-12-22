@@ -9,7 +9,8 @@
   const mmss = (s) => H().mmss(s);
   const STATUS_LABEL = { draft: '작성중', submitted: '송고', approved: '승인', rejected: '반려' };
   const ITEM_STATUS = ['대기', '준비', 'ON AIR', '완료', 'SKIP'];
-  const TYPE_OPTIONS = ['리포트', '단신', '대담', '스팟', '인터뷰', '영상', '기타'];
+  const TYPE_OPTIONS = ['리포트', '단신', '스트레이트', '전화', '중계', '자막', '대담', '스팟', '인터뷰', '영상', '기타'];
+  const CUE_FORMAT_OPTIONS = ['', '리포트', '단신', '스트레이트', '앵커리드', '전화', '중계', '자막', '대담', '인터뷰', '스팟', '영상'];
 
   let API = null;
   let cloudRefreshTimer = null;
@@ -26,12 +27,22 @@
     edLock: null, edLockTimer: null,
     dragId: null,
     // v2.0
-    icons: null, templates: [], roles: [], inbox: [], archive: [],
+    icons: null, templates: [], roles: [], inbox: [], archive: [], permissions: [],
     selArticleId: null, selItemId: null, artCache: {}, revCache: {},
     edTab: 'tv', edRevisions: [], edHistId: null,
     ubcStatus: null, bt: null, btTimer: null, archiveOpen: false,
+    // v2.0.2 — 아이콘 선택 · 기사 선택 팝업
+    iconItemId: null, iconDraft: new Set(), iconDraftFloat: false,
+    iconCtx: 'all', iconPrevCtx: null, iconDraftMic: null, anchorVcr: false,
+    apMode: null, apItemId: null, apQ: '', apStatus: '', apType: '', apList: [], apUsed: new Set(), apSeq: 0,
   };
-  const isDesk = () => ['admin', 'desk'].includes((S.me || {}).role || '');
+  const isDesk = () => {
+    const role = (S.me || {}).role || '';
+    if (role === 'admin') return true;
+    const perms = (S.me && S.me.perms) || [];
+    return perms.includes('cue.edit') || (role === 'desk' && !Array.isArray(S.me.perms));
+  };
+  const can = (perm) => isAdmin() || ((S.me && S.me.perms) || []).includes(perm);
   const canExport = () => ['admin', 'desk', 'editor'].includes((S.me || {}).role || '');
   const roleLabelOf = (role) => {
     const r = S.roles.find(x => x.key === role);
@@ -103,6 +114,31 @@
     };
   }
 
+  /* ───────────── v2.0.2 라이트 / 다크 테마 (조정실 고대비) ───────────── */
+  const THEME_KEY = 'nd.theme';
+  function currentTheme() {
+    try { return localStorage.getItem(THEME_KEY) === 'dark' ? 'dark' : 'light'; } catch (e) { return 'light'; }
+  }
+  function applyTheme(theme, save) {
+    const val = theme === 'dark' ? 'dark' : 'light';
+    document.documentElement.setAttribute('data-theme', val);
+    if (document.body) document.body.setAttribute('data-theme', val);
+    $$('#theme-seg button[data-theme-set]').forEach(b => b.classList.toggle('on', b.dataset.themeSet === val));
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', val === 'dark' ? '#070c15' : '#111827');
+    if (save) { try { localStorage.setItem(THEME_KEY, val); } catch (e) {} }
+  }
+  function bindTheme() {
+    applyTheme(currentTheme(), false);
+    const seg = $('#theme-seg');
+    if (!seg) return;
+    seg.addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-theme-set]');
+      if (!b) return;
+      applyTheme(b.dataset.themeSet, true);
+    });
+  }
+
   /* ─────────────────────────── 시작 ─────────────────────────── */
   async function boot() {
     await window.ND.readyPromise;
@@ -147,7 +183,30 @@
 
   async function loadRoles() {
     if (!API.listRoles) return;
-    try { const r = await API.listRoles(); S.roles = r.roles || []; } catch (e) { S.roles = []; }
+    try { const r = await API.listRoles(); S.roles = r.roles || []; S.permissions = r.permissions || []; } catch (e) { S.roles = []; }
+    renderNewUserPerms();
+  }
+
+  function defaultPermsForRole(role) {
+    const r = S.roles.find(x => x.key === role);
+    if (!r) return [];
+    if (role === 'admin') return (S.permissions || []).map(p => p.key);
+    return r.perms || [];
+  }
+  function permsGridHtml(selected) {
+    const set = new Set(selected || []);
+    return (S.permissions || []).map(p =>
+      `<label class="${set.has(p.key) ? 'on' : ''}"><input type="checkbox" value="${esc(p.key)}" ${set.has(p.key) ? 'checked' : ''}>${esc(p.label)}</label>`).join('')
+      || '<span class="hint tiny">권한 목록을 불러오는 중…</span>';
+  }
+  function renderNewUserPerms() {
+    const box = $('#user-perms-new');
+    if (!box) return;
+    const role = ($('#user-role-new') || {}).value || 'reporter';
+    box.innerHTML = permsGridHtml(defaultPermsForRole(role));
+  }
+  function selectedPermsFrom(box) {
+    return $$('input[type="checkbox"]:checked', box).map(el => el.value);
   }
 
   async function loadTemplates() {
@@ -162,6 +221,9 @@
     const d = S.cueDate || todayStr();
     const wd = ['일', '월', '화', '수', '목', '금', '토'][new Date(d + 'T00:00:00').getDay()] || '';
     el.textContent = `${d.replace(/-/g, '. ')}. (${wd}) · ${newsName(currentNews()) || '뉴스'}`;
+    const q = '?date=' + encodeURIComponent(d) + '&news=' + encodeURIComponent(currentNews() || '');
+    const np = $('#nav-prompter'); if (np) np.href = 'prompter.html' + q;
+    const nv = $('#nav-viewer'); if (nv) nv.href = 'viewer.html' + q;
   }
 
  async function loadPublicUsers() {
@@ -172,6 +234,25 @@
       if (!r.admin_configured) $('#setup-box').classList.remove('hidden');
       else $('#setup-box').classList.add('hidden');
     } catch (e) { /* 무시 */ }
+  }
+
+  function renderServerRole() {
+    const host = String(location.hostname || '').toLowerCase();
+    const port = String(location.port || '');
+    const cur = host + (port && port !== '80' && port !== '443' ? ':' + port : '');
+    let cfg = '';
+    try { cfg = String(((S.status && S.status.settings) || {}).main_server || (S.settings && S.settings.main_server) || '').trim(); } catch (e) {}
+    const norm = (h) => String(h || '').toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/:(80|443)$/, '');
+    const localHost = ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(host);
+    const isMain = API.mode === 'server' && (localHost || (cfg && (norm(cfg) === norm(cur) || norm(cfg).split(':')[0] === host)));
+    const text = isMain ? '🟢 메인 서버' : '🔵 원격 접속 → 메인 서버';
+    const cls = 'server-role ' + (isMain ? 'main' : 'remote');
+    const chip = $('#server-role-chip');
+    if (chip) { chip.textContent = text; chip.className = 'chip ' + cls; chip.title = isMain ? '이 화면이 전산실 메인 서버입니다.' : ('원격 접속입니다' + (cfg ? ' · 메인 서버 ' + cfg : '')); }
+    const b2 = $('#main-server-badge-settings');
+    if (b2) { b2.textContent = text; b2.className = 'chip ' + cls; }
+    const inp = $('#set-main-server');
+    if (inp && document.activeElement !== inp) inp.value = cfg;
   }
 
   async function refreshStatus() {
@@ -191,7 +272,7 @@
     const cls = mode === 'drive' ? 'mode-drive' : isCloud ? 'mode-cloud'
       : mode === 'demo' ? 'mode-demo' : 'mode-local';
     [chip, chip2].forEach(el => { if (el) { el.textContent = label; el.className = 'chip ' + cls; } });
-    const ver = (S.status && S.status.version) || '2.0.1';
+    const ver = (S.status && S.status.version) || '2.0.2';
     if ($('#app-ver')) $('#app-ver').textContent = 'v' + ver;
     if ($('#server-chip')) {
       const okServer = API.mode === 'server';
@@ -237,6 +318,7 @@
       $('#lan-all').innerHTML = (lan.lan_urls || []).map((u, i) => `<li>${i === 0 ? '▶ ' : '· '}${esc(u)}</li>`).join('');
     }
     renderServerPanel();
+    renderServerRole();
   }
 
   /* ─────────── 서버 상태 · 사내망 접속(설정 탭) ─────────── */
@@ -343,6 +425,32 @@
     $('#who').textContent = '';
   }
 
+  function applyRoleUi() {
+    const tabs = {
+      articles: can('articles.view') || can('article.create'),
+      cuesheet: can('cues.view'),
+      planning: can('planning.view'),
+      inbox: can('inbox.view'),
+      notices: can('notice.own') || can('articles.view'),
+      settings: isAdmin() || can('settings.view'),
+    };
+    $$('#mainnav button[data-view]').forEach(b => {
+      const v = b.dataset.view;
+      if (v in tabs) b.classList.toggle('hidden', !tabs[v]);
+    });
+    $$('.admin-only').forEach(el => el.classList.toggle('hidden', !isAdmin()));
+    const np = $('#nav-prompter'); if (np) np.classList.toggle('hidden', !(can('prompter.open') || can('cues.view')));
+    const nv = $('#nav-viewer'); if (nv) nv.classList.toggle('hidden', !(can('viewer.open') || can('cues.view') || can('viewer')));
+    if (!tabs[S.view] || S.view === 'articles' && !tabs.articles) {
+      S.view = tabs.cuesheet ? 'cuesheet' : (tabs.articles ? 'articles' : 'cuesheet');
+    }
+    $$('#mainnav button[data-view]').forEach(b => b.classList.toggle('on', b.dataset.view === S.view));
+    ['articles', 'cuesheet', 'planning', 'inbox', 'notices', 'settings'].forEach(v => {
+      const el = $('#view-' + v);
+      if (el) el.classList.toggle('hidden', v !== S.view);
+    });
+  }
+
   async function enterApp() {
     S.me = API.me;
     $('#login').classList.add('hidden');
@@ -350,18 +458,25 @@
     const roleLabel = roleLabelOf(S.me ? S.me.role : '');
     $('#who').textContent = S.me ? (S.me.name + (roleLabel ? ' · ' + roleLabel : '')) : '';
     $('#nav-settings').classList.toggle('hidden', false);
-    await Promise.all([loadArticles(), loadNotices(), loadPrograms(), loadIcons(), loadRoles(), loadTemplates()]);
-    if (isDesk()) { await loadCue(); }
-    if (isAdmin()) { await loadSettings(); }
-    else {
+    // v2.0.2 — 역할/개별 권한에 따라 탭·버튼을 먼저 갈라 둔다(아나운서는 큐시트·프롬프터·뷰어만)
+    S.view = (can('articles.view') || can('article.create')) ? 'articles' : 'cuesheet';
+    applyRoleUi();
+    const jobs = [loadPrograms(), loadIcons(), loadRoles(), loadTemplates()];
+    if (can('articles.view') || can('article.create')) jobs.push(loadArticles());
+    if (can('notice.own') || can('articles.view')) jobs.push(loadNotices());
+    await Promise.all(jobs);
+    if (isDesk()) {
+      $('#cue-confirm').classList.remove('hidden');
+    } else {
       $('#cue-confirm').classList.add('hidden'); $('#cue-unlock').classList.add('hidden');
       $('#cue-complete').classList.add('hidden'); $('#cue-complete-cancel').classList.add('hidden');
     }
-    await loadTodayPlan();
+    if (isAdmin() || can('settings.view')) { await loadSettings(); }
+    if (can('planning.view')) { await loadTodayPlan(); }
     await refreshStatus();
     updateMePerm();
     startBtTimer();
-    if ($('#icon-palette-card')) $('#icon-palette-card').open = window.innerWidth >= 900;
+    await switchView(S.view);
   }
 
   async function signOut(silent) {
@@ -439,6 +554,12 @@
 
   /* ─────────────────────────── 내비 ─────────────────────────── */
   function switchView(view) {
+    const allowed = {
+      articles: can('articles.view') || can('article.create'),
+      cuesheet: can('cues.view'), planning: can('planning.view'), inbox: can('inbox.view'),
+      notices: can('notice.own') || can('articles.view'), settings: isAdmin() || can('settings.view'),
+    };
+    if (allowed[view] === false) return;
     S.view = view;
     $$('#mainnav button').forEach(b => b.classList.toggle('on', b.dataset.view === view));
     ['articles', 'cuesheet', 'planning', 'inbox', 'notices', 'settings'].forEach(v => {
@@ -1152,6 +1273,11 @@
     S.cueSummaries = await API.listCuesheets(date).catch(() => []);
     let cue = null;
     try { cue = await API.getCuesheet(date, news); } catch (e) { cue = null; }
+    // v2.0.2 — 빈 큐시트(0건)이고 데스크(편집 권한)이면 프로그램 기본 틀을 자동으로 채운다.
+    // 이미 항목이 있는 큐시트(≥1건)는 절대 건드리지 않는다(서버도 409 로 막는다).
+    if (isDesk() && (!cue || !(cue.items || []).length) && !(cue && cue.skeleton_seeded)) {
+      try { cue = await API.applyCueSkeleton(date, news); } catch (e) { /* 권한·잠금 등은 조용히 빈 화면 유지 */ }
+    }
     S.cue = cue || { date, news_id: news, news_name: newsName(news), title: '', status: 'draft',
                      locked: false, target_sec: 0, items: [], rev: 1 };
     const itemIds = (S.cue.items || []).map(i => i.id);
@@ -1209,12 +1335,100 @@
     const cur = it.read || '';
     const meta = VIDEO_META[cur] || VIDEO_META[''];
     const img = READ_IMG[cur];
-    return `<span class="readpick r-${cur || 'none'}" title="VIDEO — ${meta.label}">
-      ${img ? `<img class="rp-img" src="${img}" alt="${esc(meta.short)}">` : `<svg class="ic"><use href="#${meta.icon}"/></svg>`}
+    const inner = img ? `<img src="${img}" alt="${esc(meta.short)}">` : `<svg class="ic"><use href="#${meta.icon}"/></svg>`;
+    return `<span class="readpick r-${cur || 'none'}" title="VIDEO — ${meta.label} · 캐릭터를 누르면 남→여→투샷 순환">
+      <button type="button" class="rp-cycle" data-act="anchor-cycle" title="클릭: 남→여→투샷 순환" ${disabled ? 'disabled' : ''}>${inner}</button>
       <select data-act="read" aria-label="VIDEO 아이콘" ${disabled ? 'disabled' : ''}>
         ${Object.keys(VIDEO_META).map(k => `<option value="${k}" ${k === cur ? 'selected' : ''}>${VIDEO_META[k].short}</option>`).join('')}
       </select>
     </span>`;
+  }
+
+  function formatOptions(cur) {
+    const list = (!cur || CUE_FORMAT_OPTIONS.includes(cur)) ? CUE_FORMAT_OPTIONS.slice() : CUE_FORMAT_OPTIONS.concat([cur]);
+    return list.map(f => `<option value="${esc(f)}" ${f === cur ? 'selected' : ''}>${f ? esc(f) : '형식'}</option>`).join('');
+  }
+
+  /* ───────────── v2.0.2 컨텍스트(항목)별 아이콘 그룹 ─────────────
+     모든 30종을 한번에 띄우지 않고 누른 칸의 그룹만 보여 준다.
+       anchor → 남(A-M)·여(A-F)·투샷(2S) 3개
+       video  → 영상·소스 + 현장 중계·전송 11종
+       audio  → MIC ON/OFF + 오디오 5종
+       status → 편성·상태 + 제보/속보 9종 */
+  const PICKER_CTX = {
+    anchor: { title: '앵커 선택', sub: '누가 읽는지 — 남(A-M) · 여(A-F) · 투샷(2S) 3개만', keys: [] },
+    video: { title: '영상·중계 아이콘', sub: '영상·소스 + 현장 중계·전송',
+      keys: ['vcr', 'vcr_done', 'cg', 'arch', 'chart', 'sng', 'lte', 'drone', 'tel', 'zoom', 'cam'] },
+    audio: { title: '오디오 · MIC', sub: 'MIC ON(유지) / MIC OFF + 오디오 5종',
+      keys: ['nat', 'nar', 'bgm', 'mute', 'trans'] },
+    status: { title: '편성·상태 배지', sub: '편성·상태 + 제보/속보',
+      keys: ['title', 'head', 'cm', 'float', 'ok', 'emb', 'noclip', 'sns', 'brk'] },
+    all: { title: '전체 아이콘', sub: '5그룹 30종', keys: null },
+  };
+  const PICKER_CTX_CUSTOM_GROUPS = { video: ['field', 'video'], audio: ['audio'], status: ['status'] };
+  const ANCHOR_ICON_KEYS = ['am', 'af', '2s'];
+  const STATUS_CHIP_KEYS = PICKER_CTX.status.keys.concat(['gst', 'live']);
+  const PICKER_CTX_KEYS_FOR_TEST = { anchor: [], video: PICKER_CTX.video.keys.slice(), audio: PICKER_CTX.audio.keys.slice(), status: PICKER_CTX.status.keys.slice() };
+
+  function allIconsList() {
+    if (S.icons && S.icons.icons && S.icons.icons.length) return S.icons.icons;
+    return (window.NDIcons ? NDIcons.icons.map(i => ({ ...i, custom: false })) : []);
+  }
+  function iconGroupsList() {
+    if (S.icons && S.icons.groups && S.icons.groups.length) return S.icons.groups;
+    return (window.NDIcons ? NDIcons.groups : []);
+  }
+  /* ctx 그룹에 해당하는 아이콘만 골라낸다(커스텀 아이콘은 자기 그룹이 속하면 함께 포함). */
+  function iconsInCtx(ctx) {
+    const all = allIconsList();
+    const def = PICKER_CTX[ctx];
+    if (!def || !def.keys) return all;
+    const set = new Set(def.keys);
+    const cg = PICKER_CTX_CUSTOM_GROUPS[ctx] || [];
+    return all.filter(i => set.has(i.key) || (i.custom && cg.includes(i.group)));
+  }
+  function badgeKeysOf(it) {
+    return (it.icon_badges || it.icons || []).filter(k => k !== 'float' && !ANCHOR_ICON_KEYS.includes(k));
+  }
+  function keysIn(it, keys) { return badgeKeysOf(it).filter(k => keys.includes(k)); }
+  function chipBadgesHtml(keys) {
+    if (!keys.length || !window.NDIcons) return '<span class="chip-plus">＋</span>';
+    const extra = iconsExtraMap();
+    return keys.map(k => {
+      const info = NDIcons.iconInfo(k, extra);
+      if (!info) return '';
+      if (info.custom && info.data_url) return `<span class="cbadge custom" title="${escAttr(info.label || info.abbr)}"><img src="${info.data_url}" alt=""></span>`;
+      return `<span class="cbadge" title="${escAttr((info.abbr || '') + ' · ' + (info.label || ''))}">${NDIcons.badgeSvg(info, { size: 22 })}</span>`;
+    }).join('');
+  }
+  /* 행 선택 칩 — 누르면 그 항목의 아이콘 팝업만 연다 */
+  function anchorChip(it, disabled) {
+    const cur = it.read || '';
+    const meta = VIDEO_META[cur] || VIDEO_META[''];
+    const img = READ_IMG[cur];
+    const inner = img ? `<img src="${img}" alt="">` : `<svg class="ic"><use href="#i-user"/></svg>`;
+    return `<button type="button" class="rowchip anchor-chip ${cur ? 'on' : 'empty'}" data-act="anchor"
+      title="앵커 선택 — 누르면 남(A-M) · 여(A-F) · 투샷(2S) 3개만 나옵니다" ${disabled ? 'disabled' : ''}>
+      <span class="chip-ic">${inner}</span><span class="chip-k">앵커</span><b class="chip-v">${cur ? esc(meta.short) : '선택'}</b></button>`;
+  }
+  function videoChip(it, disabled) {
+    const keys = keysIn(it, PICKER_CTX.video.keys);
+    return `<button type="button" class="rowchip video-chip ${keys.length ? 'has' : ''}" data-act="video"
+      title="영상·소스 · 현장 중계 아이콘 선택 (${keys.length}개 붙음)" ${disabled ? 'disabled' : ''}>
+      <span class="chip-k">영상·중계</span><span class="chip-badges">${chipBadgesHtml(keys)}</span></button>`;
+  }
+  function audioChip(it, disabled) {
+    const keys = keysIn(it, PICKER_CTX.audio.keys);
+    return `<button type="button" class="rowchip audio-chip ${it.mic_on ? 'mic-on' : 'mic-off'}" data-act="audio"
+      title="MIC ON(유지) / MIC OFF · 오디오(NAT·NAR·BGM·무음·통역) 선택" ${disabled ? 'disabled' : ''}>
+      <span class="chip-k">MIC</span><b class="chip-v">${it.mic_on ? 'ON' : 'OFF'}</b>
+      <span class="chip-k sub">오디오</span><span class="chip-badges">${chipBadgesHtml(keys)}</span></button>`;
+  }
+  function statusChip(it, disabled) {
+    const keys = keysIn(it, STATUS_CHIP_KEYS);
+    return `<button type="button" class="rowchip status-chip ${keys.length ? 'has' : ''}" data-act="statusicons"
+      title="편성·상태 + 제보/속보 배지 선택 (${keys.length}개 붙음)" ${disabled ? 'disabled' : ''}>
+      <span class="chip-k">편성·상태</span><span class="chip-badges">${chipBadgesHtml(keys)}</span></button>`;
   }
 
   /* 행 표시 — AUDIO(사진 양식의 A/A·VCR 글자) · P(프롬프터) · S(서브·슬레이트 번호) */
@@ -1238,7 +1452,8 @@
   }
 
   function kindBadge(it) {
-    if (!it.custom) return '';
+    if (!it.custom || it.placeholder) return '';
+    if (it.type === '기타' && (it.fmt || String(it.title || '').includes('멘트'))) return '';
     const meta = KIND_META[it.type] || { icon: 'i-doc', label: it.type || '비기사' };
     return `<span class="kind k-${esc(it.type || '기타')}"><svg class="ic"><use href="#${meta.icon}"/></svg>${esc(meta.label)}</span>`;
   }
@@ -1249,16 +1464,22 @@
     return map;
   }
 
-  function runIconsHtml(it) {
-    const keys = (it.icon_badges || it.icons || []).filter(k => k !== 'float');
-    if (!keys.length || !window.NDIcons) return '';
+  function badgesHtml(keys) {
+    const list = (keys || []).filter(k => k !== 'float');
+    if (!list.length || !window.NDIcons) return '';
     const extra = iconsExtraMap();
-    return `<span class="run-icons">${keys.map(k => {
+    return list.map(k => {
       const info = NDIcons.iconInfo(k, extra);
       if (!info) return '';
       if (info.custom && info.data_url) return `<span class="cbadge custom" title="${escAttr(info.label || info.abbr)}"><img src="${info.data_url}" alt=""></span>`;
       return `<span class="cbadge" title="${escAttr((info.abbr || '') + ' · ' + (info.label || ''))}">${NDIcons.badgeSvg(info, { size: 28 })}</span>`;
-    }).join('')}</span>`;
+    }).join('');
+  }
+
+  function runIconsHtml(it) {
+    const keys = (it.icon_badges || it.icons || []).filter(k => k !== 'float');
+    const inner = badgesHtml(keys);
+    return inner ? `<span class="run-icons">${inner}</span>` : '';
   }
   function escAttr(s) { return String(s || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 
@@ -1291,38 +1512,52 @@
     }, 1000);
   }
 
+  function paletteBadgeHtml(i) {
+    let inner;
+    if (i.custom && i.data_url) inner = `<img src="${i.data_url}" alt="${escAttr(i.label || i.abbr)}" style="width:100%;height:100%;object-fit:contain;display:block;border-radius:10px">`;
+    else if (i.svg) inner = i.svg;
+    else inner = NDIcons.badgeSvg(i, { size: 38 });
+    const tip = (i.abbr || '') + ' · ' + (i.label || '') + (i.num ? ' · 번호 ' + i.num : '') + (i.custom ? ' · 커스텀' : '');
+    return `<button type="button" class="palette-badge${i.custom ? ' custom' : ''}" data-ikey="${esc(i.key)}" data-group="${esc(i.group || '')}" title="${escAttr(tip)}">${inner}</button>`;
+  }
   function renderPalette() {
     const box = $('#icon-palette');
     if (!box) return;
     if (!window.NDIcons) { box.innerHTML = ''; return; }
-    let groups = [], all = [];
-    if (S.icons && S.icons.icons && S.icons.icons.length) {
-      groups = S.icons.groups || NDIcons.groups;
-      all = S.icons.icons;
-    } else {
-      groups = NDIcons.groups;
-      all = NDIcons.icons.map(i => ({ ...i, custom: false }));
+    const ctx = S.iconCtx || 'all';
+    box.dataset.ctx = ctx;
+    // 앵커는 큰 캐릭터 카드 3장(#ip-anchor)으로 따로 그린다
+    if (ctx === 'anchor') { box.innerHTML = ''; return; }
+    if (ctx !== 'all') {
+      const rows = iconsInCtx(ctx);
+      const def = PICKER_CTX[ctx] || {};
+      box.innerHTML = `<div class="palette-group ctx-group" data-group="${esc(ctx)}">`
+        + `<span class="pg-label">${esc(def.sub || '')} · ${rows.length}종</span>`
+        + `<div class="palette-badges">${rows.map(paletteBadgeHtml).join('')}</div></div>`;
+      renderPaletteActive();
+      return;
     }
+    const groups = iconGroupsList();
+    const all = allIconsList();
     box.innerHTML = groups.map(g => {
       const rows = all.filter(i => i.group === g.key);
       if (!rows.length) return '';
-      return `<div class="palette-group" data-group="${esc(g.key)}"><span class="pg-label">${esc(g.name)} · ${rows.length}종</span><div class="palette-badges">${rows.map(i => {
-        let inner;
-        if (i.custom && i.data_url) inner = `<img src="${i.data_url}" alt="${escAttr(i.label || i.abbr)}" style="width:100%;height:100%;object-fit:contain;display:block;border-radius:10px">`;
-        else if (i.svg) inner = i.svg;
-        else inner = NDIcons.badgeSvg(i, { size: 38 });
-        const tip = (i.abbr || '') + ' · ' + (i.label || '') + (i.num ? ' · 번호 ' + i.num : '') + (i.custom ? ' · 커스텀' : '');
-        return `<button type="button" class="palette-badge${i.custom ? ' custom' : ''}" data-ikey="${esc(i.key)}" title="${escAttr(tip)}">${inner}</button>`;
-      }).join('')}</div></div>`;
+      return `<div class="palette-group" data-group="${esc(g.key)}"><span class="pg-label">${esc(g.name)} · ${rows.length}종</span><div class="palette-badges">${rows.map(paletteBadgeHtml).join('')}</div></div>`;
     }).join('');
     renderPaletteActive();
   }
   function renderPaletteActive() {
     const box = $('#icon-palette');
     if (!box) return;
-    const it = (S.cue && S.cue.items || []).find(x => x.id === S.selItemId) || null;
-    const set = new Set(it ? (it.icons || []) : []);
-    if (it && it.float) set.add('float');
+    let set;
+    if (S.iconItemId) {
+      set = new Set(S.iconDraft || []);
+      if (S.iconDraftFloat) set.add('float');
+    } else {
+      const it = (S.cue && S.cue.items || []).find(x => x.id === S.selItemId) || null;
+      set = new Set(it ? (it.icons || []) : []);
+      if (it && it.float) set.add('float');
+    }
     $$('.palette-badge', box).forEach(b => b.classList.toggle('on', set.has(b.dataset.ikey)));
   }
 
@@ -1431,8 +1666,11 @@
     // 런다운
     const list = $('#rundown-list');
     const empty = $('#rundown-empty');
+    const addRowHtml = (!ro && !locked)
+      ? `<div class="rundown-addrow" id="rundown-addrow" role="button" tabindex="0" title="빈 줄 — 클릭해서 기사 선택"><span class="plus">＋</span><span>빈 줄 — 클릭해서 기사 선택</span></div>`
+      : '';
     if (!(c.items || []).length) {
-      list.innerHTML = '';
+      list.innerHTML = addRowHtml;
       empty.classList.remove('hidden');
       renderPaletteActive();
       renderCueSide(c);
@@ -1442,46 +1680,59 @@
     let offset = 0;
     list.innerHTML = c.items.map((it, i) => {
       const start = offset; offset += it.duration_sec || 0;
+      const isPh = !!it.placeholder;
+      const fmt = it.fmt || '';
+      const showFmt = !it.custom || !!fmt || isPh;
+      const dis = ro || locked;
       const cls = [it.status === 'ON AIR' ? 'onair' : '', it.status === 'SKIP' ? 'skip' : '', it.custom ? 'custom' : '',
-                   it.id === S.selItemId ? 'sel' : '', it.float ? 'float' : '', it.break ? 'break' : ''].join(' ');
+                   it.id === S.selItemId ? 'sel' : '', it.float ? 'float' : '', it.break ? 'break' : '',
+                   isPh ? 'placeholder' : ''].join(' ');
       const flags = `${it.float ? '<span class="badge" data-badge="FLOAT">FLOAT</span>' : ''}${it.break ? '<span class="badge" data-badge="BREAK">BREAK</span>' : ''}`;
+      const titleHtml = isPh
+        ? `<span class="rtitle"><span class="slot-title">${esc(it.title)}</span><span class="slot-cta">＋ 기사 선택</span></span>`
+        : `<span class="rtitle" title="누르면 기사 선택 팝업">${it.breaking ? '<span class="chip breaking">속보</span> ' : ''}${esc(it.title)}</span>`;
       return `
       <div class="ritem ${cls}" data-item="${esc(it.id)}" draggable="${locked ? 'false' : 'true'}">
         <div class="handle" title="끌어서 순서 이동"><svg class="ic"><use href="#i-cuesheet"/></svg></div>
         <div class="main">
           <div class="line1">
             <span class="num">${String(i + 1).padStart(2, '0')}</span>
-            ${readPicker(it, ro || locked)}
-            ${kindBadge(it)}
-            ${runIconsHtml(it)}
-            <span class="rtitle">${it.breaking ? '<span class="chip breaking">속보</span> ' : ''}${esc(it.title)}</span>
+            <span class="rtime" title="소요 시간 · 누적 시작"><i>소요</i><b>${isPh ? '—' : mmss(it.duration_sec)}</b><i>누적</i><b>${mmss(start)}</b></span>
+            ${titleHtml}
             ${it.embargo_at ? `<span class="chip embargo"><svg class="ic"><use href="#i-clock"/></svg>${esc(embargoText(it.embargo_at))}</span>` : ''}
             ${it.subtitle_count ? `<span class="chip cc"><svg class="ic"><use href="#i-cc"/></svg>${it.subtitle_count}</span>` : ''}
           </div>
+          <div class="selectorow">
+            ${anchorChip(it, dis)}
+            ${videoChip(it, dis)}
+            ${audioChip(it, dis)}
+            ${statusChip(it, dis)}
+            ${showFmt ? `<span class="fmtpick chipsel" title="형식(구분)"><span class="chip-k">형식</span><select data-act="format" aria-label="형식(구분)" ${dis ? 'disabled' : ''}>${formatOptions(fmt)}</select></span>` : ''}
+            <select class="rstatus" data-act="status" data-st="${esc(it.status)}" aria-label="진행 상태" ${dis ? 'disabled' : ''}>
+              ${ITEM_STATUS.map(s => `<option ${s === it.status ? 'selected' : ''}>${s}</option>`).join('')}
+            </select>
+          </div>
           <div class="line2">
-            <span class="mono">${mmss(start)}</span>
-            <span>·</span>
-            <span class="mono">${mmss(it.duration_sec)}</span>
-            ${it.author ? `<span>·</span><span>${esc(it.author)}</span>` : ''}
-            ${it.clip_id ? `<span>· 클립 ${esc(it.clip_id)}</span>` : ''}
-            <span>· ${esc(it.status)}</span>
-            ${marksLine(it, ro || locked)}
+            ${it.custom ? '' : `<span class="typebadge tb-${esc(it.badge || '–')}" title="구분 ${esc(it.badge || '–')}">${esc(it.badge || '–')}</span>`}
+            ${kindBadge(it)}
+            ${it.author ? `<span class="meta-a">${esc(it.author)}</span>` : ''}
+            ${it.clip_id ? `<span class="meta-clip">클립 ${esc(it.clip_id)}</span>` : ''}
+            ${marksLine(it, dis)}
           </div>
         </div>
         <div class="ctl">
-          ${flags}
-          <button class="flagbtn ${it.float ? 'on float' : ''}" data-act="float" title="FLOAT — 보류·건너뛰기 (소요·XML 제외)" ${(locked || ro) ? 'disabled' : ''}>F</button>
-          <button class="flagbtn ${it.break ? 'on break' : ''}" data-act="break" title="BREAK — 광고/브레이크 블록" ${(locked || ro) ? 'disabled' : ''}>B</button>
-          <button class="iconbtn bolt ${it.breaking ? 'on' : ''}" data-act="breaking" title="긴급 속보 표시" ${(locked || ro) ? 'disabled' : ''}><svg class="ic"><use href="#i-bolt"/></svg></button>
-          <select class="rstatus" data-act="status" data-st="${esc(it.status)}" ${(locked || ro) ? 'disabled' : ''}>
-            ${ITEM_STATUS.map(s => `<option ${s === it.status ? 'selected' : ''}>${s}</option>`).join('')}
-          </select>
-          <button class="iconbtn" data-act="up" title="위로" ${(locked || ro) ? 'disabled' : ''}><svg class="ic"><use href="#i-up"/></svg></button>
-          <button class="iconbtn" data-act="down" title="아래로" ${(locked || ro) ? 'disabled' : ''}><svg class="ic"><use href="#i-down"/></svg></button>
-          <button class="iconbtn del" data-act="del" title="빼기" ${(locked || ro) ? 'disabled' : ''}><svg class="ic"><use href="#i-close"/></svg></button>
+          ${flags ? `<div class="ctlflags">${flags}</div>` : ''}
+          <div class="ctlbtns">
+            <button class="flagbtn ${it.float ? 'on float' : ''}" data-act="float" title="FLOAT — 보류·건너뛰기 (소요·XML 제외)" ${(locked || ro) ? 'disabled' : ''}>F</button>
+            <button class="flagbtn ${it.break ? 'on break' : ''}" data-act="break" title="BREAK — 광고/브레이크 블록" ${(locked || ro) ? 'disabled' : ''}>B</button>
+            <button class="iconbtn bolt ${it.breaking ? 'on' : ''}" data-act="breaking" title="긴급 속보 표시" ${(locked || ro) ? 'disabled' : ''}><svg class="ic"><use href="#i-bolt"/></svg></button>
+            <button class="iconbtn" data-act="up" title="위로" ${(locked || ro) ? 'disabled' : ''}><svg class="ic"><use href="#i-up"/></svg></button>
+            <button class="iconbtn" data-act="down" title="아래로" ${(locked || ro) ? 'disabled' : ''}><svg class="ic"><use href="#i-down"/></svg></button>
+            <button class="iconbtn del" data-act="del" title="빼기" ${(locked || ro) ? 'disabled' : ''}><svg class="ic"><use href="#i-close"/></svg></button>
+          </div>
         </div>
       </div>`;
-    }).join('');
+    }).join('') + addRowHtml;
 
     renderPaletteActive();
     renderCueSide(c);
@@ -1500,7 +1751,12 @@
     }
     if (noEl) noEl.textContent = `No.${it.order}`;
     if (it.custom || !it.article_id) {
-      box.innerHTML = `<div class="pv-title">${esc(it.title)}</div><div class="pv-meta"><span class="badge">–</span><span>${esc(it.type || '비기사')}</span><span>${esc(it.duration_text || '')}</span></div><div class="pv-body"><p>${esc(it.note || '비기사 항목입니다.')}</p></div>`;
+      const phHint = it.placeholder ? '클릭해서 기사를 고르면 제목·소요·기자·기본 배지가 바로 채워집니다.' : (it.note || '비기사 항목입니다.');
+      box.innerHTML = `<div class="pv-title">${esc(it.title)}</div><div class="pv-meta"><span class="badge">–</span><span>${esc(it.fmt_label || it.type || '비기사')}</span><span>${esc(it.placeholder ? '기사 선택 대기' : (it.duration_text || ''))}</span><span>${it.mic_on ? 'MIC ON' : 'MIC OFF'}</span></div><div class="pv-body"><p>${esc(phHint)}</p></div>`;
+      return;
+    }
+    if (!can('articles.view')) {
+      box.innerHTML = `<div class="pv-title">${esc(it.title)}</div><div class="pv-meta"><span class="badge ${esc(it.badge || '–')}">${esc(it.badge || '–')}</span><span>${esc(it.author || '')}</span><span>${esc(mmss(it.duration_sec))}</span></div><div class="pv-body"><p class="hint tiny">기사 원고 미리보기는 기사 보기 권한이 있을 때 표시됩니다. 프롬프터에서 전체 원고를 볼 수 있습니다.</p></div>`;
       return;
     }
     let art = S.artCache[it.article_id];
@@ -1585,12 +1841,294 @@
       </div>`).join('');
     function it(a) { return esc(a.title); }
     $$('.pickitem', box).forEach(el => el.addEventListener('click', guard(async () => {
-      if (!isDesk()) return toast('큐시트 편성은 데스크만 할 수 있습니다.');
+      if (!can('cue.edit')) return toast('큐시트 편성은 데스크만 할 수 있습니다.');
       S.cue = await API.addCueItem(S.cueDate, currentNews(), el.dataset.id);
       renderCue();
       await loadPicker();
       toast('큐시트에 담았습니다.');
     })));
+  }
+
+  /* ───────────── v2.0.2 아이콘 선택 팝업 ───────────── */
+  function nextAnchorRead(cur) {
+    const vcr = cur === 'vcr' || String(cur).endsWith('_vcr');
+    if (cur === 'male' || cur === 'male_vcr') return vcr ? 'female_vcr' : 'female';
+    if (cur === 'female' || cur === 'female_vcr') return vcr ? 'both_vcr' : 'both';
+    return vcr ? 'male_vcr' : 'male';
+  }
+  function cueItemById(id) { return ((S.cue || {}).items || []).find(x => x.id === id) || null; }
+
+  function renderIconPreview() {
+    const box = $('#ip-preview');
+    if (!box) return;
+    const keys = Array.from(S.iconDraft || []).filter(k => k !== 'float');
+    const inner = badgesHtml(keys);
+    box.innerHTML = inner || '<span class="ip-empty">선택된 배지 없음</span>';
+  }
+  function openIconPicker(itemId, ctx) {
+    const item = cueItemById(itemId);
+    if (!item) return;
+    if (!isDesk()) return toast('큐시트 편성은 데스크만 할 수 있습니다.');
+    if (S.cue.locked || S.cue.status === 'confirmed') return toast('확정된 큐시트입니다. 먼저 잠금을 해제하세요.');
+    ctx = ctx && PICKER_CTX[ctx] ? ctx : 'all';
+    S.selItemId = itemId;
+    S.iconItemId = itemId;
+    S.iconCtx = ctx;
+    S.iconPrevCtx = null;
+    S.iconDraft = new Set((item.icons || []).filter(k => k !== 'float'));
+    S.iconDraftFloat = !!item.float;
+    S.iconDraftMic = item.mic_on ? 'on' : 'off';
+    renderIconPicker(item);
+    $('#icon-picker').classList.remove('hidden');
+  }
+  function renderAnchorCards(item) {
+    const box = $('#ip-anchor');
+    if (!box) return;
+    const cur = (item && item.read) || '';
+    const base = cur ? cur.replace(/_vcr$/, '') : '';
+    S.anchorVcr = /_vcr$/.test(cur);
+    $$('.anchor-card', box).forEach(c => c.classList.toggle('on', c.dataset.read === base));
+    const vcrBtn = $('#ip-anchor-vcr');
+    if (vcrBtn) {
+      vcrBtn.classList.toggle('on', S.anchorVcr);
+      vcrBtn.setAttribute('aria-pressed', S.anchorVcr ? 'true' : 'false');
+    }
+  }
+  function renderMicDraft(item) {
+    $$('#ip-mic .ip-mic-btn').forEach(b => b.classList.toggle('on', b.dataset.mic === S.iconDraftMic));
+    const note = $('#ip-mic-note');
+    if (note) {
+      const on = item && item.mic_on;
+      note.textContent = '현재 ' + (on ? 'MIC ON' : 'MIC OFF') + (item && item.mic_manual ? ' (수동 지정)' : ' (형식 연동 자동)');
+    }
+  }
+  function renderIconPicker(item) {
+    const ctx = S.iconCtx || 'all';
+    const def = PICKER_CTX[ctx] || PICKER_CTX.all;
+    const modal = $('#icon-picker');
+    if (modal) modal.dataset.ctx = ctx;
+    $('#ip-title').textContent = def.title;
+    $('#ip-sub').textContent = `No.${item.order} · ${item.title}`;
+    const anchorBox = $('#ip-anchor'); if (anchorBox) anchorBox.classList.toggle('hidden', ctx !== 'anchor');
+    const micBox = $('#ip-mic'); if (micBox) micBox.classList.toggle('hidden', ctx !== 'audio');
+    const applyBtn = $('#ip-apply'); if (applyBtn) applyBtn.classList.toggle('hidden', ctx === 'anchor');
+    const resetBtn = $('#ip-reset'); if (resetBtn) resetBtn.classList.toggle('hidden', ctx === 'anchor');
+    const allLink = $('#ip-all');
+    if (allLink) {
+      if (ctx === 'all') {
+        const back = S.iconPrevCtx && S.iconPrevCtx !== 'all';
+        allLink.textContent = back ? '← 이 항목만 보기' : '';
+        allLink.classList.toggle('hidden', !back);
+      } else {
+        allLink.textContent = '전체 아이콘 보기 (30종)';
+        allLink.classList.remove('hidden');
+      }
+    }
+    const hint = $('#ip-hint');
+    if (hint) {
+      hint.textContent = ctx === 'anchor' ? '앵커를 누르면 바로 반영됩니다.'
+        : ctx === 'audio' ? 'MIC 상태와 오디오 배지를 고른 뒤 [적용].'
+        : ctx === 'all' ? '전체 5그룹 30종' : '이 항목에 해당하는 배지만 보입니다.';
+    }
+    if (ctx === 'anchor') renderAnchorCards(item);
+    if (ctx === 'audio') { S.iconDraftMic = item.mic_on ? 'on' : 'off'; renderMicDraft(item); }
+    renderPalette();
+    renderIconPreview();
+  }
+  function closeIconPicker() {
+    S.iconItemId = null; S.iconCtx = 'all'; S.iconPrevCtx = null; S.iconDraftMic = null;
+    S.iconDraft = new Set();
+    S.iconDraftFloat = false;
+    const m = $('#icon-picker'); if (m) m.classList.add('hidden');
+    renderPaletteActive();
+  }
+  const applyIconDraft = guard(async () => {
+    const item = cueItemById(S.iconItemId);
+    if (!item) return closeIconPicker();
+    const next = Array.from(S.iconDraft || []).filter(k => k !== 'float');
+    S.cue = await API.setCueIcons(S.cueDate, currentNews(), item.id, next);
+    const cur = cueItemById(item.id) || item;
+    if (!!S.iconDraftFloat !== !!cur.float) {
+      S.cue = await API.setCueFlags(S.cueDate, currentNews(), item.id, { float: !!S.iconDraftFloat });
+    }
+    const nowMic = ((cueItemById(item.id) || cur).mic_on) ? 'on' : 'off';
+    if (S.iconDraftMic && S.iconDraftMic !== nowMic) {
+      S.cue = await API.setCueMic(S.cueDate, currentNews(), item.id, S.iconDraftMic);
+    }
+    closeIconPicker();
+    renderCue();
+    await loadPicker();
+    toast('아이콘을 적용했습니다.');
+  });
+  /* 앵커 팝업의 3장 카드 — 누르면 즉시 반영(원클릭) */
+  const applyAnchorRead = guard(async (itemId, base, vcr) => {
+    const item = cueItemById(itemId);
+    if (!item) return closeIconPicker();
+    const next = base === 'none' ? 'vcr' : (vcr ? base + '_vcr' : base);
+    S.cue = await API.setCueRead(S.cueDate, currentNews(), itemId, next);
+    closeIconPicker();
+    renderCue();
+    const m = VIDEO_META[next] || {};
+    toast('앵커 — ' + (m.label || next) + (m.short ? ' (' + m.short + ')' : ''));
+  });
+
+  /* ───────────── v2.0.2 기사 선택 팝업(빈 줄·행 클릭) ───────────── */
+  function openArticlePicker(itemId, mode) {
+    if (!isDesk()) return toast('큐시트 편성은 데스크만 할 수 있습니다.');
+    if (S.cue.locked || S.cue.status === 'confirmed') return toast('확정된 큐시트입니다. 먼저 잠금을 해제하세요.');
+    S.apMode = itemId ? 'replace' : 'append';
+    S.apItemId = itemId || null;
+    S.apQ = ''; S.apStatus = ''; S.apType = '';
+    const q = $('#ap-q'); if (q) q.value = '';
+    const st = $('#ap-status'); if (st) st.value = '';
+    const ty = $('#ap-type'); if (ty) ty.value = '';
+    const item = itemId ? cueItemById(itemId) : null;
+    $('#ap-title').textContent = item ? '기사 선택 — 이 행 바꾸기' : '기사 선택 — 빈 줄에 담기';
+    $('#ap-sub').textContent = item ? `No.${item.order} · ${item.title}${item.placeholder ? ' (기사 선택 대기)' : ''}` : '빈 줄';
+    $('#ap-icon').classList.toggle('hidden', !item);
+    $('#article-picker').classList.remove('hidden');
+    loadApList();
+    setTimeout(() => { if (q) q.focus(); }, 40);
+  }
+  function closeArticlePicker() {
+    S.apMode = null; S.apItemId = null;
+    const m = $('#article-picker'); if (m) m.classList.add('hidden');
+  }
+  const loadApList = guard(async () => {
+    const params = { q: S.apQ };
+    if (S.apStatus) params.status = S.apStatus;
+    if (S.apType) params.type = S.apType;
+    let list = [];
+    try { list = await API.listArticles(params); } catch (e) { list = []; }
+    S.apList = list || [];
+    S.apUsed = new Set((((S.cue || {}).items) || []).filter(x => x.id !== S.apItemId).map(x => x.article_id).filter(Boolean));
+    renderApList();
+  });
+  function renderApList() {
+    const box = $('#ap-list');
+    if (!box) return;
+    const list = S.apList || [];
+    $('#ap-foot-hint').textContent = `${list.length}건 · 기사를 누르면 ${S.apMode === 'append' ? '빈 줄에 담기고' : '이 행에 연결되고'} 제목·소요·누적 시간이 바로 계산됩니다.`;
+    if (!list.length) {
+      box.innerHTML = `<p class="ap-empty">조건에 맞는 기사가 없습니다.<br><span class="hint tiny">검색어·형식·상태 필터를 바꾸거나 [+ 새 기사]로 추가하세요.</span></p>`;
+      return;
+    }
+    box.innerHTML = list.map(a => {
+      const used = S.apUsed.has(a.id);
+      return `<button type="button" class="ap-item${used ? ' used' : ''}" data-aid="${esc(a.id)}" ${used ? 'title="이미 다른 행에 편성된 기사"' : ''}>
+        <span class="badge ${esc(a.badge || '–')}">${esc(a.badge || '–')}</span>
+        <span class="ap-t"><b>${esc(a.title)}</b><small>${esc(a.type || '')} · ${esc(a.author || '')} · ${esc(a.status_label || '')}${a.is_demo ? ' · 테스트' : ''}</small></span>
+        <span class="ap-dur">${esc(a.duration_text || mmss(a.duration_sec || 0))}</span>
+        ${used ? '<span class="ap-used">편성됨</span>' : ''}
+      </button>`;
+    }).join('');
+    $$('.ap-item', box).forEach(btn => btn.addEventListener('click', guard(async () => {
+      if (btn.classList.contains('used')) return toast('이미 다른 행에 편성된 기사입니다.');
+      await chooseArticle(btn.dataset.aid);
+    })));
+  }
+  const chooseArticle = guard(async (articleId) => {
+    if (!isDesk()) return toast('큐시트 편성은 데스크만 할 수 있습니다.');
+    if (S.apMode === 'append' || !S.apItemId) {
+      S.cue = await API.addCueItem(S.cueDate, currentNews(), articleId);
+      const added = ((S.cue || {}).items || [])[((S.cue || {}).items || []).length - 1];
+      if (added) S.selItemId = added.id;
+    } else {
+      const keepId = S.apItemId;
+      S.cue = await API.setCueArticle(S.cueDate, currentNews(), keepId, articleId);
+      S.selItemId = keepId;
+    }
+    const picked = (S.cue && S.cue.items || []).find(x => x.id === S.selItemId) || null;
+    closeArticlePicker();
+    renderCue();
+    await loadPicker();
+    toast(picked ? `기사를 연결했습니다 · ${picked.title} · 소요 ${mmss(picked.duration_sec)} · 누적 ${mmss((picked.start_offset || 0) + (picked.duration_sec || 0))}` : '기사를 연결했습니다.');
+  });
+
+  function bindArticleAndIconPickers() {
+    const ap = $('#article-picker');
+    if (!ap) return;
+    $('#ap-close').addEventListener('click', closeArticlePicker);
+    $('#ap-close2').addEventListener('click', closeArticlePicker);
+    ap.addEventListener('click', (e) => { if (e.target === ap) closeArticlePicker(); });
+    let apTimer = null;
+    $('#ap-q').addEventListener('input', (e) => {
+      clearTimeout(apTimer);
+      apTimer = setTimeout(() => { S.apQ = e.target.value.trim(); loadApList(); }, 220);
+    });
+    $('#ap-status').addEventListener('change', (e) => { S.apStatus = e.target.value; loadApList(); });
+    $('#ap-type').addEventListener('change', (e) => { S.apType = e.target.value; loadApList(); });
+    $('#ap-custom').addEventListener('click', () => {
+      closeArticlePicker();
+      $('#cs-custom-type').value = '전타이틀';
+      $('#cs-custom-title').value = '';
+      $('#cs-custom-dur').value = '';
+      $('#custom-sheet').classList.remove('hidden');
+      setTimeout(() => $('#cs-custom-title').focus(), 40);
+    });
+    $('#ap-icon').addEventListener('click', () => {
+      const id = S.apItemId;
+      if (!id) return;
+      closeArticlePicker();
+      openIconPicker(id, 'all');
+    });
+
+    const ip = $('#icon-picker');
+    if (!ip) return;
+    $('#ip-close').addEventListener('click', closeIconPicker);
+    $('#ip-close2').addEventListener('click', closeIconPicker);
+    ip.addEventListener('click', (e) => { if (e.target === ip) closeIconPicker(); });
+    $('#ip-reset').addEventListener('click', () => {
+      S.iconDraft = new Set(); S.iconDraftFloat = false;
+      renderPaletteActive(); renderIconPreview();
+    });
+    $('#ip-apply').addEventListener('click', applyIconDraft);
+    const allLink = $('#ip-all');
+    if (allLink) allLink.addEventListener('click', () => {
+      if (!S.iconItemId) return;
+      const item = cueItemById(S.iconItemId);
+      if (!item) return;
+      if (S.iconCtx === 'all') {
+        if (!S.iconPrevCtx || S.iconPrevCtx === 'all') return;
+        S.iconCtx = S.iconPrevCtx; S.iconPrevCtx = null;
+      } else {
+        S.iconPrevCtx = S.iconCtx; S.iconCtx = 'all';
+      }
+      renderIconPicker(item);
+    });
+    // 앵커 컨텍스트 — 3장 카드 한 번 누르면 즉시 반영(원클릭)
+    const anchorBox = $('#ip-anchor');
+    if (anchorBox) anchorBox.addEventListener('click', (e) => {
+      if (!S.iconItemId) return;
+      const card = e.target.closest('.anchor-card');
+      if (card) { applyAnchorRead(S.iconItemId, card.dataset.read, !!S.anchorVcr); return; }
+      if (e.target.closest('#ip-anchor-vcr')) {
+        S.anchorVcr = !S.anchorVcr;
+        const v = $('#ip-anchor-vcr');
+        if (v) { v.classList.toggle('on', S.anchorVcr); v.setAttribute('aria-pressed', S.anchorVcr ? 'true' : 'false'); }
+        toast('앵커에 VCR 完을 ' + (S.anchorVcr ? '함께 표시합니다.' : '뺐습니다.'));
+        return;
+      }
+      if (e.target.closest('#ip-anchor-none')) applyAnchorRead(S.iconItemId, 'none', false);
+    });
+    // 오디오/MIC 컨텍스트 — MIC ON(유지) / MIC OFF 토글
+    const micBox = $('#ip-mic');
+    if (micBox) micBox.addEventListener('click', (e) => {
+      const b = e.target.closest('.ip-mic-btn');
+      if (!b || !S.iconItemId) return;
+      S.iconDraftMic = b.dataset.mic;
+      renderMicDraft(cueItemById(S.iconItemId));
+    });
+    const palette = $('#icon-palette');
+    if (palette) palette.addEventListener('click', (e) => {
+      const btn = e.target.closest('.palette-badge');
+      if (!btn || !S.iconItemId) return;
+      const key = btn.dataset.ikey;
+      if (key === 'float') S.iconDraftFloat = !S.iconDraftFloat;
+      else if (S.iconDraft.has(key)) S.iconDraft.delete(key);
+      else S.iconDraft.add(key);
+      renderPaletteActive(); renderIconPreview();
+    });
   }
 
   function bindCue() {
@@ -1612,7 +2150,8 @@
       await loadCue();
     }));
 
-    $('#cue-prompter').addEventListener('click', () => {
+    const p1 = $('#cue-prompter');
+    if (p1) p1.addEventListener('click', () => {
       window.open('prompter.html?date=' + encodeURIComponent(S.cueDate) + '&news=' + encodeURIComponent(currentNews()), '_blank');
     });
     const p2 = $('#btn-cue-prompter');
@@ -1636,9 +2175,32 @@
       const btn = e.target.closest('[data-act]');
       if (!btn) return;
       const row = btn.closest('.ritem');
+      if (!row) return;
       const itemId = row.dataset.item;
       const act = btn.dataset.act;
-      if (act === 'up' || act === 'down') {
+      if (act === 'icons') {
+        openIconPicker(itemId, 'all');
+      } else if (act === 'anchor') {
+        openIconPicker(itemId, 'anchor');
+      } else if (act === 'video') {
+        openIconPicker(itemId, 'video');
+      } else if (act === 'audio') {
+        openIconPicker(itemId, 'audio');
+      } else if (act === 'statusicons') {
+        openIconPicker(itemId, 'status');
+      } else if (act === 'anchor-cycle') {
+        const it0 = cueItemById(itemId) || {};
+        const next = nextAnchorRead(it0.read || '');
+        S.cue = await API.setCueRead(S.cueDate, currentNews(), itemId, next);
+        renderCue();
+        toast('VIDEO — ' + (VIDEO_META[next] || {}).label + ' (' + (VIDEO_META[next] || {}).short + ')');
+      } else if (act === 'mic') {
+        const it0 = cueItemById(itemId) || {};
+        const next = it0.mic_on ? 'off' : 'on';
+        S.cue = await API.setCueMic(S.cueDate, currentNews(), itemId, next);
+        renderCue();
+        toast('MIC ' + (next === 'on' ? 'ON (유지)' : 'OFF') + ' — 수동 지정');
+      } else if (act === 'up' || act === 'down') {
         S.cue = await API.moveCueItem(S.cueDate, currentNews(), itemId, act);
         renderCue();
       } else if (act === 'del') {
@@ -1648,50 +2210,47 @@
         S.cue = await API.toggleCueBreaking(S.cueDate, currentNews(), itemId);
         renderCue();
       } else if (act === 'prompter') {
-        const it = (S.cue.items || []).find(x => x.id === itemId) || {};
+        const it = cueItemById(itemId) || {};
         S.cue = await API.setCueMarks(S.cueDate, currentNews(), itemId, { prompter: !it.prompter });
         renderCue();
       } else if (act === 'float') {
-        const it = (S.cue.items || []).find(x => x.id === itemId) || {};
+        const it = cueItemById(itemId) || {};
         S.cue = await API.setCueFlags(S.cueDate, currentNews(), itemId, { float: !it.float });
         renderCue();
       } else if (act === 'break') {
-        const it = (S.cue.items || []).find(x => x.id === itemId) || {};
+        const it = cueItemById(itemId) || {};
         S.cue = await API.setCueFlags(S.cueDate, currentNews(), itemId, { break: !it.break });
         renderCue();
       }
     }));
-    // 행 선택(미리보기·아이콘 팔레트 대상) — 조작 버튼·입력은 제외
+    // 행·제목·빈 줄 클릭 → 기사 선택 팝업(선택 + 미리보기 갱신). 조작 버튼·입력은 제외
     $('#rundown-list').addEventListener('click', (e) => {
       if (e.target.closest('button, select, input, label, a')) return;
+      const add = e.target.closest('#rundown-addrow');
+      if (add) { if (isDesk() && !(S.cue.locked || S.cue.status === 'confirmed')) openArticlePicker(null, 'append'); return; }
       const row = e.target.closest('.ritem');
-      if (!row || row.dataset.item === S.selItemId) return;
+      if (!row) return;
       S.selItemId = row.dataset.item;
       $$('#rundown-list .ritem').forEach(r => r.classList.toggle('sel', r === row));
       renderPaletteActive();
       renderCueSide(S.cue);
+      if (isDesk() && !(S.cue.locked || S.cue.status === 'confirmed')) openArticlePicker(row.dataset.item, 'replace');
     });
-    const palette = $('#icon-palette');
-    if (palette) palette.addEventListener('click', guard(async (e) => {
-      const btn = e.target.closest('.palette-badge');
-      if (!btn) return;
-      if (!isDesk()) return toast('큐시트 편성은 데스크만 할 수 있습니다.');
-      if (S.cue.locked || S.cue.status === 'confirmed') return toast('확정된 큐시트입니다. 먼저 잠금을 해제하세요.');
-      if (!S.selItemId) return toast('먼저 큐시트 행을 하나 고르세요.');
-      const it = (S.cue.items || []).find(x => x.id === S.selItemId);
-      if (!it) return;
-      const key = btn.dataset.ikey;
-      if (key === 'float') {
-        S.cue = await API.setCueFlags(S.cueDate, currentNews(), it.id, { float: !it.float });
-      } else {
-        const cur = (it.icons || []).slice();
-        const next = cur.includes(key) ? cur.filter(k => k !== key) : cur.concat([key]);
-        S.cue = await API.setCueIcons(S.cueDate, currentNews(), it.id, next);
+    $('#rundown-list').addEventListener('keydown', (e) => {
+      if ((e.key === 'Enter' || e.key === ' ') && e.target.closest('#rundown-addrow')) {
+        e.preventDefault();
+        if (isDesk() && !(S.cue.locked || S.cue.status === 'confirmed')) openArticlePicker(null, 'append');
       }
-      renderCue();
-      toast((key === 'float' ? 'FLOAT ' : '아이콘 ') + (it.icons && it.icons.includes(key) ? '뺐습니다.' : '적용했습니다.'));
-    }));
+    });
     $('#rundown-list').addEventListener('change', guard(async (e) => {
+      const fmtSel = e.target.closest('select[data-act="format"]');
+      if (fmtSel) {
+        const itemId = fmtSel.closest('.ritem').dataset.item;
+        S.cue = await API.setCueFormat(S.cueDate, currentNews(), itemId, fmtSel.value);
+        renderCue();
+        toast(fmtSel.value ? ('형식을 ' + fmtSel.value + '(으)로 바꿨습니다.') : '형식을 비웠습니다.');
+        return;
+      }
       const readSel = e.target.closest('select[data-act="read"]');
       if (readSel) {
         const itemId = readSel.closest('.ritem').dataset.item;
@@ -1774,6 +2333,17 @@
       S.cue = await API.cancelCompleteCue(S.cueDate, currentNews());
       renderCue();
       toast('방송 완료 확정을 취소했습니다.');
+    }));
+    const skBtn = $('#cue-skeleton');
+    if (skBtn) skBtn.addEventListener('click', guard(async () => {
+      if (!can('cue.edit')) return toast('큐시트 편성은 데스크만 할 수 있습니다.');
+      if (S.cue.locked || S.cue.status === 'confirmed') return toast('확정된 큐시트입니다. 먼저 잠금을 해제하세요.');
+      if ((S.cue.items || []).length) return toast('이미 항목이 있어 기본 틀로 덮어쓰지 않습니다. 빈 큐시트에서만 채워집니다.');
+      S.cue = await API.applyCueSkeleton(S.cueDate, currentNews());
+      const first = (S.cue.items || [])[0];
+      S.selItemId = first ? first.id : null;
+      renderCue(); await loadPicker();
+      toast(newsName(currentNews()) + ' 기본 틀을 불러왔습니다.');
     }));
     $('#cue-add-custom').addEventListener('click', (e) => {
       e.stopPropagation();
@@ -1874,24 +2444,32 @@
     ];
     ubcActions.forEach(([sel, fn]) => { const el = $(sel); if (el) el.addEventListener('click', guard(fn)); });
 
-    $('#cue-export-menu').addEventListener('click', (e) => {
-      e.stopPropagation();
-      $('#cue-export-pop').classList.toggle('hidden');
-    });
-    document.addEventListener('click', () => $('#cue-export-pop').classList.add('hidden'));
-    $('#cue-export-pop').addEventListener('click', guard(async (e) => {
-      const b = e.target.closest('button');
-      if (!b) return;
-      $('#cue-export-pop').classList.add('hidden');
-      if (b.dataset.export) {
-        await API.exportDownload(S.cueDate, currentNews(), b.dataset.export);
-        const fmtName = { json: 'JSON', csv: 'CSV', xml: 'XML', txt: 'TXT', maxnine: 'MaxNine 송출 XML', sony: '소니 큐시트 XML' }[b.dataset.export] || b.dataset.export.toUpperCase();
-        toast(fmtName + ' 파일을 내려받았습니다.');
-      } else if (b.dataset.exportFolder) {
-        const r = await API.exportToFolder(S.cueDate, currentNews());
-        toast('송출 폴더에 저장했습니다: ' + r.dir);
-      }
-    }));
+    // v2.0.2 — 기본 틀·스냅샷·내보내기는 [⋯ 더보기] 메뉴로 정리
+    const moreBtn = $('#cue-more');
+    const morePop = $('#cue-more-pop');
+    if (moreBtn && morePop) {
+      moreBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        morePop.classList.toggle('hidden');
+      });
+      document.addEventListener('click', (e) => {
+        if (!e.target.closest('#cue-more-pop') && !e.target.closest('#cue-more')) morePop.classList.add('hidden');
+      });
+      morePop.addEventListener('click', guard(async (e) => {
+        const b = e.target.closest('button');
+        if (!b) return;
+        morePop.classList.add('hidden');
+        // #cue-skeleton · #cue-snapshot 은 각자 리스너가 처리한다
+        if (b.dataset.export) {
+          await API.exportDownload(S.cueDate, currentNews(), b.dataset.export);
+          const fmtName = { json: 'JSON', csv: 'CSV', xml: 'XML', txt: 'TXT', maxnine: 'MaxNine 송출 XML', sony: '소니 큐시트 XML' }[b.dataset.export] || b.dataset.export.toUpperCase();
+          toast(fmtName + ' 파일을 내려받았습니다.');
+        } else if (b.dataset.exportFolder) {
+          const r = await API.exportToFolder(S.cueDate, currentNews());
+          toast('송출 폴더에 저장했습니다: ' + r.dir);
+        }
+      }));
+    }
   }
 
   function plainItems() {
@@ -1900,9 +2478,13 @@
   function plainItemsOf(items) {
     return (items || []).map(it => it.custom
       ? { id: it.id, article_id: '', title: it.title, type: it.type, duration_sec: it.duration_sec,
-          status: it.status, breaking: it.breaking, note: it.note,
+          status: it.status, breaking: it.breaking, note: it.note, author: it.author || '',
+          read: it.read || '', audio: it.audio || '', prompter: !!it.prompter, slate: it.slate || '',
+          fmt: it.fmt || '', placeholder: !!it.placeholder, mic: it.mic_override || '',
           icons: it.icons || [], float: !!it.float, break: !!it.break, row_kind: it.row_kind || '' }
       : { id: it.id, article_id: it.article_id, status: it.status, breaking: it.breaking, note: it.note,
+          fmt: it.fmt || '', mic: it.mic_override || '', read: it.read || '', audio: it.audio || '',
+          prompter: !!it.prompter, slate: it.slate || '',
           icons: it.icons || [], float: !!it.float, break: !!it.break, row_kind: it.row_kind || '' });
   }
   function parseMMSS(text) {
@@ -2002,6 +2584,7 @@
     if (!S.me) return;
     $('#settings-admin').classList.toggle('hidden', !isAdmin());
     $('#settings-reporter').classList.toggle('hidden', isAdmin());
+    renderServerRole();
     $('#me-info').textContent = S.me.name + ' · ' + roleLabelOf(S.me.role);
     const builtinAdmin = !!(S.me && S.me.id === 'admin');
     // 사내망 PC 서버로 쓰는 경우에만 의미 있는 항목(주소·송출 폴더·드라이브·업데이트)
@@ -2015,8 +2598,8 @@
     if ($('#panel-sync')) $('#panel-sync').classList.toggle('hidden', API.mode === 'cloud');
     if ($('#panel-admin-pw')) $('#panel-admin-pw').classList.toggle('hidden', !builtinAdmin);
     if ($('#panel-my-pin')) $('#panel-my-pin').classList.toggle('hidden', builtinAdmin || !isAdmin());
-    if ($('#app-version')) $('#app-version').textContent = 'v' + ((S.status && S.status.version) || '2.0.1');
-    if ($('#app-ver')) $('#app-ver').textContent = 'v' + ((S.status && S.status.version) || '2.0.1');
+    if ($('#app-version')) $('#app-version').textContent = 'v' + ((S.status && S.status.version) || '2.0.2');
+    if ($('#app-ver')) $('#app-ver').textContent = 'v' + ((S.status && S.status.version) || '2.0.2');
     await refreshStatus();
     if (!isAdmin()) return;
     S.settings = await API.getSettings().catch(() => null);
@@ -2037,6 +2620,62 @@
     await renderDeviceCloud();
   });
 
+  function renderPermSummary(u) {
+    if (u.role === 'admin') return '모든 권한';
+    const eff = u.effective_perms || [];
+    const labels = (S.permissions || []).filter(p => eff.includes(p.key)).map(p => p.label);
+    const custom = Array.isArray(u.perms) ? ' · 사용자 지정' : ' · 역할 기본';
+    return (labels.slice(0, 6).join(' · ') || '권한 없음') + (labels.length > 6 ? ` 외 ${labels.length - 6}` : '') + custom;
+  }
+  let editingPermUserId = null;
+  function renderPermEditor(selected) {
+    const box = $('#up-perms');
+    if (!box) return;
+    box.innerHTML = permsGridHtml(selected);
+  }
+  function openUserPerms(u) {
+    editingPermUserId = u.id;
+    $('#up-title').textContent = '권한 편집 — ' + u.name;
+    $('#up-role').value = u.role || 'reporter';
+    const r = S.roles.find(x => x.key === u.role);
+    $('#up-role-desc').textContent = r ? r.desc : '';
+    const sel = Array.isArray(u.perms) ? u.perms : (u.effective_perms || defaultPermsForRole(u.role));
+    renderPermEditor(sel);
+    $('#user-perm-sheet').classList.remove('hidden');
+  }
+  function bindUserPermSheet() {
+    const sheet = $('#user-perm-sheet');
+    if (!sheet) return;
+    $('#up-close').addEventListener('click', () => sheet.classList.add('hidden'));
+    $('#up-role').addEventListener('change', () => {
+      const role = $('#up-role').value;
+      const r = S.roles.find(x => x.key === role);
+      $('#up-role-desc').textContent = r ? r.desc : '';
+      renderPermEditor(defaultPermsForRole(role));
+    });
+    $('#up-role-default').addEventListener('click', () => {
+      renderPermEditor(defaultPermsForRole($('#up-role').value));
+    });
+    $('#up-perms').addEventListener('change', (e) => {
+      const lab = e.target.closest('label'); if (lab) lab.classList.toggle('on', e.target.checked);
+    });
+    $('#up-save').addEventListener('click', guard(async () => {
+      if (!editingPermUserId) return;
+      const role = $('#up-role').value;
+      const perms = selectedPermsFrom($('#up-perms'));
+      await API.updateUser(editingPermUserId, { role, perms });
+      sheet.classList.add('hidden');
+      await loadUsers();
+      toast('권한을 저장했습니다.');
+    }));
+    const rn = $('#user-role-new');
+    if (rn) rn.addEventListener('change', renderNewUserPerms);
+    const un = $('#user-perms-new');
+    if (un) un.addEventListener('change', (e) => {
+      const lab = e.target.closest('label'); if (lab) lab.classList.toggle('on', e.target.checked);
+    });
+  }
+
   const loadUsers = guard(async () => {
     if (!isAdmin()) return;
     S.users = await API.listUsers();
@@ -2044,16 +2683,21 @@
       <div class="urow ${u.active === false ? 'off' : ''}" data-id="${esc(u.id)}">
         <span class="n">${esc(u.name)}</span>
         <span class="role ${u.role === 'admin' ? 'admin' : ''}">${esc(roleLabelOf(u.role))}</span>
+        <button class="btn tiny soft" data-uact="perms">권한</button>
         <button class="btn tiny ${u.role === 'admin' ? '' : 'ghost'}" data-uact="role">${u.role === 'admin' ? '기자로' : '관리자로'}</button>
         <button class="btn tiny ghost" data-uact="pin">PIN 초기화</button>
         <button class="btn tiny ghost" data-uact="toggle">${u.active === false ? '사용' : '중지'}</button>
         <button class="btn tiny ghost" data-uact="del">삭제</button>
+        <span class="perm-summary">${esc(renderPermSummary(u))}</span>
       </div>`).join('') || '<p class="hint">등록된 기자가 없습니다.</p>';
     $$('#user-list .urow').forEach(row => {
       const id = row.dataset.id;
       $$('[data-uact]', row).forEach(btn => btn.addEventListener('click', guard(async () => {
         const act = btn.dataset.uact;
-        if (act === 'role') {
+        if (act === 'perms') {
+          const u = S.users.find(x => x.id === id);
+          if (u) openUserPerms(u);
+        } else if (act === 'role') {
           const u = S.users.find(x => x.id === id);
           const toAdmin = u.role !== 'admin';
           const ok = await confirmBox(toAdmin
@@ -2141,12 +2785,57 @@ NEWSDESK_GOOGLE_CLIENT_ID / NEWSDESK_GOOGLE_CLIENT_SECRET 환경변수를 설정
       const pin = $('#user-pin-new').value.trim();
       const role = $('#user-role-new').value || 'reporter';
       if (!name || !/^\d{4}$/.test(pin)) return toast('이름과 PIN 4자리를 입력하세요.');
-      await API.createUser({ name, pin, role });
+      const box = $('#user-perms-new');
+      const picked = box ? selectedPermsFrom(box) : [];
+      const body = { name, pin, role };
+      if (picked.length) body.perms = picked;
+      await API.createUser(body);
       $('#user-name-new').value = ''; $('#user-pin-new').value = '';
       $('#user-role-new').value = 'reporter';
+      renderNewUserPerms();
       await loadUsers();
       toast(name + ' 님을 ' + roleLabelOf(role) + '(으)로 추가했습니다.');
     }));
+    bindUserPermSheet();
+    // v2.0.2 — 메인 서버 주소 설정 · 테스트 기사 50건 채우기/비우기
+    const msSave = $('#set-main-server-save');
+    if (msSave) msSave.addEventListener('click', guard(async () => {
+      const v = ($('#set-main-server').value || '').trim();
+      S.settings = await API.saveSettings({ main_server: v });
+      renderServerRole();
+      $('#set-main-server-result').textContent = v ? ('메인 서버 주소를 ' + v + ' (으)로 저장했습니다.') : '메인 서버 주소를 비웠습니다.';
+      toast('메인 서버 주소를 저장했습니다.');
+    }));
+    const msFill = $('#set-main-server-use-lan');
+    if (msFill) msFill.addEventListener('click', () => {
+      const lan = (S.status && S.status.server && S.status.server.lan) || {};
+      const url = lan.primary_lan_url || lan.local_url || '';
+      let host = '';
+      try { host = url ? new URL(url).host : ''; } catch (e) { host = String(url || '').replace(/^https?:\/\//, '').replace(/\/.*$/, ''); }
+      if (host) { $('#set-main-server').value = host; toast('이 서버 주소를 넣었습니다 — [저장]을 누르세요.'); }
+      else toast('서버 주소를 찾지 못했습니다.');
+    });
+    $$('[data-demo]').forEach(btn => btn.addEventListener('click', guard(async () => {
+      const act = btn.dataset.demo;
+      $('#demo-menu') && $('#demo-menu').classList.add('hidden');
+      if (act === 'seed') {
+        const r = await API.seedDemoArticles();
+        toast(r.added ? `테스트 기사 ${r.added}건을 채웠습니다.` : `테스트 기사 ${r.existing || 0}건이 이미 있습니다.`);
+      } else if (act === 'clear') {
+        const ok = await confirmBox('테스트 기사(is_demo)만 지웁니다. 실제 운영 기사는 그대로 둡니다. 계속할까요?', '테스트 기사 비우기');
+        if (!ok) return;
+        const r = await API.clearDemoArticles();
+        toast(`테스트 기사 ${r.removed}건을 지웠습니다.` + (r.skipped ? ` (확정 큐시트에 묶인 ${r.skipped}건은 남음)` : ''));
+      }
+      await loadArticles();
+      await refreshStatus();
+    })));
+    const dmBtn = $('#demo-menu-btn');
+    if (dmBtn) dmBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const m = $('#demo-menu'); if (m) m.classList.toggle('hidden');
+    });
+    document.addEventListener('click', () => { const m = $('#demo-menu'); if (m) m.classList.add('hidden'); });
     $('#pw-change').addEventListener('click', guard(async () => {
       await API.changeAdminPassword($('#pw-current').value, $('#pw-new').value);
       $('#pw-current').value = ''; $('#pw-new').value = '';
@@ -2814,10 +3503,12 @@ NEWSDESK_GOOGLE_CLIENT_ID / NEWSDESK_GOOGLE_CLIENT_SECRET 환경변수를 설정
 
   /* ─────────────────────────── 공통 이벤트 ─────────────────────────── */
   function bindGlobal() {
+    bindTheme();
     bindLogin();
     bindArticleFilters();
     bindEditor();
     bindCue();
+    bindArticleAndIconPickers();
     bindPlan();
     bindNotices();
     bindInbox();
