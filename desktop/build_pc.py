@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """포터블 실행 패키지 빌드 (Windows, 설치 불필요).
 
-  python3 desktop/build_pc.py --version 2.0.0
-  python3 desktop/build_pc.py --version 2.0.0 --brand-logo logo.png --brand-channel '우리방송' --personal
+  python3 desktop/build_pc.py --version 2.0.1
+  python3 desktop/build_pc.py --version 2.0.1 --brand-logo logo.png --brand-channel '우리방송' --personal
 
 만들어지는 것:
   dist/NewsDesk_Portable_v<버전>.zip
@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import glob
 import json
 import os
 import shutil
@@ -32,6 +33,16 @@ import zipfile
 BASE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(BASE)
 PY_EMBED_URL = ("https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip")
+
+# desktop/ 아래 하위 패키지(docs·__pycache__ 제외) — 빠지면 서버가 import 오류로 죽는다.
+APP_SUBPACKAGES = ("ubc_adapter",)
+# 포터블 app\ 폴더에 반드시 있어야 하는 파일(빌드 후 확인).
+REQUIRED_APP_FILES = (
+    "server.py", "launcher.py", "app.ico", "docs/index.html",
+    "ubc_adapter/__init__.py", "ubc_adapter/codes.py", "ubc_adapter/mock_repo.py",
+)
+# 임베디드 파이썬 ._pth 에 넣을 app 폴더( runtime 폴더 기준 상대경로 )
+PTH_APP_LINE = r"..\app"
 
 
 def log(*a):
@@ -58,25 +69,42 @@ def fetch_python(cache_dir: str) -> str:
     return path
 
 
+def verify_app(app_dir: str) -> None:
+    """포터블 app 폴더에 실행에 꼭 필요한 파일·패키지가 들어갔는지 확인한다."""
+    missing = [rel for rel in REQUIRED_APP_FILES
+               if not os.path.isfile(os.path.join(app_dir, *rel.split("/")))]
+    if missing:
+        raise SystemExit("app 폴더에 빠진 파일이 있습니다: " + ", ".join(missing))
+    log(f"[app] 확인 완료 — 필수 파일 {len(REQUIRED_APP_FILES)}개 · 하위 패키지 {', '.join(APP_SUBPACKAGES)}")
+
+
 def copy_app(stage: str) -> None:
     app = os.path.join(stage, "app")
     os.makedirs(app, exist_ok=True)
     for name in os.listdir(BASE):
         if not name.endswith(".py"):
             continue
-        if name in ("build_pc.py", "build_setup.py"):
+        if name in ("build_pc.py", "build_setup.py", "make_icon.py"):
             continue
         shutil.copy2(os.path.join(BASE, name), os.path.join(app, name))
     for extra in ("app.ico", "oauth_client.example.json"):
         src = os.path.join(BASE, extra)
         if os.path.exists(src):
             shutil.copy2(src, os.path.join(app, extra))
+    # v2.0 부터 생긴 하위 패키지(ubc_adapter) — v2.0.0 포터블에 빠져 서버가 실행 직후 죽었다.
+    for pkg in APP_SUBPACKAGES:
+        src = os.path.join(BASE, pkg)
+        if not os.path.isdir(src):
+            raise SystemExit(f"desktop/{pkg} 폴더가 없습니다.")
+        shutil.copytree(src, os.path.join(app, pkg),
+                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     shutil.copytree(os.path.join(ROOT, "docs"), os.path.join(app, "docs"),
                     ignore=shutil.ignore_patterns("__pycache__"))
     for name in ("README.md", "LICENSE", "supabase_schema.sql"):
         src = os.path.join(ROOT, name)
         if os.path.exists(src):
             shutil.copy2(src, os.path.join(app, name))
+    verify_app(app)
 
 
 LAUNCHER = r"""@echo off
@@ -121,7 +149,8 @@ README_TXT = """뉴스 데스크 — 기사·큐시트·프롬프터·송출 리
 자세한 설명: app\\README.md
 """
 
-SILENT_VBS = """' 뉴스 데스크 — 콘솔 창 없이 실행(포터블). 같은 폴더의 runtime\\pythonw.exe 로 실행기를 띄웁니다.
+SILENT_VBS = """' NewsDesk - start without console window (portable).
+' ASCII only: wscript.exe does not read a UTF-8 BOM correctly.
 Set fso = CreateObject("Scripting.FileSystemObject")
 Set sh  = CreateObject("WScript.Shell")
 here = fso.GetParentFolderName(WScript.ScriptFullName)
@@ -171,21 +200,48 @@ def make_channel(stage: str, name: str) -> None:
     log(f"[brand] 기본 채널 이름: {name}")
 
 
+def patch_pth(runtime: str) -> None:
+    """임베디드 파이썬 python3XX._pth 에 `..\\app` 를 추가한다.
+
+    `._pth` 파일이 있으면 파이썬은 스크립트 폴더를 sys.path 에 자동으로 넣지 않는다.
+    `runtime\\pythonw.exe app\\launcher.py` 로 바로 띄웠을 때 app 폴더를 찾도록 명시한다.
+    (임베디드 배포판의 `#import site` 줄은 주석 그대로 둔다 — site-packages 가 없다.)
+    """
+    pths = sorted(glob.glob(os.path.join(runtime, "python3*._pth")))
+    if not pths:
+        raise SystemExit("런타임에 python3XX._pth 가 없습니다: " + runtime)
+    pth = pths[0]
+    raw = open(pth, encoding="utf-8-sig").read().splitlines()
+    if PTH_APP_LINE not in [ln.strip() for ln in raw]:
+        out, inserted = [], False
+        for ln in raw:
+            if not inserted and ln.strip().startswith("#"):
+                out.append(PTH_APP_LINE)
+                inserted = True
+            out.append(ln.rstrip())
+        if not inserted:
+            out.append(PTH_APP_LINE)
+        with open(pth, "w", encoding="utf-8", newline="\r\n") as f:
+            f.write("\n".join(out) + "\n")
+    log(f"[runtime] python312._pth 보정: {PTH_APP_LINE}")
+
+
 def verify_runtime(runtime: str) -> None:
     """내장 파이썬 런타임이 실행기(pythonw + launcher.py)를 돌릴 수 있는지 확인한다.
 
     * pythonw.exe 가 있어야 콘솔 없이 뜬다.
-    * python312._pth 에 python312.zip 과 `.`(런타임 폴더)이 있어야 표준 라이브러리를 찾는다.
+    * python312._pth 에 python312.zip 과 `.`(런타임 폴더), `..\app`(앱 폴더)가 있어야
+      표준 라이브러리와 뉴스 데스크 모듈을 찾는다.
       (tkinter 는 embeddable 배포판에 들어 있지 않다 — 실행기는 쓰지 않는다.)
     """
-    need = ["python.exe", "pythonw.exe", "python312.zip", "python312._pth", "python312.dll", "_socket.pyd", "_ssl.pyd"]
+    need = ["python.exe", "pythonw.exe", "python312.zip", "python312._pth", "python312.dll", "_socket.pyd", "_ssl.pyd", "_sqlite3.pyd", "sqlite3.dll"]
     missing = [name for name in need if not os.path.exists(os.path.join(runtime, name))]
     if missing:
         raise SystemExit(f"런타임에 빠진 파일이 있습니다: {', '.join(missing)}")
     pth = os.path.join(runtime, "python312._pth")
     lines = [line.strip() for line in open(pth, encoding="utf-8-sig").read().splitlines()]
     entries = [line for line in lines if line and not line.startswith("#")]
-    for want in ("python312.zip", "."):
+    for want in ("python312.zip", ".", PTH_APP_LINE):
         if want not in entries:
             raise SystemExit(f"python312._pth 에 '{want}' 항목이 없습니다: {entries}")
     log(f"[runtime] 확인 완료 — python312._pth: {entries}")
@@ -193,7 +249,7 @@ def verify_runtime(runtime: str) -> None:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="뉴스 데스크 포터블 패키지 빌드")
-    ap.add_argument("--version", default="2.0.0")
+    ap.add_argument("--version", default="2.0.1")
     ap.add_argument("--out", default=os.path.join(ROOT, "dist"))
     ap.add_argument("--brand-logo", default="")
     ap.add_argument("--brand-label", default="")
@@ -227,6 +283,7 @@ def main(argv=None) -> int:
             with zipfile.ZipFile(zip_path) as z:
                 z.extractall(runtime)
             log(f"[2/5] 런타임 압축 해제 완료 ({len(os.listdir(runtime))}개 파일)")
+            patch_pth(runtime)
             verify_runtime(runtime)
     else:
         log("[2/5] 런타임 생략(--no-runtime)")
@@ -234,7 +291,7 @@ def main(argv=None) -> int:
     log("[3/5] 실행 파일/문서")
     with open(os.path.join(stage, "run_newsdesk.bat"), "w", encoding="utf-8", newline="\r\n") as f:
         f.write(LAUNCHER)
-    with open(os.path.join(stage, "run_newsdesk_silent.vbs"), "w", encoding="utf-8-sig", newline="\r\n") as f:
+    with open(os.path.join(stage, "run_newsdesk_silent.vbs"), "w", encoding="ascii", newline="\r\n") as f:
         f.write(SILENT_VBS)
     with open(os.path.join(stage, "README.txt"), "w", encoding="utf-8", newline="\r\n") as f:
         f.write(README_TXT)

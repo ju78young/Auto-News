@@ -30,6 +30,7 @@ import webbrowser
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 LOG_NAME = "server.log"
+LAUNCHER_LOG_NAME = "launcher.log"
 LOG_MAX_BYTES = 2_000_000
 
 # 전용 창 크기 — 화면이 작으면 화면에 맞춰 줄인다.
@@ -60,6 +61,40 @@ def log_file_path(data_dir: str) -> str:
     return os.path.join(os.path.abspath(data_dir), LOG_NAME)
 
 
+def launcher_log_path(data_dir: str) -> str:
+    return os.path.join(os.path.abspath(data_dir), LAUNCHER_LOG_NAME)
+
+
+def launcher_log(data_dir: str, text: str) -> None:
+    r"""실행기 자체의 시작·실패 기록 — pythonw 는 콘솔이 없어 조용히 죽기 쉽다.
+
+    설치본 기본 위치는 `%LOCALAPPDATA%\NewsDesk\data\launcher.log` (data\ 가 설치 폴더의 data).
+    로그 폴더를 쓰지 못해도 절대 예외를 밖으로 던지지 않는다.
+    """
+    try:
+        os.makedirs(data_dir, exist_ok=True)
+        with open(launcher_log_path(data_dir), "a", encoding="utf-8") as f:
+            f.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {text}\n")
+    except Exception:
+        pass
+
+
+def fallback_data_dir() -> str:
+    r"""로그 폴더를 쓰지 못할 때도 남길 최후의 위치 — %LOCALAPPDATA%\NewsDesk\data."""
+    local = os.environ.get("LOCALAPPDATA")
+    if local:
+        return os.path.join(local, "NewsDesk", "data")
+    return default_data_dir()
+
+
+def safe_print(text: str) -> None:
+    """pythonw(콘솔 없음)에서는 sys.stdout 이 None — 출력 실패로 실행기가 죽지 않게."""
+    try:
+        print(text, flush=True)
+    except Exception:
+        pass
+
+
 def setup_log(data_dir: str) -> str:
     """표준출력·오류를 data\\server.log 로 돌린다(pythonw 에는 콘솔이 없다)."""
     os.makedirs(data_dir, exist_ok=True)
@@ -77,7 +112,7 @@ def setup_log(data_dir: str) -> str:
 
 def alert(title: str, text: str) -> None:
     """콘솔이 없으니 Windows 알림 팝업으로도 알린다."""
-    print(f"[alert] {title}: {text}", flush=True)
+    safe_print(f"[alert] {title}: {text}")
     if os.name != "nt":
         return
     try:
@@ -295,25 +330,52 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
+    launcher_log(args.data, f"실행기 시작 — exe={sys.executable} argv={list(sys.argv[1:])} base={BASE_DIR}")
     log_path = ""
     if not args.console:
-        log_path = setup_log(args.data)
-    print(f"\n=== 뉴스 데스크 실행기 {time.strftime('%Y-%m-%d %H:%M:%S')} ===", flush=True)
+        try:
+            log_path = setup_log(args.data)
+        except Exception:
+            launcher_log(fallback_data_dir(), "server.log 를 열지 못했습니다:\n" + traceback.format_exc())
+            alert("뉴스 데스크를 시작하지 못했습니다",
+                  "로그 파일(data\\server.log)을 열지 못했습니다.\n"
+                  "설치 폴더에 쓰기 권한이 있는지 확인해 주세요.\n\n"
+                  f"자세한 기록: {launcher_log_path(fallback_data_dir())}")
+            return 1
+    safe_print(f"\n=== 뉴스 데스크 실행기 {time.strftime('%Y-%m-%d %H:%M:%S')} ===")
     try:
-        return run(args)
+        rc = run(args)
+        launcher_log(args.data, f"정상 종료 (코드 {rc})")
+        return rc
     except SystemExit:
         raise
     except Exception:
         detail = traceback.format_exc()
-        print(detail, flush=True)
+        safe_print(detail)
         last = detail.strip().splitlines()[-1] if detail.strip() else "알 수 없는 오류"
         where = log_path or log_file_path(args.data)
+        launcher_log(args.data, "시작 실패\n" + detail)
         alert("뉴스 데스크를 시작하지 못했습니다",
               "서버를 시작하는 중 문제가 생겼습니다.\n\n"
               f"{last}\n\n자세한 기록: {where}\n"
+              f"실행기 기록: {launcher_log_path(args.data)}\n"
               "이 창을 닫고 바탕화면의 [뉴스 데스크]를 다시 눌러 보세요.")
         return 1
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    # pythonw.exe 는 콘솔이 없어, main() 밖에서 난 오류도 조용히 사라진다 → 최후 기록 + 팝업
+    try:
+        _rc = main()
+    except SystemExit:
+        raise
+    except BaseException:
+        _detail = traceback.format_exc()
+        _fallback = fallback_data_dir()
+        launcher_log(_fallback, "치명적 오류\n" + _detail)
+        _last = _detail.strip().splitlines()[-1] if _detail.strip() else "알 수 없는 오류"
+        alert("뉴스 데스크를 시작하지 못했습니다",
+              "실행기를 시작하지 못했습니다.\n\n"
+              f"{_last}\n\n자세한 기록: {launcher_log_path(_fallback)}")
+        raise SystemExit(1)
+    raise SystemExit(_rc)

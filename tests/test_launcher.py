@@ -94,7 +94,7 @@ class LauncherTest(unittest.TestCase):
         with urllib.request.urlopen(self.base + "/api/health", timeout=5) as r:
             health = json.loads(r.read().decode("utf-8"))
         self.assertEqual(health["app"], "NewsDesk")
-        self.assertEqual(health["version"], "2.0.0")
+        self.assertEqual(health["version"], "2.0.1")
         with urllib.request.urlopen(self.base + "/api/status", timeout=5) as r:
             status = json.loads(r.read().decode("utf-8"))
         self.assertIn("local_url", status["server"]["lan"])

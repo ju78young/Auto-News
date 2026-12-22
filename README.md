@@ -349,6 +349,7 @@ python3 tests/test_launcher.py   # 실행기·전용 창·서버 종료 (14개)
 python3 tests/test_v120.py       # v1.2.0 회귀 — 자막·잠금·데스킹·기획·소니 XML (25개)
 python3 tests/test_v122.py       # v1.2.2 — 큐시트 인쇄 양식 VIDEO/AUDIO/P/S (15개)
 python3 tests/test_v200.py       # v2.0 — 통합 아이콘·BACK-TIMING·이력·스냅샷·RBAC·UBC 어댑터·뷰어·훅 (19개)
+python3 tests/test_v201.py       # v2.0.1 — 설치파일 경로(stage 평탄화·단일 백슬래시)·ubc_adapter 포함·새 아이콘·버전 (15개)
 python3 tests/make_v2_shots.py   # 실제 서버 + Playwright 화면 캡처(/workspace/downloads/ubc_news_v2_*.png)
 python3 tests/e2e_playwright.py  # 폰 390×844 / PC 1440×900 화면 30단계 (Playwright)
 python3 tests/e2e_cloud.py       # Supabase 클라우드 모드 13단계 (모의 PostgREST + Playwright)
@@ -363,13 +364,13 @@ Playwright 실행에는 브라우저 라이브러리가 필요합니다(Linux �
 
 ```bash
 # 포터블 ZIP (파이썬 런타임 포함)
-python3 desktop/build_pc.py --version 2.0.0
+python3 desktop/build_pc.py --version 2.0.1
 
 # 개인용(로고 미리 적용) — 공개 배포물에는 절대 포함하지 않음
-python3 desktop/build_pc.py --version 2.0.0 --brand-logo path/to/logo.png --personal
+python3 desktop/build_pc.py --version 2.0.1 --brand-logo path/to/logo.png --personal
 
 # Windows 설치파일 (NSIS 필요)
-python3 desktop/build_setup.py --version 2.0.0
+python3 desktop/build_setup.py --version 2.0.1
 ```
 
 릴리즈 자산 이름 규칙: `NewsDesk_Portable_v<버전>.zip`, `NewsDesk_Setup_v<버전>.exe`
