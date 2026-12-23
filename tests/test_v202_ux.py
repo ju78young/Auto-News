@@ -32,7 +32,7 @@ import store as store_mod  # noqa: E402
 ADMIN = {"id": "admin", "name": "관리자", "role": "admin"}
 DATE = "2026-12-22"
 LONG_LINES = [
-    "정관읍 구목정공원 인근 주민들이 겨울철 안전 점검을 요구했습니다.",
+    "중앙동 시민공원 인근 주민들이 겨울철 안전 점검을 요구했습니다.",
     "시는 다음 주부터 보도블록과 가로등을 일제히 점검한다고 밝혔습니다.",
     "",
     "   들여쓰기와 빈 줄도 원고 그대로 보존되어야 합니다.   ",
@@ -401,7 +401,7 @@ class ApiSyncUxTest(unittest.TestCase):
     def _new_article(self, title, body, anchor="앵커", **extra):
         payload = {"title": title, "type": "리포트", "anchor": anchor, "body": body,
                    "air_date": self.date, "subtitles": "자막 1\n자막 2", "clip_id": "CLIP_01",
-                   "keywords": "정관, 안전"}
+                   "keywords": "중앙동, 안전"}
         payload.update(extra)
         s, b = self.call("/api/articles", "POST", payload, self.rep)
         self.assertEqual(s, 201, b)

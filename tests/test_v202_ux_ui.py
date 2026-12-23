@@ -42,15 +42,15 @@ TODAY = datetime.now(KST).strftime("%Y-%m-%d")
 OTHER_DATE = (datetime.now(KST) - timedelta(days=5)).strftime("%Y-%m-%d")
 
 LONG_LINES = [
-    "정관읍 구목정공원 인근 주민들이 겨울철 안전 점검을 요구했습니다.",
+    "중앙동 시민공원 인근 주민들이 겨울철 안전 점검을 요구했습니다.",
     "시는 다음 주부터 보도블록과 가로등을 일제히 점검한다고 밝혔습니다.",
     "",
     "   들여쓰기와 빈 줄도 원고 그대로 보존되어야 합니다.   ",
 ]
 BODY = "\n".join(LONG_LINES * 80)          # 5,000자 이상
 ANCHOR = "앵커 멘트 첫 줄입니다.\n둘째 줄 앵커 멘트입니다."
-LONG_TITLE = "정관 겨울 안전 점검 확대"
-B_TITLE = "기장군 겨울 축제 개막"
+LONG_TITLE = "중앙동 겨울 안전 점검 확대"
+B_TITLE = "남구 겨울 축제 개막"
 B_ANCHOR = "새 앵커 고유문장"
 B_BODY = "새 본문 고유문장 첫줄\n새 본문 고유문장 둘째줄"
 P_TITLE = "프롬프터 시험 기사"
@@ -140,8 +140,8 @@ class UiUxBrowserTest(unittest.TestCase):
             cls.api.call(f"/api/articles/{aid}/review", "POST", {"decision": "approve"}, cls.adm)
             return aid
 
-        cls.a_long = make(LONG_TITLE, "리포트", ANCHOR, BODY, "자막 첫줄\n자막 둘째줄", "1211_1R_01.mp4", "정관, 안전, 점검")
-        cls.a_b = make(B_TITLE, "단신", B_ANCHOR, B_BODY, "축제 자막", "NEW_02.mp4", "기장, 축제")
+        cls.a_long = make(LONG_TITLE, "리포트", ANCHOR, BODY, "자막 첫줄\n자막 둘째줄", "1211_1R_01.mp4", "중앙동, 안전, 점검")
+        cls.a_b = make(B_TITLE, "단신", B_ANCHOR, B_BODY, "축제 자막", "NEW_02.mp4", "남구, 축제")
         cls.a_c = make("뉴스2 전용 기사", "리포트", "뉴스2 앵커", "뉴스2 전용 본문 고유문장", "뉴스2 자막", "C_01", "뉴스2")
         cls.a_p = make(P_TITLE, "리포트", P_ANCHOR, P_BODY, "프롬프터 자막 원본", "P_01.mp4", "프롬프터")
         cls.a_e = make(E_TITLE, "리포트", E_ANCHOR, E_BODY, "교체 자막", "E_99.mp4", "교체")
@@ -216,7 +216,7 @@ class UiUxBrowserTest(unittest.TestCase):
             page.fill("#ed-anchor", ANCHOR)
             page.fill("#ed-body", BODY)
             page.fill("#ed-subtitles", "자막 첫줄\n자막 둘째줄")
-            page.fill("#ed-keywords", "정관, 안전, 점검")
+            page.fill("#ed-keywords", "중앙동, 안전, 점검")
             page.fill("#ed-clip", "TEST_01.mp4")
 
             # 즉시 갱신 · textarea 와 미리보기 내용/줄바꿈 완전 동일 · 1,200자 제한 없음
@@ -266,7 +266,7 @@ class UiUxBrowserTest(unittest.TestCase):
             page.click("#ed-copy-top")
             page.wait_for_function("() => !!window.__NDLastCopied")
             copied = page.evaluate("window.__NDLastCopied")
-            for needle in ("UX 시험 기사", ANCHOR, BODY, "1. 자막 첫줄", "2. 자막 둘째줄", "정관, 안전, 점검", "TEST_01.mp4"):
+            for needle in ("UX 시험 기사", ANCHOR, BODY, "1. 자막 첫줄", "2. 자막 둘째줄", "중앙동, 안전, 점검", "TEST_01.mp4"):
                 self.assertIn(needle, copied)
 
             # 저장하지 않은 변경 → 닫기 경고
@@ -353,7 +353,7 @@ class UiUxBrowserTest(unittest.TestCase):
             # ── 4) 기사 선택 목록 → 상세 미리보기 → 편성/수정/취소 ──
             page.click("#rundown-addrow")
             page.wait_for_selector("#article-picker:not(.hidden)")
-            page.fill("#ap-q", "기장군 겨울 축제")
+            page.fill("#ap-q", "남구 겨울 축제")
             page.wait_for_timeout(500)
             items = page.locator("#ap-list .ap-item")
             self.assertGreaterEqual(items.count(), 1)
@@ -380,7 +380,7 @@ class UiUxBrowserTest(unittest.TestCase):
             page.click("#ap-detail-cancel")
             page.wait_for_selector("#ap-detail.hidden", state="attached")
             expect(page.locator("#ap-list")).to_be_visible()
-            page.fill("#ap-q", "정관 겨울 안전 점검")
+            page.fill("#ap-q", "중앙동 겨울 안전 점검")
             page.wait_for_timeout(500)
             used_item = page.locator("#ap-list .ap-item.used").first
             self.assertGreaterEqual(page.locator("#ap-list .ap-item.used").count(), 1)
@@ -392,8 +392,8 @@ class UiUxBrowserTest(unittest.TestCase):
             page.click("#ap-detail-cancel")
             page.wait_for_selector("#ap-detail.hidden", state="attached")
 
-            # 다시 기장군 기사 → [기사 수정] → 편집 화면 → 닫고 → [이 기사로 편성]
-            page.fill("#ap-q", "기장군 겨울 축제")
+            # 다시 남구 기사 → [기사 수정] → 편집 화면 → 닫고 → [이 기사로 편성]
+            page.fill("#ap-q", "남구 겨울 축제")
             page.wait_for_timeout(500)
             page.locator("#ap-list .ap-item").first.click()
             page.wait_for_selector("#ap-detail:not(.hidden)", timeout=6000)
@@ -404,7 +404,7 @@ class UiUxBrowserTest(unittest.TestCase):
             page.wait_for_selector("#editor.hidden", state="attached")
             page.click("#rundown-addrow")
             page.wait_for_selector("#article-picker:not(.hidden)")
-            page.fill("#ap-q", "기장군 겨울 축제")
+            page.fill("#ap-q", "남구 겨울 축제")
             page.wait_for_timeout(500)
             page.locator("#ap-list .ap-item").first.click()
             page.wait_for_selector("#ap-detail:not(.hidden)", timeout=6000)
