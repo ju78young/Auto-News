@@ -291,12 +291,12 @@ class StoreV202Test(unittest.TestCase):
         self.assertIn(".micchip", prcss)
 
     def test_09_version_2_0_2_defaults(self):
-        self.assertEqual(server.VERSION, "2.0.3")
-        self.assertIn('default="2.0.3"', open(os.path.join(DESKTOP, "build_pc.py"), encoding="utf-8").read())
-        self.assertIn('default="2.0.3"', open(os.path.join(DESKTOP, "build_setup.py"), encoding="utf-8").read())
+        self.assertEqual(server.VERSION, "2.1.0")
+        self.assertIn('default="2.1.0"', open(os.path.join(DESKTOP, "build_pc.py"), encoding="utf-8").read())
+        self.assertIn('default="2.1.0"', open(os.path.join(DESKTOP, "build_setup.py"), encoding="utf-8").read())
         apk = open(os.path.join(ROOT, "android", "build_apk.py"), encoding="utf-8").read()
-        self.assertIn('ap.add_argument("--version", default="2.0.3")', apk)
-        self.assertIn('ap.add_argument("--version-code", default="9")', apk)
+        self.assertIn('ap.add_argument("--version", default="2.1.0")', apk)
+        self.assertIn('ap.add_argument("--version-code", default="10")', apk)
 
     # ── v2.0.2 최종 다듬기: 컨텍스트별 팝업 필터링 규칙(정적) ──
     def test_10_context_picker_filter_rules(self):
