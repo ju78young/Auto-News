@@ -153,7 +153,7 @@ def main():
                 expect(page.locator("#editor")).to_be_visible()
                 page.fill("#ed-title", "모바일에서 쓴 기사 · 공원 준공")
                 page.select_option("#ed-type", "단신")
-                page.fill("#ed-anchor", "정관 구목정공원 준공식이 열렸습니다.")
+                page.fill("#ed-anchor", "중앙동 시민공원 준공식이 열렸습니다.")
                 page.fill("#ed-body", "공원은 주민 쉼터로 조성됐습니다. " * 12)
                 dur = page.inner_text("#ed-duration")
                 assert dur != "00:00", "소요시간 자동계산 실패"
@@ -231,8 +231,14 @@ def main():
                 assert "00:" in dp.locator("#ed-duration").inner_text()
                 dp.screenshot(path=os.path.join(SHOTS, "22_desktop_editor_v120.png"))
                 dp.click("#ed-close")
-                dp.wait_for_timeout(300)
-            step("PC: 기사 편집(자막·예상시간·흐름)", desktop_editor_v120)
+                dp.wait_for_timeout(200)
+                # v2.0.2 UX — 저장하지 않은 변경이 있으면 닫기 전에 확인 창이 뜬다
+                if dp.locator("#modal:not(.hidden)").count():
+                    expect(dp.locator("#modal-text")).to_contain_text("저장하지 않은 변경사항")
+                    dp.click("#modal-ok")
+                dp.wait_for_selector("#editor.hidden", state="attached")
+                dp.wait_for_timeout(200)
+            step("PC: 기사 편집(자막·예상시간·흐름·변경 경고)", desktop_editor_v120)
 
             def desktop_planning():
                 dp.click('#mainnav button[data-view="planning"]')
@@ -266,10 +272,16 @@ def main():
             step("PC: 기획 보드·배차·기사 전환", desktop_planning)
 
             def desktop_cuesheet_build():
+                # v2.0.2 — 빈 큐시트는 기본 틀로 자동 채워지므로, 이 단계는 승인 기사 3건이 이미 담긴
+                # 뉴스투데이 큐시트를 API 로 만들어 두고 시작한다(첫 화면에서 기본 틀 자동 채움은 v2.0.2 테스트가 따로 확인).
+                for _aid in (ids[0], ids[1], ids[3]):
+                    st, b = api.call("/api/cuesheets/%s/news2/items" % today_str(), "POST",
+                                     {"article_id": _aid}, adm)
+                    assert st == 201, b
                 dp.click('#mainnav button[data-view="cuesheet"]')
                 expect(dp.locator("#rundown-list")).to_be_visible()
                 dp.click('#cue-news-tabs button:has-text("뉴스투데이")')
-                dp.wait_for_timeout(300)
+                dp.wait_for_timeout(400)
                 dp.fill("#cue-target", "10:00")
                 dp.press("#cue-target", "Tab")
                 dp.wait_for_timeout(400)
@@ -281,12 +293,7 @@ def main():
                     dp.wait_for_timeout(350)
                 expect(dp.locator("#cue-staff-line")).to_contain_text("박기술")
                 expect(dp.locator("#cue-headline")).to_contain_text("뉴스투데이")
-                # 승인 기사 3건 담기
-                picks = dp.locator("#pick-list .pickitem")
-                expect(picks.first).to_be_visible()
-                for i in range(3):
-                    dp.locator("#pick-list .pickitem").first.click()
-                    dp.wait_for_timeout(350)
+                # 승인 기사 3건이 담긴 큐시트(기본 틀 자동 채움 없음)
                 rows = dp.locator("#rundown-list .ritem")
                 assert rows.count() == 3, rows.count()
                 # 순서 위로
@@ -301,39 +308,55 @@ def main():
                 import re as _re
                 expect(dp.locator("#rundown-list .ritem").first).to_have_class(_re.compile("onair"))
                 dp.screenshot(path=os.path.join(SHOTS, "12_desktop_cuesheet.png"))
-                # 요약에 누적/목표/여유 표시
-                expect(dp.locator("#cue-summary")).to_contain_text("여유")
+                # 요약에 목표·오버/언더 표시 (v2.0.2 요약 문구)
+                expect(dp.locator("#cue-summary")).to_contain_text("목표")
+                expect(dp.locator("#cue-summary")).to_contain_text("실방송")
             step("PC: 큐시트 편성(담기·이동·ON AIR·속보)", desktop_cuesheet_build)
 
             def desktop_cue_read_presets():
-                dp.locator("#rundown-list .ritem").first.locator('select[data-act="read"]').select_option("male")
-                dp.wait_for_timeout(600)
-                expect(dp.locator("#rundown-list .ritem").first.locator(".readpick.r-male")).to_be_visible()
-                dp.locator("#rundown-list .ritem").nth(1).locator('select[data-act="read"]').select_option("vcr")
-                dp.wait_for_timeout(600)
-                expect(dp.locator("#rundown-list .ritem").nth(1).locator(".readpick.r-vcr")).to_be_visible()
-                # v1.2.2 — 앵커+VCR 조합 · AUDIO · P · S
-                dp.locator("#rundown-list .ritem").first.locator('select[data-act="read"]').select_option("both_vcr")
-                dp.wait_for_timeout(600)
-                expect(dp.locator("#rundown-list .ritem").first.locator(".readpick.r-both_vcr")).to_be_visible()
-                dp.locator("#rundown-list .ritem").first.locator('select[data-act="audio"]').select_option("a_vcr_r")
-                dp.wait_for_timeout(600)
-                expect(dp.locator("#rundown-list .ritem").first.locator("select[data-act=\"audio\"]")).to_have_value("a_vcr_r")
-                dp.locator("#rundown-list .ritem").first.locator("button[data-act=\"prompter\"]").click()
-                dp.wait_for_timeout(600)
-                dp.locator("#rundown-list .ritem").first.locator('input[data-act="slate"]').fill("13")
-                dp.locator("#rundown-list .ritem").first.locator('input[data-act="slate"]').press("Tab")
+                # v2.0.2 — 앵커는 3장 카드 팝업(한 번 누르면 즉시 반영), 오디오/MIC 는 컨텍스트 팝업
+                def anchor_pick(idx, base, vcr=False):
+                    r = dp.locator("#rundown-list .ritem").nth(idx)
+                    r.locator(".anchor-chip").click()
+                    dp.wait_for_selector("#icon-picker:not(.hidden)", timeout=6000)
+                    cls = dp.locator("#ip-anchor-vcr").get_attribute("class") or ""
+                    if ("on" in cls) != bool(vcr):
+                        dp.click("#ip-anchor-vcr")
+                    dp.locator(f'#ip-anchor .anchor-card[data-read="{base}"]').click()
+                    dp.wait_for_selector("#icon-picker.hidden", state="attached", timeout=6000)
+                    dp.wait_for_timeout(400)
+
+                anchor_pick(0, "male")
+                expect(dp.locator("#rundown-list .ritem").nth(0).locator(".anchor-chip")).to_contain_text("남")
+                anchor_pick(1, "female", True)
+                expect(dp.locator("#rundown-list .ritem").nth(1).locator(".anchor-chip")).to_contain_text("VCR")
+                anchor_pick(0, "both", True)
+                expect(dp.locator("#rundown-list .ritem").nth(0).locator(".anchor-chip")).to_contain_text("투샷")
+                # 오디오/MIC 컨텍스트 팝업 — MIC ON + 오디오 배지 nat 적용
+                dp.locator("#rundown-list .ritem").first.locator(".audio-chip").click()
+                dp.wait_for_selector("#icon-picker:not(.hidden)", timeout=6000)
+                dp.locator('#ip-mic .ip-mic-btn[data-mic="on"]').click()
+                dp.locator('#icon-palette .palette-badge[data-ikey="nat"]').click()
+                dp.click("#ip-apply")
+                dp.wait_for_selector("#icon-picker.hidden", state="attached", timeout=6000)
+                dp.wait_for_timeout(400)
+                expect(dp.locator("#rundown-list .ritem").first.locator(".audio-chip")).to_contain_text("ON")
+                # P · S
+                dp.locator("#rundown-list .ritem").first.locator("button[data-act='prompter']").click()
+                dp.wait_for_timeout(500)
+                dp.locator("#rundown-list .ritem").first.locator("input[data-act='slate']").fill("13")
+                dp.locator("#rundown-list .ritem").first.locator("input[data-act='slate']").press("Tab")
                 dp.wait_for_timeout(700)
-                expect(dp.locator("#rundown-list .ritem").first.locator('input[data-act="slate"]')).to_have_value("13")
-                # 뒤 단계(소니 XML)가 남자앵커 표시를 기대하므로 되돌려 둔다
-                dp.locator("#rundown-list .ritem").first.locator('select[data-act="read"]').select_option("male")
-                dp.wait_for_timeout(600)
+                expect(dp.locator("#rundown-list .ritem").first.locator("input[data-act='slate']")).to_have_value("13")
                 # 비기사 프리셋 — 전타이틀(5초) 원클릭
                 dp.click("#cue-add-custom")
                 expect(dp.locator("#cue-preset-pop")).to_be_visible()
                 dp.click('#cue-preset-pop button[data-preset="전타이틀"]')
                 dp.wait_for_timeout(700)
                 expect(dp.locator("#rundown-list .kind.k-전타이틀")).to_have_count(1)
+                # 뒤 단계(소니 XML)가 남자앵커 표시를 기대하므로 첫 행을 남자 앵커(단독)로 되돌린다
+                anchor_pick(0, "male", False)
+                expect(dp.locator("#rundown-list .ritem").nth(0).locator(".anchor-chip")).to_contain_text("남")
                 dp.screenshot(path=os.path.join(SHOTS, "12a_desktop_read_presets.png"))
             step("PC: 진행 아이콘(남/여/투샷·VCR 조합)·AUDIO·P·S·비기사 프리셋", desktop_cue_read_presets)
 
@@ -351,9 +374,10 @@ def main():
             step("PC: 비기사 항목(CM) 편성", desktop_cue_custom)
 
             def desktop_export_sony():
-                dp.click("#cue-export-menu")
+                dp.click("#cue-more")
+                expect(dp.locator("#cue-more-pop")).to_be_visible()
                 with dp.expect_download() as dl:
-                    dp.click('#cue-export-pop button[data-export="sony"]')
+                    dp.click('#cue-more-pop button[data-export="sony"]')
                 name = dl.value.suggested_filename
                 assert name.endswith("_cuesheet.xml"), name
                 assert name.startswith(today_str().replace("-", "")), name
@@ -384,9 +408,10 @@ def main():
             step("PC: 방송 완료 확정·취소", desktop_complete)
 
             def desktop_export_csv():
-                dp.click("#cue-export-menu")
+                dp.click("#cue-more")
+                expect(dp.locator("#cue-more-pop")).to_be_visible()
                 with dp.expect_download() as dl:
-                    dp.click('#cue-export-pop button[data-export="csv"]')
+                    dp.click('#cue-more-pop button[data-export="csv"]')
                 path = dl.value.path()
                 text = open(path, encoding="utf-8-sig").read()
                 assert text.splitlines()[0].startswith("뉴스,순번"), text.splitlines()[0]
@@ -397,9 +422,10 @@ def main():
             step("PC: CSV 내보내기", desktop_export_csv)
 
             def desktop_export_maxnine():
-                dp.click("#cue-export-menu")
+                dp.click("#cue-more")
+                expect(dp.locator("#cue-more-pop")).to_be_visible()
                 with dp.expect_download() as dl:
-                    dp.click('#cue-export-pop button[data-export="maxnine"]')
+                    dp.click('#cue-more-pop button[data-export="maxnine"]')
                 name = dl.value.suggested_filename
                 assert name.endswith(".xml"), name
                 text = open(dl.value.path(), encoding="utf-8").read()
@@ -423,8 +449,8 @@ def main():
             step("PC: 큐시트 확정·잠금", desktop_confirm)
 
             def desktop_locked():
-                assert dp.locator("#rundown-list .ritem").first.locator('[data-act="up"]').is_disabled() is False
-                # 잠금 상태에서는 상태 변경 불가
+                # v2.0.2 — 확정·잠금 상태에서는 행 조작(위로 이동·상태 변경) 버튼이 잠긴다
+                assert dp.locator("#rundown-list .ritem").first.locator('[data-act="up"]').is_disabled() is True
                 assert dp.locator("#rundown-list select[data-act=status]").first.is_disabled()
             step("PC: 확정 후 잠금 확인", desktop_locked)
 
@@ -440,7 +466,8 @@ def main():
                 assert pg.locator("table.cs-table tbody tr").count() == 28
                 assert pg.locator(".cs-sign th").all_inner_texts() == ["담당", "팀장", "국장"]
                 expect(pg.locator(".cs-meta")).to_contain_text("Page: 1 / 1")
-                assert pg.locator("table.cs-table .aicon").count() >= 1
+                # v2.0.2 인쇄 양식은 앵커 캐릭터 이미지(.panchor) — 구 SVG(.aicon)도 허용
+                assert pg.locator("table.cs-table .panchor, table.cs-table .aicon").count() >= 1
                 assert pg.locator("table.cs-table .atxt").count() >= 1
                 pg.screenshot(path=os.path.join(SHOTS, "14_print.png"), full_page=True)
                 pg.pdf(path=os.path.join(SHOTS, "14_print.pdf"), width="257mm", height="364mm", print_background=True)
