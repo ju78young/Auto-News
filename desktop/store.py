@@ -18,6 +18,7 @@
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import math
@@ -25,6 +26,7 @@ import os
 import re
 import secrets
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 
 import auth
@@ -89,6 +91,10 @@ PERMISSION_CATALOG = [
     {"key": "inbox.add", "label": "수신함 추가"},
     {"key": "notice.own", "label": "공지 작성"},
     {"key": "settings.view", "label": "설정"},
+    {"key": "cg.view", "label": "CG 의뢰 보기"},
+    {"key": "cg.create", "label": "CG 의뢰 작성"},
+    {"key": "cg.work", "label": "CG 작업 처리(담당)"},
+    {"key": "cg.manage", "label": "CG 의뢰 관리"},
 ]
 ROLE_PERMS = {
     "admin": {"*"},
@@ -96,13 +102,14 @@ ROLE_PERMS = {
              "cues.view", "prompter.open", "viewer.open", "cue.edit", "cue.confirm", "cue.complete",
              "cue.snapshot", "export", "hooks", "ubc", "planning.view", "planning.edit_all",
              "inbox.view", "inbox.add", "inbox.manage", "templates.manage", "notice.any", "notice.own",
-             "viewer"},
+             "viewer", "cg.view", "cg.create", "cg.work", "cg.manage"},
     "reporter": {"articles.view", "article.create", "cues.view", "prompter.open", "viewer.open",
-                 "planning.view", "planning.own", "inbox.view", "inbox.add", "notice.own", "viewer"},
+                 "planning.view", "planning.own", "inbox.view", "inbox.add", "notice.own", "viewer",
+                 "cg.view", "cg.create"},
     "editor": {"articles.view", "cues.view", "prompter.open", "viewer.open", "export", "hooks",
-               "ubc", "ubc.export", "viewer"},
+               "ubc", "ubc.export", "viewer", "cg.view", "cg.work"},
     "anchor": {"cues.view", "prompter.open", "viewer.open", "viewer"},
-    "viewer": {"articles.view", "cues.view", "prompter.open", "viewer.open"},
+    "viewer": {"articles.view", "cues.view", "prompter.open", "viewer.open", "cg.view"},
 }
 
 
@@ -171,6 +178,34 @@ SLATE_MAX = 6          # S 칸(서브·슬레이트 번호) 글자 수
 # 기사 편집 잠금 유지 시간(초) — 화면이 60초마다 다시 잡는다
 LOCK_TTL_SEC = 180
 # 기획 보드 상태
+# ── v2.1 기사 사진 첨부 · CG실 작업 의뢰 · 알림 ──────────────────────────────
+# 사진 첨부: 확장자·MIME 화이트리스트 + 매직바이트(실제 이미지 형식) 확인.
+#   파일 이름은 서버가 만든 안전한 ID(att_<hex>)로만 저장한다(원래 이름은 표시용 메타데이터).
+ATTACHMENT_MIME_EXT = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif"}
+ATTACHMENT_EXT_MIME = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png",
+                       "webp": "image/webp", "gif": "image/gif"}
+ATTACHMENT_MAX_BYTES = 15 * 1024 * 1024      # 사진 한 장 최대 15MB
+ATTACHMENT_MAX_PER_ARTICLE = 20               # 기사당 최대 20장
+ATTACHMENT_MAX_PER_CG = 20                    # CG 의뢰당 최대 20장(참고 첨부)
+ATTACHMENT_CAPTION_MAX = 300
+ATTACHMENT_ID_RE = re.compile(r"^att_[a-f0-9]{8,32}$")
+# CG실 작업 의뢰
+CG_TYPES = ["자막", "그래픽", "도표", "인포그래픽", "사진 보정", "기타"]
+CG_STATUSES = ["요청", "제작중", "완료", "보류"]
+CG_ID_RE = re.compile(r"^cg_[0-9A-Za-z_\-]{4,64}$")
+# 인앱 알림 이벤트
+#   article_submitted  기사 송고(승인 요청) → 뉴스 PD·작성자·데스크
+#   article_approved   기사 승인 완료        → 작성자·뉴스 PD·데스크
+#   cg_completed       CG 의뢰 완료          → 요청자·뉴스 PD·데스크
+#   cg_requested       CG 의뢰 신규 생성     → CG 담당자·CG실
+#   cg_revision_requested  CG 수정 의뢰(내용 변경·재요청) → CG 담당자·CG실
+NOTIFICATION_KINDS = {
+    "article_submitted": "기사 송고",
+    "article_approved": "기사 승인",
+    "cg_completed": "CG 작업 완료",
+    "cg_requested": "CG 작업 신규 의뢰",
+    "cg_revision_requested": "CG 수정 의뢰",
+}
 PLAN_STATUS = ["아이디어", "취재중", "기사화", "보류"]
 PLAN_PRIORITY = ["보통", "중요", "긴급"]
 DISPATCH_STATUS = ["예정", "진행", "완료", "취소"]
@@ -678,6 +713,35 @@ ARTICLE_SNAPSHOT_FIELDS = ("title", "type", "anchor", "body", "subtitles", "keyw
                            "duration_sec", "duration_manual")
 
 
+def _safe_filename(raw: str, fallback: str = "photo") -> str:
+    """표시용 파일 이름 정리 — 경로·제어문자·금지 문자를 걸러 낸다(저장 경로에는 쓰지 않는다)."""
+    name = str(raw or "").replace("\\", "/").split("/")[-1]
+    name = "".join(ch for ch in name if ch >= " " and ch != "\x7f" and ch not in '"<>:|?*').strip().strip(".")
+    if len(name) > 120:
+        base, ext = os.path.splitext(name)
+        name = base[:110] + ext[:10]
+    return name or fallback
+
+
+def _sniff_image_mime(data: bytes) -> str:
+    """파일 앞부분(매직바이트)으로 진짜 이미지 형식을 확인한다(확장자 위장 차단)."""
+    if data[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return ""
+
+
+def _actor_key(actor: dict | None) -> str:
+    actor = actor or {}
+    return str(actor.get("id") or actor.get("name") or "")
+
+
+
 def cue_content_signature(items: list[dict]) -> str:
     """프롬프터·뷰어가 '원고 내용' 변경을 감지하는 짧은 서명(16자).
 
@@ -721,6 +785,9 @@ class Store:
         self.snapshots_dir = os.path.join(self.data_dir, "snapshots")
         self.inbox_dir = os.path.join(self.data_dir, "inbox")
         self.icons_dir = os.path.join(self.data_dir, "icons")
+        self.attachments_dir = os.path.join(self.data_dir, "attachments")
+        self.cg_dir = os.path.join(self.data_dir, "cg_requests")
+        self.notifications_path = os.path.join(self.data_dir, "notifications.json")
         self.icons_path = os.path.join(self.data_dir, "icons.json")
         self.templates_path = os.path.join(self.data_dir, "templates.json")
         self.checks_path = os.path.join(self.data_dir, "checks.json")
@@ -731,7 +798,7 @@ class Store:
         self.change_count = 0
         for d in (self.data_dir, self.articles_dir, self.cuesheets_dir, self.notices_dir,
                   self.planning_dir, self.revisions_dir, self.snapshots_dir, self.inbox_dir,
-                  self.icons_dir):
+                  self.icons_dir, self.attachments_dir, self.cg_dir):
             os.makedirs(d, exist_ok=True)
         self._settings = self._load_settings()
         self._ensure_users_file()
@@ -1132,6 +1199,9 @@ class Store:
         doc = _read_json(self._article_path(article_id), None)
         if not isinstance(doc, dict):
             raise NotFound("기사를 찾을 수 없습니다.")
+        # 하위 호환 — 첨부 사진 기능 이전에 저장된 기사도 빈 목록으로 읽힌다
+        if not isinstance(doc.get("attachments"), list):
+            doc["attachments"] = []
         return doc
 
     def find_article_or_none(self, article_id: str) -> dict | None:
@@ -1204,7 +1274,8 @@ class Store:
 
     def get_article_public(self, article_id: str, actor: dict | None = None) -> dict:
         doc = self.get_article(article_id)
-        return {**doc, "lock": self._lock_for(article_id, actor)}
+        return {**doc, "attachments": self._public_attachments(doc.get("attachments")),
+                "lock": self._lock_for(article_id, actor)}
 
     def list_articles(self, q: str = "", author: str = "", date: str = "", type_: str = "",
                       status: str = "", limit: int = 300, actor: dict | None = None,
@@ -1277,6 +1348,7 @@ class Store:
                                or (doc.get("outputs") or {}).get("shorts", {}).get("summary_3lines")),
             "has_web": bool((doc.get("outputs") or {}).get("web", {}).get("summary")),
             "has_sns": bool((doc.get("outputs") or {}).get("sns", {}).get("text")),
+            "attachment_count": len(doc.get("attachments") or []),
             "is_demo": bool(doc.get("is_demo")),
             "outputs": doc.get("outputs") or _clean_outputs({}),
         }
@@ -1320,6 +1392,8 @@ class Store:
             "duration_sec": duration, "duration_manual": bool(manual),
             "subtitles": subtitles, "embargo_at": embargo, "memo": memo,
             "outputs": outputs,
+            "attachments": self._clean_attachments(payload.get("attachments"), limit=ATTACHMENT_MAX_PER_ARTICLE,
+                                                   label="기사"),
         }
 
     def create_article(self, payload: dict, actor: dict) -> dict:
@@ -1359,6 +1433,8 @@ class Store:
                 raise Conflict(f"🔒 {lock.get('name')} 편집 중입니다. 잠금이 풀린 뒤 다시 시도하세요.",
                                code="locked_by_other")
             data = self._clean_article_payload({**current, **payload})
+            old_att_ids = {a.get("id") for a in (current.get("attachments") or []) if isinstance(a, dict)}
+            new_att_ids = {a.get("id") for a in (data.get("attachments") or []) if isinstance(a, dict)}
             status = current.get("status", "draft")
             review_note = current.get("review_note", "")
             if not has_perm(actor, "article.edit_all") and status in ("approved", "rejected", "submitted"):
@@ -1372,6 +1448,9 @@ class Store:
             self._changed(f"articles/art_{article_id}.json")
             # 이 기사를 참조하는 모든 큐시트 행의 원고 사본을 맞추고 작은 변경(rev)도 밀어 준다.
             self._sync_article_to_cuesheets(doc, actor.get("name", ""))
+            # 기사에서 뺌 사진 중 다른 기사·CG 의뢰에서도 쓰지 않는 파일은 정리한다
+            if old_att_ids - new_att_ids:
+                self._cleanup_attachments(old_att_ids - new_att_ids)
         return doc
 
     # ------------------------------------------------------------ 원고 수정 이력(Revision History)
@@ -1604,9 +1683,665 @@ class Store:
                 raise Locked(f"큐시트({dates})에 편성된 기사입니다. 데스크에서 먼저 빼야 삭제할 수 있습니다.")
             for r in refs:  # 데스크가 삭제하는 경우 작성중 큐시트에서도 뺀다
                 self._remove_item_from_cue(r["date"], r.get("news_id") or self.default_program_id(), article_id, actor)
+            old_att_ids = {a.get("id") for a in (doc.get("attachments") or []) if isinstance(a, dict)}
             os.remove(self._article_path(article_id))
             self._add_tombstone(f"articles/art_{article_id}.json", actor)
+            if old_att_ids:
+                self._cleanup_attachments(old_att_ids)
         self._drop_lock(article_id)
+
+    # ============================================================ v2.1 사진 첨부 · CG 작업 의뢰 · 알림
+    # ------------------------------------------------------------ 사진 첨부(파일 저장 + 메타데이터)
+    def _attachment_file(self, att_id: str) -> tuple[str, str] | None:
+        """att_<hex> → (경로, 확장자). ID 형식을 먼저 검증해 경로 조작을 막는다."""
+        if not ATTACHMENT_ID_RE.match(att_id or ""):
+            return None
+        for ext in ("jpg", "png", "webp", "gif"):
+            path = os.path.join(self.attachments_dir, f"{att_id}.{ext}")
+            if os.path.isfile(path):
+                return path, ext
+        return None
+
+    def _public_attachment(self, a: dict) -> dict:
+        att_id = str(a.get("id") or "")
+        return {
+            "id": att_id, "filename": str(a.get("filename") or "photo"),
+            "mime": str(a.get("mime") or "image/jpeg"), "size": int(a.get("size") or 0),
+            "caption": str(a.get("caption") or ""), "created_at": str(a.get("created_at") or ""),
+            "url": f"/api/attachments/{att_id}",
+        }
+
+    def _public_attachments(self, raw) -> list[dict]:
+        return [self._public_attachment(a) for a in (raw or []) if isinstance(a, dict) and a.get("id")]
+
+    def _clean_attachments(self, raw, limit: int = ATTACHMENT_MAX_PER_ARTICLE, label: str = "기사") -> list[dict]:
+        """첨부 메타데이터 정리 — 실제 서버에 있는 att_ 파일만 남기고 설명은 다듬는다."""
+        if raw is None:
+            return []
+        if not isinstance(raw, (list, tuple)):
+            raise ValidationError("첨부 목록 형식이 올바르지 않습니다.")
+        out: list[dict] = []
+        seen: set[str] = set()
+        valid_total = 0
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            att_id = str(item.get("id") or "").strip()
+            if not ATTACHMENT_ID_RE.match(att_id):
+                continue
+            found = self._attachment_file(att_id)
+            if not found:
+                continue  # 서버에 없는(임의로 지어낸) 첨부 ID는 버린다
+            path, ext = found
+            valid_total += 1
+            if att_id in seen or len(out) >= limit:
+                continue
+            mime = ATTACHMENT_EXT_MIME.get(ext, "image/jpeg")
+            filename = _safe_filename(item.get("filename"), f"photo.{ext}")
+            base, fext = os.path.splitext(filename)
+            if fext.lower().lstrip(".") not in ((ext, "jpeg") if ext == "jpg" else (ext,)):
+                filename = base + "." + ext
+            out.append({
+                "id": att_id, "filename": filename, "mime": mime,
+                "size": os.path.getsize(path) if os.path.isfile(path) else 0,
+                "caption": str(item.get("caption") or "").strip()[:ATTACHMENT_CAPTION_MAX],
+                "created_at": str(item.get("created_at") or "") or now_iso(),
+                "url": f"/api/attachments/{att_id}",
+            })
+            seen.add(att_id)
+        if valid_total > limit:
+            raise ValidationError(f"{label} 첨부는 최대 {limit}장까지입니다.")
+        return out
+
+    def save_attachment(self, payload: dict, actor: dict) -> dict:
+        """사진 1장 업로드(Base64 JSON) → 안전한 ID 파일로 저장하고 메타데이터를 돌려준다.
+
+        · 권한: 기사 작성(article.create) 또는 CG 작업 처리·관리(cg.work/cg.manage)
+        · 확장자·MIME 화이트리스트 + 매직바이트 확인, 사진당 15MB 제한
+        · 저장 파일명은 서버가 만든 att_<hex>.<ext> — 원래 파일명은 표시용으로만 보관(경로 조작 불가)
+        """
+        if not (has_perm(actor, "article.create") or has_perm(actor, "cg.manage") or has_perm(actor, "cg.work")):
+            raise PermissionDenied("사진을 첨부할 권한이 없습니다.")
+        raw_name = str(payload.get("filename") or "")
+        if any(bad in raw_name for bad in ("/", "\\", "..", "\x00")):
+            raise ValidationError("파일 이름에 경로를 넣을 수 없습니다.")
+        name = _safe_filename(raw_name)
+        ext = os.path.splitext(name)[1].lower().lstrip(".")
+        if ext not in ATTACHMENT_EXT_MIME:
+            raise ValidationError("JPG·PNG·WEBP·GIF 이미지만 첨부할 수 있습니다.")
+        b64 = str(payload.get("data_base64") or "").strip()
+        if b64.startswith("data:") and "," in b64:
+            b64 = b64.split(",", 1)[1]
+        if not b64:
+            raise ValidationError("이미지 데이터가 비어 있습니다.")
+        try:
+            data = base64.b64decode(b64, validate=True)
+        except Exception:
+            raise ValidationError("이미지 데이터(Base64)가 올바르지 않습니다.")
+        if not data:
+            raise ValidationError("이미지 데이터가 비어 있습니다.")
+        mime = _sniff_image_mime(data)
+        if not mime:
+            raise ValidationError("JPG·PNG·WEBP·GIF 이미지 파일 내용만 첨부할 수 있습니다.")
+        if ATTACHMENT_EXT_MIME[ext] != mime:
+            raise ValidationError("파일 확장자와 실제 이미지 형식이 다릅니다.")
+        declared = str(payload.get("mime") or "").strip().lower()
+        if declared and declared != "application/octet-stream" and declared != mime:
+            raise ValidationError("파일 형식(MIME)이 실제 이미지와 다릅니다.")
+        if len(data) > ATTACHMENT_MAX_BYTES:
+            raise ValidationError(f"사진 한 장은 {ATTACHMENT_MAX_BYTES // (1024 * 1024)}MB 이하만 첨부할 수 있습니다.")
+        # 붙이려는 대상(기사·CG 의뢰)의 권한과 장수 제한을 먼저 확인한다
+        article_id = str(payload.get("article_id") or "").strip()
+        if article_id:
+            art = self.get_article(article_id)
+            if not has_perm(actor, "article.edit_all") and art.get("author_id") != actor.get("id"):
+                raise PermissionDenied("본인 기사에만 사진을 첨부할 수 있습니다.")
+            if len(art.get("attachments") or []) >= ATTACHMENT_MAX_PER_ARTICLE:
+                raise ValidationError(f"기사 사진은 최대 {ATTACHMENT_MAX_PER_ARTICLE}장까지입니다.")
+        cg_id = str(payload.get("cg_id") or "").strip()
+        if cg_id:
+            cg = self.get_cg_request(cg_id)
+            if len(cg.get("attachments") or []) + len(cg.get("result_files") or []) >= ATTACHMENT_MAX_PER_CG:
+                raise ValidationError(f"CG 의뢰 첨부는 최대 {ATTACHMENT_MAX_PER_CG}장까지입니다.")
+        canon_ext = ATTACHMENT_MIME_EXT[mime]
+        att_id = "att_" + secrets.token_hex(8)
+        path = os.path.join(self.attachments_dir, f"{att_id}.{canon_ext}")
+        tmp = path + ".tmp"
+        with open(tmp, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+        base_name = os.path.splitext(name)[0] + "." + canon_ext
+        meta = {
+            "id": att_id, "filename": base_name, "mime": mime, "size": len(data),
+            "caption": str(payload.get("caption") or "").strip()[:ATTACHMENT_CAPTION_MAX],
+            "created_at": now_iso(), "url": f"/api/attachments/{att_id}",
+        }
+        return meta
+
+    def read_attachment(self, att_id: str, actor: dict) -> tuple[bytes, str]:
+        """첨부 사진 파일 읽기 — 기사 보기(articles.view) 권한이 있어야 한다."""
+        if not has_perm(actor, "articles.view"):
+            raise PermissionDenied("첨부 사진을 볼 권한이 없습니다.")
+        found = self._attachment_file(att_id)
+        if not found:
+            raise NotFound("첨부 사진을 찾을 수 없습니다.")
+        path, ext = found
+        with open(path, "rb") as f:
+            data = f.read()
+        return data, ATTACHMENT_EXT_MIME.get(ext, "image/jpeg")
+
+    def delete_attachment(self, att_id: str, actor: dict) -> dict:
+        """첨부 사진 삭제 — 그 사진을 쓰는 기사·CG 의뢰에서 권한을 확인하고, 참조가없으면 파일을 지운다."""
+        if not self._attachment_file(att_id):
+            raise NotFound("첨부 사진을 찾을 수 없습니다.")
+        touched_any = False
+        with self.lock:
+            ref_article = None
+            for doc in self._iter_articles():
+                if any(isinstance(a, dict) and a.get("id") == att_id for a in (doc.get("attachments") or [])):
+                    if has_perm(actor, "article.edit_all") or doc.get("author_id") == actor.get("id"):
+                        ref_article = doc
+                        break
+                    raise PermissionDenied("다른 기자의 첨부 사진은 삭제할 수 없습니다.")
+            if ref_article:
+                ref_article["attachments"] = [a for a in (ref_article.get("attachments") or [])
+                                              if not (isinstance(a, dict) and a.get("id") == att_id)]
+                ref_article["updated_at"] = now_iso()
+                ref_article["rev"] = int(ref_article.get("rev", 1)) + 1
+                ref_article["last_edited_by"] = actor.get("name", "")
+                _atomic_write(self._article_path(ref_article["id"]), _dump(ref_article))
+                self._changed(f"articles/art_{ref_article['id']}.json")
+                touched_any = True
+            for cg in self._iter_cg():
+                changed = False
+                for key in ("attachments", "result_files"):
+                    lst = cg.get(key) or []
+                    if not any(isinstance(a, dict) and a.get("id") == att_id for a in lst):
+                        continue
+                    allowed = has_perm(actor, "cg.manage") or has_perm(actor, "cg.work") or \
+                        (key == "attachments" and ref_article is None and actor.get("id") and actor.get("id") == cg.get("requester_id"))
+                    if not allowed:
+                        raise PermissionDenied("이 CG 의뢰의 첨부 사진을 삭제할 권한이 없습니다.")
+                    cg[key] = [a for a in lst if not (isinstance(a, dict) and a.get("id") == att_id)]
+                    changed = True
+                    touched_any = True
+                if changed:
+                    cg["updated_at"] = now_iso()
+                    cg["rev"] = int(cg.get("rev", 1)) + 1
+                    _atomic_write(self._cg_path(cg["id"]), _dump(cg))
+                    self._changed(f"cg_requests/{cg['id']}.json")
+            if not touched_any and not (has_perm(actor, "article.create") or has_perm(actor, "cg.manage")
+                                        or has_perm(actor, "cg.work")):
+                raise PermissionDenied("첨부 사진을 삭제할 권한이 없습니다.")
+            self._cleanup_attachments({att_id})
+        return {"ok": True, "id": att_id}
+
+    def _referenced_attachment_ids(self) -> set[str]:
+        ids: set[str] = set()
+        for doc in self._iter_articles():
+            for a in doc.get("attachments") or []:
+                if isinstance(a, dict) and a.get("id"):
+                    ids.add(str(a["id"]))
+        for cg in self._iter_cg():
+            for key in ("attachments", "result_files"):
+                for a in cg.get(key) or []:
+                    if isinstance(a, dict) and a.get("id"):
+                        ids.add(str(a["id"]))
+        return ids
+
+    def _cleanup_attachments(self, candidate_ids=None, min_age_sec: int = 0) -> int:
+        """어느 기사·CG 의뢰에서도 참조하지 않는 첨부 파일을 지운다(기사 삭제·사진 뺀 때)."""
+        refs = self._referenced_attachment_ids()
+        removed = 0
+        try:
+            names = os.listdir(self.attachments_dir)
+        except FileNotFoundError:
+            return 0
+        for name in names:
+            if not name.startswith("att_") or name.endswith(".tmp"):
+                continue
+            att_id = name.rsplit(".", 1)[0]
+            if not ATTACHMENT_ID_RE.match(att_id):
+                continue
+            if att_id in refs:
+                continue
+            if candidate_ids is not None and att_id not in candidate_ids:
+                continue
+            path = os.path.join(self.attachments_dir, name)
+            try:
+                if min_age_sec and time.time() - os.path.getmtime(path) < min_age_sec:
+                    continue
+                os.remove(path)
+                removed += 1
+            except OSError:
+                pass
+        return removed
+
+    def prune_attachments(self, min_age_sec: int = 3600) -> dict:
+        """미참조 첨부 정리(관리자) — 편집을 취소해 남은 업로드 파일은 일정 시간 뒤 지운다."""
+        return {"ok": True, "removed": self._cleanup_attachments(None, min_age_sec=min_age_sec)}
+
+    # ------------------------------------------------------------ CG실 작업 의뢰
+    def _cg_path(self, cg_id: str) -> str:
+        if not CG_ID_RE.match(cg_id or ""):
+            raise ValidationError("잘못된 CG 의뢰 ID입니다.")
+        return os.path.join(self.cg_dir, f"{cg_id}.json")
+
+    def _iter_cg(self) -> list[dict]:
+        out: list[dict] = []
+        try:
+            names = sorted(os.listdir(self.cg_dir))
+        except FileNotFoundError:
+            return out
+        for name in names:
+            if name.startswith("cg_") and name.endswith(".json"):
+                doc = _read_json(os.path.join(self.cg_dir, name), None)
+                if isinstance(doc, dict) and doc.get("id"):
+                    out.append(doc)
+        return out
+
+    def get_cg_request(self, cg_id: str) -> dict:
+        doc = _read_json(self._cg_path(cg_id), None)
+        if not isinstance(doc, dict):
+            raise NotFound("CG 의뢰를 찾을 수 없습니다.")
+        return doc
+
+    def _public_cg(self, doc: dict) -> dict:
+        out = dict(doc)
+        out["attachments"] = self._public_attachments(doc.get("attachments"))
+        out["result_files"] = self._public_attachments(doc.get("result_files"))
+        out["status"] = doc.get("status") if doc.get("status") in CG_STATUSES else "요청"
+        out["type"] = doc.get("type") if doc.get("type") in CG_TYPES else "기타"
+        out["status_history"] = list(doc.get("status_history") or [])
+        return out
+
+    def list_cg_requests(self, q: str = "", status: str = "", air_date: str = "", article_id: str = "",
+                         actor: dict | None = None) -> dict:
+        if actor is not None:
+            self._require_perm(actor, "cg.view", "CG 의뢰 보기 권한이 없습니다.")
+        q = (q or "").strip().lower()
+        status = (status or "").strip()
+        air_date = (air_date or "").strip()
+        article_id = (article_id or "").strip()
+        if air_date:
+            parse_date(air_date)
+        items: list[dict] = []
+        counts = {"all": 0, "요청": 0, "제작중": 0, "완료": 0, "보류": 0}
+        for doc in self._iter_cg():
+            d = self._public_cg(doc)
+            counts["all"] += 1
+            counts[d["status"]] = counts.get(d["status"], 0) + 1
+            if status and d["status"] != status:
+                continue
+            if air_date and d.get("air_date") != air_date:
+                continue
+            if article_id and d.get("article_id") != article_id:
+                continue
+            if q:
+                hay = " ".join([d.get("title", ""), d.get("body", ""), d.get("article_title", ""),
+                                d.get("requester", ""), d.get("assignee", ""), d.get("news_name", ""),
+                                d.get("type", "")]).lower()
+                if not all(tok in hay for tok in q.split()):
+                    continue
+            items.append(d)
+        items.sort(key=lambda d: d.get("updated_at") or "", reverse=True)
+        return {"requests": items, "counts": counts}
+
+    def _cue_pd_name(self, date: str, news_id: str) -> str:
+        """큐시트 제작진의 뉴스 PD 이름 — 알림 받을 PD 를 찾는다."""
+        try:
+            if not date:
+                return ""
+            nid = news_id or self.default_program_id()
+            cue = self.get_cuesheet(date, nid, create=False)
+            return str((cue.get("staff") or {}).get("pd") or "").strip()[:40]
+        except StoreError:
+            return ""
+
+    def create_cg_request(self, payload: dict, actor: dict) -> dict:
+        self._require_perm(actor, "cg.create", "CG 작업을 의뢰할 권한이 없습니다.")
+        payload = payload if isinstance(payload, dict) else {}
+        article_id = str(payload.get("article_id") or "").strip()
+        art = self.get_article(article_id) if article_id else None
+        title = str(payload.get("title") or "").strip()[:200] or str((art or {}).get("title") or "").strip()
+        if not title:
+            raise ValidationError("의뢰 제목을 입력해 주세요.")
+        type_ = str(payload.get("type") or "그래픽").strip()
+        if type_ not in CG_TYPES:
+            raise ValidationError("유형은 " + ", ".join(CG_TYPES) + " 중 하나입니다.")
+        body = str(payload.get("body") or "").strip()[:5000]
+        air_date = str(payload.get("air_date") or (art or {}).get("air_date") or "").strip()
+        air_date = parse_date(air_date) if air_date else ""
+        news_id = str(payload.get("news_id") or "").strip()
+        news_name = ""
+        if news_id:
+            news_id = self._news_id(news_id)
+            news_name = (self.get_program(news_id) or {}).get("name", news_id)
+        deadline = _clean_embargo(payload.get("deadline")) if str(payload.get("deadline") or "").strip() else ""
+        requester_name = str(payload.get("requester") or actor.get("name") or "").strip()[:40] or actor.get("name", "")
+        requester_id = str(actor.get("id") or "") if requester_name == actor.get("name") else ""
+        assignee = str(payload.get("assignee") or "").strip()[:40]
+        news_pd = str(payload.get("news_pd") or "").strip()[:40] or self._cue_pd_name(air_date, news_id)
+        attachments = self._clean_attachments(payload.get("attachments"), limit=ATTACHMENT_MAX_PER_CG, label="CG 의뢰")
+        cg_id = id_from_time("cg_")
+        with self.lock:
+            at = now_iso()
+            doc = {
+                "id": cg_id, "article_id": article_id, "article_title": str((art or {}).get("title") or ""),
+                "title": title, "type": type_, "body": body, "attachments": attachments,
+                "air_date": air_date, "news_id": news_id, "news_name": news_name,
+                "deadline": deadline, "requester": requester_name, "requester_id": requester_id,
+                "assignee": assignee, "news_pd": news_pd,
+                "status": "요청", "result_note": "", "result_files": [],
+                "created_at": at, "updated_at": at, "rev": 1,
+                "status_history": [{"status": "요청", "at": at, "by": actor.get("name", "")}],
+                "completed_at": "", "completed_by": "",
+            }
+            _atomic_write(self._cg_path(cg_id), _dump(doc))
+            self._changed(f"cg_requests/{cg_id}.json")
+        self._notify_cg(doc, "cg_requested", actor, "CG 작업을 새로 의뢰했습니다")
+        return self._public_cg(doc)
+
+    def _cg_status_entry(self, doc: dict, new_status: str, actor: dict) -> bool:
+        """상태 전환 + 이력. '완료'로 새로 들어가면 True."""
+        old = doc.get("status") or "요청"
+        if new_status == old:
+            return False
+        doc["status"] = new_status
+        doc.setdefault("status_history", []).append(
+            {"status": new_status, "at": now_iso(), "by": actor.get("name", "")})
+        if new_status == "완료":
+            doc["completed_at"] = now_iso()
+            doc["completed_by"] = actor.get("name", "")
+            return True
+        return False
+
+    def update_cg_request(self, cg_id: str, patch: dict, actor: dict) -> dict:
+        """CG 의뢰 수정 — 작성자(요청자)의 내용 변경·재요청, CG 담당·관리자의 작업 내용·상태."""
+        patch = patch if isinstance(patch, dict) else {}
+        just_completed = False
+        with self.lock:
+            doc = self.get_cg_request(cg_id)
+            is_manager = has_perm(actor, "cg.manage")
+            is_worker = has_perm(actor, "cg.work")
+            is_owner = bool((actor.get("id") and actor.get("id") == doc.get("requester_id"))
+                            or (not doc.get("requester_id") and actor.get("name") == doc.get("requester")))
+            if not (is_manager or is_worker or (is_owner and has_perm(actor, "cg.create"))):
+                raise PermissionDenied("이 CG 의뢰를 수정할 권한이 없습니다.")
+            old_status = doc.get("status") or "요청"
+            old_att_ids = [a.get("id") for a in (doc.get("attachments") or []) if isinstance(a, dict)]
+            old_field_vals = {k: doc.get(k) for k in ("title", "type", "body", "deadline", "assignee",
+                                                      "air_date", "news_id", "article_id", "news_pd")}
+            # ── 공통 내용(관리자 또는 요청자)
+            if is_manager or (is_owner and has_perm(actor, "cg.create")):
+                for key, limit in (("title", 200), ("body", 5000), ("assignee", 40), ("news_pd", 40), ("requester", 40)):
+                    if key in patch:
+                        doc[key] = str(patch[key] or "").strip()[:limit]
+                if "type" in patch:
+                    t = str(patch["type"] or "").strip()
+                    if t not in CG_TYPES:
+                        raise ValidationError("유형은 " + ", ".join(CG_TYPES) + " 중 하나입니다.")
+                    doc["type"] = t
+                if "article_id" in patch:
+                    aid = str(patch["article_id"] or "").strip()
+                    art = self.get_article(aid) if aid else None
+                    doc["article_id"] = aid
+                    doc["article_title"] = str((art or {}).get("title") or "")
+                if "air_date" in patch:
+                    v = str(patch["air_date"] or "").strip()
+                    doc["air_date"] = parse_date(v) if v else ""
+                if "news_id" in patch:
+                    nid = str(patch["news_id"] or "").strip()
+                    doc["news_id"] = self._news_id(nid) if nid else ""
+                    doc["news_name"] = (self.get_program(doc["news_id"]) or {}).get("name", "") if doc["news_id"] else ""
+                if "deadline" in patch:
+                    v = str(patch["deadline"] or "").strip()
+                    doc["deadline"] = _clean_embargo(v) if v else ""
+                if "attachments" in patch:
+                    doc["attachments"] = self._clean_attachments(patch["attachments"], ATTACHMENT_MAX_PER_CG, "CG 의뢰")
+                if not str(doc.get("title") or "").strip():
+                    doc["title"] = str(doc.get("article_title") or "").strip()
+                if not str(doc.get("title") or "").strip():
+                    raise ValidationError("의뢰 제목을 입력해 주세요.")
+            # ── CG 작업 내용(담당·관리자)
+            if is_manager or is_worker:
+                if "assignee" in patch:
+                    doc["assignee"] = str(patch["assignee"] or "").strip()[:40]
+                if "result_note" in patch:
+                    doc["result_note"] = str(patch["result_note"] or "").strip()[:2000]
+                if "result_files" in patch:
+                    doc["result_files"] = self._clean_attachments(patch["result_files"], ATTACHMENT_MAX_PER_CG, "CG 결과")
+                if "status" in patch and str(patch["status"] or "").strip() in CG_STATUSES:
+                    just_completed = self._cg_status_entry(doc, str(patch["status"]).strip(), actor) or just_completed
+            # ── 내용이 바뀌었는지(수정 의뢰) — 담당자·PD 변경은 관리/담당 작업이므로 제외
+            new_att_ids = [a.get("id") for a in (doc.get("attachments") or []) if isinstance(a, dict)]
+            compare_keys = ["title", "type", "body", "deadline", "air_date", "news_id", "article_id"]
+            if not (is_manager or is_worker):
+                compare_keys.append("assignee")
+            content_changed = old_att_ids != new_att_ids or any(
+                old_field_vals.get(k) != doc.get(k) for k in compare_keys)
+            if content_changed and old_status != "요청":
+                if old_status in ("보류", "완료") and not (is_manager or is_worker):
+                    # 요청자가 다시 손보면 재요청(요청 상태)으로 올린다
+                    self._cg_status_entry(doc, "요청", actor)
+            doc["updated_at"] = now_iso()
+            doc["rev"] = int(doc.get("rev", 1)) + 1
+            _atomic_write(self._cg_path(cg_id), _dump(doc))
+            self._changed(f"cg_requests/{cg_id}.json")
+        if content_changed and doc.get("status") != "완료":
+            self._notify_cg(doc, "cg_revision_requested", actor, "CG 작업 내용을 수정해 다시 의뢰했습니다")
+        if just_completed:
+            self._notify_cg(doc, "cg_completed", actor, "CG 작업을 완료했습니다")
+        return self._public_cg(doc)
+
+    def set_cg_status(self, cg_id: str, status: str, actor: dict) -> dict:
+        status = str(status or "").strip()
+        if status not in CG_STATUSES:
+            raise ValidationError("상태는 " + ", ".join(CG_STATUSES) + " 중 하나입니다.")
+        just_completed = False
+        with self.lock:
+            doc = self.get_cg_request(cg_id)
+            allowed = has_perm(actor, "cg.manage") or has_perm(actor, "cg.work")
+            if not allowed and status == "요청" and (
+                    (actor.get("id") and actor.get("id") == doc.get("requester_id"))
+                    or (not doc.get("requester_id") and actor.get("name") == doc.get("requester"))):
+                allowed = True  # 요청자 본인의 재요청
+            if not allowed:
+                raise PermissionDenied("CG 의뢰 상태를 바꿀 권한이 없습니다.")
+            just_completed = self._cg_status_entry(doc, status, actor)
+            doc["updated_at"] = now_iso()
+            doc["rev"] = int(doc.get("rev", 1)) + 1
+            _atomic_write(self._cg_path(cg_id), _dump(doc))
+            self._changed(f"cg_requests/{cg_id}.json")
+        if just_completed:
+            self._notify_cg(doc, "cg_completed", actor, "CG 작업을 완료했습니다")
+        return self._public_cg(doc)
+
+    def delete_cg_request(self, cg_id: str, actor: dict) -> dict:
+        self._require_perm(actor, "cg.manage", "CG 의뢰 삭제는 데스크(관리자)만 할 수 있습니다.")
+        with self.lock:
+            doc = self.get_cg_request(cg_id)
+            att_ids = {a.get("id") for key in ("attachments", "result_files")
+                       for a in (doc.get(key) or []) if isinstance(a, dict) and a.get("id")}
+            os.remove(self._cg_path(cg_id))
+            self._add_tombstone(f"cg_requests/{cg_id}.json", actor)
+            self._changed(f"cg_requests/{cg_id}.json")
+            if att_ids:
+                self._cleanup_attachments(att_ids)
+        return {"ok": True}
+
+    # ------------------------------------------------------------ 인앱 알림(알림함)
+    def _load_notifications(self) -> dict:
+        data = _read_json(self.notifications_path, None)
+        if not isinstance(data, dict) or not isinstance(data.get("items"), list):
+            data = {"rev": 1, "updated_at": now_iso(), "items": []}
+        return data
+
+    def _save_notifications(self, data: dict) -> None:
+        data["rev"] = int(data.get("rev", 0)) + 1
+        data["updated_at"] = now_iso()
+        _atomic_write(self.notifications_path, _dump(data))
+        self._changed("notifications.json")
+
+    def _push_notification(self, item: dict) -> dict:
+        with self.lock:
+            data = self._load_notifications()
+            data["items"].insert(0, item)
+            data["items"] = data["items"][:500]
+            self._save_notifications(data)
+        return item
+
+    @staticmethod
+    def _notification_visible(item: dict, actor: dict) -> bool:
+        actor = actor or {}
+        if (actor.get("role") or "") in ("admin", "desk"):
+            return True
+        aid = str(actor.get("id") or "")
+        name = str(actor.get("name") or "")
+        if aid and aid == str(item.get("requester_id") or ""):
+            return True
+        if name and (name == str(item.get("requester") or "")
+                     or name in (item.get("pd_names") or [])
+                     or name in (item.get("assignees") or [])):
+            return True
+        if "cg" in (item.get("audience") or []) and has_perm(actor, "cg.work"):
+            return True
+        return False
+
+    def _public_notification(self, item: dict, actor: dict) -> dict:
+        key = _actor_key(actor)
+        return {**item, "read": key in (item.get("read_by") or []),
+                "kind_label": NOTIFICATION_KINDS.get(item.get("kind"), item.get("kind", ""))}
+
+    @staticmethod
+    def _count_unread(data: dict, actor: dict) -> int:
+        key = _actor_key(actor)
+        return sum(1 for it in data.get("items", [])
+                   if Store._notification_visible(it, actor) and key not in (it.get("read_by") or []))
+
+    def list_notifications(self, actor: dict, limit: int = 100) -> dict:
+        data = self._load_notifications()
+        items = [it for it in data["items"] if self._notification_visible(it, actor)]
+        items.sort(key=lambda x: x.get("at") or x.get("created_at") or "", reverse=True)
+        out = [self._public_notification(it, actor) for it in items[:limit]]
+        return {"notifications": out, "unread": sum(1 for it in out if not it.get("read"))}
+
+    def mark_notification_read(self, notification_id: str, actor: dict) -> dict:
+        with self.lock:
+            data = self._load_notifications()
+            for it in data["items"]:
+                if it.get("id") != notification_id:
+                    continue
+                if not self._notification_visible(it, actor):
+                    raise PermissionDenied("이 알림을 볼 권한이 없습니다.")
+                key = _actor_key(actor)
+                rb = it.setdefault("read_by", [])
+                if key not in rb:
+                    rb.append(key)
+                    it.setdefault("read_at", {})[key] = now_iso()
+                    self._save_notifications(data)
+                return {"ok": True, "notification": self._public_notification(it, actor),
+                        "unread": self._count_unread(data, actor)}
+        raise NotFound("알림을 찾을 수 없습니다.")
+
+    def mark_all_notifications_read(self, actor: dict) -> dict:
+        key = _actor_key(actor)
+        with self.lock:
+            data = self._load_notifications()
+            changed = False
+            for it in data["items"]:
+                if not self._notification_visible(it, actor):
+                    continue
+                rb = it.setdefault("read_by", [])
+                if key not in rb:
+                    rb.append(key)
+                    it.setdefault("read_at", {})[key] = now_iso()
+                    changed = True
+            if changed:
+                self._save_notifications(data)
+        return {"ok": True, "unread": 0}
+
+    def _pd_names_for_article(self, art: dict) -> list[str]:
+        """이 기사를 편성한 큐시트(없으면 같은 방송일 큐시트)의 뉴스 PD 이름."""
+        aid = str(art.get("id") or "")
+        air = str(art.get("air_date") or "")
+        names: list[str] = []
+        same_day: list[str] = []
+        try:
+            files = sorted(os.listdir(self.cuesheets_dir))
+        except FileNotFoundError:
+            return names
+        for name in files:
+            if not (name.startswith("cue_") and name.endswith(".json")):
+                continue
+            doc = _read_json(os.path.join(self.cuesheets_dir, name), None)
+            if not isinstance(doc, dict):
+                continue
+            pd = str((doc.get("staff") or {}).get("pd") or "").strip()[:40]
+            if not pd:
+                continue
+            if aid and any(str(it.get("article_id") or "") == aid for it in (doc.get("items") or [])):
+                if pd not in names:
+                    names.append(pd)
+            if air and doc.get("date") == air and pd not in same_day:
+                same_day.append(pd)
+        if not names:
+            names = same_day
+        return names[:5]
+
+    def _notify_article_event(self, kind: str, art: dict, actor: dict, action_word: str) -> dict:
+        try:
+            at = now_iso()
+            aid = str(art.get("id") or "")
+            title = str(art.get("title") or "")[:200]
+            item = {
+                "id": id_from_time("ntf_"), "kind": kind, "event": kind,
+                "kind_label": NOTIFICATION_KINDS.get(kind, kind),
+                "title": title, "article_id": aid, "article_title": title,
+                "cg_id": "", "cg_title": "",
+                "actor": actor.get("name", ""), "actor_id": actor.get("id", ""),
+                "requester_id": str(art.get("author_id") or ""), "requester": str(art.get("author") or ""),
+                "pd_names": self._pd_names_for_article(art), "assignees": [],
+                "audience": ["pd", "requester", "desk"],
+                "message": f"{actor.get('name', '')} 님이 {action_word}",
+                "at": at, "created_at": at, "read_by": [],
+                "link": "articles:" + aid,
+            }
+            return self._push_notification(item)
+        except Exception:
+            return {}
+
+    def _notify_cg(self, cg: dict, kind: str, actor: dict, action_word: str) -> dict:
+        try:
+            at = now_iso()
+            is_cg_side = kind in ("cg_requested", "cg_revision_requested")
+            assignees = [str(cg.get("assignee") or "").strip()] if str(cg.get("assignee") or "").strip() else []
+            pd_name = str(cg.get("news_pd") or "").strip() or self._cue_pd_name(
+                str(cg.get("air_date") or ""), str(cg.get("news_id") or ""))
+            item = {
+                "id": id_from_time("ntf_"), "kind": kind, "event": kind,
+                "kind_label": NOTIFICATION_KINDS.get(kind, kind),
+                "title": str(cg.get("title") or "")[:200],
+                "cg_id": str(cg.get("id") or ""), "cg_title": str(cg.get("title") or "")[:200],
+                "article_id": str(cg.get("article_id") or ""),
+                "article_title": str(cg.get("article_title") or "")[:200],
+                "actor": actor.get("name", ""), "actor_id": actor.get("id", ""),
+                "requester_id": str(cg.get("requester_id") or ""), "requester": str(cg.get("requester") or ""),
+                "assignee": str(cg.get("assignee") or ""), "assignees": assignees,
+                "pd_names": [pd_name] if pd_name else [],
+                "audience": ["cg"] if is_cg_side else ["requester", "pd", "desk"],
+                "completed_at": str(cg.get("completed_at") or "") if kind == "cg_completed" else "",
+                "result_note": str(cg.get("result_note") or "") if kind == "cg_completed" else "",
+                "request_type": str(cg.get("type") or ""),
+                "message": f"{actor.get('name', '')} 님이 {action_word}",
+                "at": at, "created_at": at, "read_by": [],
+                "link": "cg:" + str(cg.get("id") or ""),
+            }
+            return self._push_notification(item)
+        except Exception:
+            return {}
 
     # ------------------------------------------------------------ 테스트 기사 50건(데모 시드)
     def demo_article_count(self) -> int:
@@ -1689,6 +2424,8 @@ class Store:
             _atomic_write(self._article_path(article_id), _dump(doc))
             self._changed(f"articles/art_{article_id}.json")
         self._drop_lock(article_id)
+        # 알림 — 기사 송고를 뉴스 PD·작성자·데스크에 알린다
+        self._notify_article_event("article_submitted", doc, actor, "기사를 송고했습니다")
         return doc
 
     def review_article(self, article_id: str, decision: str, note: str, actor: dict) -> dict:
@@ -1710,6 +2447,9 @@ class Store:
             _atomic_write(self._article_path(article_id), _dump(doc))
             self._changed(f"articles/art_{article_id}.json")
         self._drop_lock(article_id)
+        if decision == "approve":
+            # 알림 — 승인 완료를 작성자·뉴스 PD·데스크에 알린다
+            self._notify_article_event("article_approved", doc, actor, "기사를 승인했습니다")
         return doc
 
     def _drop_lock(self, article_id: str) -> None:
@@ -3662,11 +4402,12 @@ class Store:
 
     # ------------------------------------------------------------ 동기화용 파일 목록
     def sync_keys(self) -> list[str]:
-        keys = ["users.json", "deleted.json", "branding.json", "programs.json", "locks.json"]
+        keys = ["users.json", "deleted.json", "branding.json", "programs.json", "locks.json", "notifications.json"]
         for folder, prefix in ((self.articles_dir, "articles/art_"),
                                (self.cuesheets_dir, "cuesheets/cue_"),
                                (self.notices_dir, "notices/notice_"),
-                               (self.planning_dir, "planning/pla_")):
+                               (self.planning_dir, "planning/pla_"),
+                               (self.cg_dir, "cg_requests/cg_")):
             try:
                 for name in os.listdir(folder):
                     if name.startswith(prefix.split("/")[1]) and name.endswith(".json"):
@@ -3748,5 +4489,7 @@ class Store:
             "cuesheets": len(self.list_cuesheets(limit=10000)),
             "notices": len(self._iter_notices()),
             "plans": len([n for n in os.listdir(self.planning_dir) if n.endswith(".json")]) if os.path.isdir(self.planning_dir) else 0,
+            "cg_requests": len(self._iter_cg()),
+            "attachments": len([n for n in os.listdir(self.attachments_dir) if n.startswith("att_") and not n.endswith(".tmp")]) if os.path.isdir(self.attachments_dir) else 0,
             "users": len(self.list_users(include_admin=True)),
         }

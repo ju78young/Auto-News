@@ -31,7 +31,7 @@ from datetime import datetime, timedelta, timezone
 from drive import parse_time
 
 KST = timezone(timedelta(hours=9))
-TABLES = ("nd_articles", "nd_cuesheets", "nd_notices", "nd_meta", "nd_plans")
+TABLES = ("nd_articles", "nd_cuesheets", "nd_notices", "nd_meta", "nd_plans", "nd_cg_requests")
 META_KEYS = ("users", "programs", "branding", "admin", "settings", "locks")
 PAGE_SIZE = 1000
 
@@ -290,6 +290,26 @@ class SupabaseSync:
             "updated_at": doc.get("updated_at") or _now_iso(),
             "data": doc,
         }
+
+    @staticmethod
+    def cg_row(doc: dict) -> dict:
+        return {
+            "id": doc["id"],
+            "title": doc.get("title") or "",
+            "status": doc.get("status") or "요청",
+            "article_id": doc.get("article_id") or "",
+            "updated_at": doc.get("updated_at") or _now_iso(),
+            "data": doc,
+        }
+
+    @staticmethod
+    def cg_from_row(row: dict) -> dict:
+        doc = row.get("data")
+        if isinstance(doc, dict) and doc.get("id"):
+            return doc
+        return {"id": row.get("id"), "title": row.get("title") or "", "status": row.get("status") or "요청",
+                "article_id": row.get("article_id") or "", "items": [], "attachments": [],
+                "updated_at": row.get("updated_at"), "rev": 1}
 
     @staticmethod
     def plan_from_row(row: dict) -> dict:
@@ -612,6 +632,12 @@ class SupabaseSync:
                 except SupabaseError as exc:
                     # nd_plans 표가 아직 없어도(구 스키마) 나머지 동기화는 계속한다
                     result["errors"].append(f"nd_plans: {exc.message} (SQL Editor에서 supabase_schema.sql 을 다시 실행하세요)")
+                try:
+                    self._sync_rows("nd_cg_requests", "cg_requests/cg_", self.cg_row,
+                                    self.cg_from_row, result, soft_delete=False)
+                except SupabaseError as exc:
+                    # nd_cg_requests 표가 아직 없어도(구 스키마) 나머지 동기화는 계속한다
+                    result["errors"].append(f"nd_cg_requests: {exc.message} (SQL Editor에서 supabase_schema.sql 을 다시 실행하세요)")
                 self._sync_meta(result)
             except SupabaseError as exc:
                 result["ok"] = False

@@ -26,8 +26,8 @@ TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token"
 DRIVE_API = "https://www.googleapis.com/drive/v3"
 DRIVE_UPLOAD = "https://www.googleapis.com/upload/drive/v3"
 SCOPE_FILE = "https://www.googleapis.com/auth/drive.file"
-SYNC_ALLOWED_PREFIX = ("articles/", "cuesheets/", "notices/")
-SYNC_ALLOWED_ROOT = ("users.json", "deleted.json", "branding.json", "programs.json")
+SYNC_ALLOWED_PREFIX = ("articles/", "cuesheets/", "notices/", "cg_requests/")
+SYNC_ALLOWED_ROOT = ("users.json", "deleted.json", "branding.json", "programs.json", "notifications.json")
 
 
 def _utc_now_iso() -> str:

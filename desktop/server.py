@@ -480,9 +480,9 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _read_body(self) -> dict:
+    def _read_body(self, max_bytes: int = 16 * 1024 * 1024) -> dict:
         length = int(self.headers.get("Content-Length") or 0)
-        if length > 16 * 1024 * 1024:
+        if length > max_bytes:
             raise ApiError(413, "too_large", "요청이 너무 큽니다.")
         if length == 0:
             return {}
@@ -539,7 +539,9 @@ class Handler(BaseHTTPRequestHandler):
             }
             try:
                 if method in ("POST", "PUT", "PATCH", "DELETE"):
-                    ctx["body"] = self._read_body()
+                    # 사진 첨부 업로드(Base64)는 한 장 15MB → 본문 24MB 까지 허용
+                    limit = 24 * 1024 * 1024 if path == "/api/attachments" else 16 * 1024 * 1024
+                    ctx["body"] = self._read_body(limit)
                 else:
                     ctx["body"] = {}
                 result = getattr(self, fname)(ctx)
@@ -1040,7 +1042,13 @@ class Handler(BaseHTTPRequestHandler):
         body = exporters.render(doc, fmt)
         # 맥스나인·소니는 CMS 규칙 파일명(프로그램_날짜_시각_판.xml / 날짜_프로그램_cuesheet.xml)으로 내려 준다
         names = adapter.filenames(doc)
-        filename = names[0] if fmt in ("maxnine", "sony") and names else f"cuesheet_{doc['date']}_{doc['news_id']}.{adapter.ext}"
+        if fmt in ("maxnine", "sony"):
+            filename = names[0] if names else f"cuesheet_{doc['date']}_{doc['news_id']}.{adapter.ext}"
+        elif fmt == "evcr":
+            # E-VCR 재생목록 — 날짜·뉴스별 파일명(evcr_playlist_<날짜>_<뉴스>.json)
+            filename = names[1] if len(names) > 1 else names[0]
+        else:
+            filename = f"cuesheet_{doc['date']}_{doc['news_id']}.{adapter.ext}"
         # 한글 파일명은 HTTP 헤더에 그대로 못 넣는다 → ASCII 대체명 + RFC 5987(filename*)
         ascii_name = filename.encode("ascii", "ignore").decode().strip()
         if not ascii_name or ascii_name.startswith("."):
@@ -1403,6 +1411,105 @@ class Handler(BaseHTTPRequestHandler):
         q = ctx["query"]
         date = q.get("date") or datetime.now(KST).strftime("%Y-%m-%d")
         return self.app.store.hooks_shorts(date, self._viewer_news(q))
+
+    @route("GET", r"/api/hooks/evcr")
+    def api_hook_evcr(self, ctx):
+        """E-VCR 연계 브리지 — 큐시트 순서를 그대로 옮긴 재생목록 JSON(파일명 매칭 힌트 포함)."""
+        need_auth(ctx)
+        q = ctx["query"]
+        date = q.get("date") or datetime.now(KST).strftime("%Y-%m-%d")
+        doc = self.app.store.broadcast_doc(date, self._viewer_news(q))
+        return exporters.render_evcr_payload(doc)
+
+    # ------------------------------------------------------------ v2.1 사진 첨부
+    @route("POST", r"/api/attachments")
+    def api_attachment_upload(self, ctx):
+        """사진 1장 업로드(Base64) — 확장자·MIME·매직바이트·15MB·경로 조작 검사를 거쳐 저장한다."""
+        actor = need_auth(ctx)
+        if not (store_mod.has_perm(actor, "article.create") or store_mod.has_perm(actor, "cg.manage")
+                or store_mod.has_perm(actor, "cg.work")):
+            raise ApiError(403, "forbidden", "사진을 첨부할 권한이 없습니다.")
+        meta = ctx["app"].store.save_attachment(ctx["body"], actor)
+        return 201, {"attachment": meta}
+
+    @route("GET", r"/api/attachments/(?P<id>[A-Za-z0-9_\-]+)")
+    def api_attachment_get(self, ctx):
+        actor = need_auth(ctx)
+        data, mime = ctx["app"].store.read_attachment(ctx["params"]["id"], actor)
+        self._binary(200, data, mime, {
+            "Cache-Control": "private, max-age=300",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Disposition": "inline",
+        })
+        return None
+
+    @route("DELETE", r"/api/attachments/(?P<id>[A-Za-z0-9_\-]+)")
+    def api_attachment_delete(self, ctx):
+        actor = need_auth(ctx)
+        return ctx["app"].store.delete_attachment(ctx["params"]["id"], actor)
+
+    @route("POST", r"/api/attachments/prune")
+    def api_attachment_prune(self, ctx):
+        need_admin(ctx)
+        body = ctx["body"] if isinstance(ctx["body"], dict) else {}
+        try:
+            age = max(0, min(7 * 86400, int(body.get("older_than_sec", 3600))))
+        except (TypeError, ValueError):
+            age = 3600
+        return ctx["app"].store.prune_attachments(min_age_sec=age)
+
+    # ------------------------------------------------------------ v2.1 CG실 작업 의뢰
+    @route("GET", r"/api/cg-requests")
+    def api_cg_list(self, ctx):
+        actor = need_perm(ctx, "cg.view", "CG 의뢰 보기 권한이 없습니다.")
+        q = ctx["query"]
+        return ctx["app"].store.list_cg_requests(
+            q=q.get("q", ""), status=q.get("status", ""), air_date=q.get("air_date", ""),
+            article_id=q.get("article_id", ""), actor=actor)
+
+    @route("POST", r"/api/cg-requests")
+    def api_cg_create(self, ctx):
+        actor = need_perm(ctx, "cg.create", "CG 작업을 의뢰할 권한이 없습니다.")
+        return 201, {"request": ctx["app"].store.create_cg_request(ctx["body"], actor)}
+
+    @route("GET", r"/api/cg-requests/(?P<id>[A-Za-z0-9_\-]+)")
+    def api_cg_get(self, ctx):
+        actor = need_perm(ctx, "cg.view", "CG 의뢰 보기 권한이 없습니다.")
+        return {"request": ctx["app"].store._public_cg(ctx["app"].store.get_cg_request(ctx["params"]["id"]))}
+
+    @route("PATCH", r"/api/cg-requests/(?P<id>[A-Za-z0-9_\-]+)")
+    def api_cg_update(self, ctx):
+        actor = need_auth(ctx)
+        return {"request": ctx["app"].store.update_cg_request(ctx["params"]["id"], ctx["body"], actor)}
+
+    @route("POST", r"/api/cg-requests/(?P<id>[A-Za-z0-9_\-]+)/status")
+    def api_cg_status(self, ctx):
+        actor = need_auth(ctx)
+        body = ctx["body"] if isinstance(ctx["body"], dict) else {}
+        return {"request": ctx["app"].store.set_cg_status(
+            ctx["params"]["id"], str(body.get("status") or ""), actor)}
+
+    @route("DELETE", r"/api/cg-requests/(?P<id>[A-Za-z0-9_\-]+)")
+    def api_cg_delete(self, ctx):
+        actor = need_auth(ctx)
+        ctx["app"].store.delete_cg_request(ctx["params"]["id"], actor)
+        return {"ok": True}
+
+    # ------------------------------------------------------------ v2.1 인앱 알림(알림함)
+    @route("GET", r"/api/notifications")
+    def api_notifications(self, ctx):
+        actor = need_auth(ctx)
+        return ctx["app"].store.list_notifications(actor)
+
+    @route("POST", r"/api/notifications/read-all")
+    def api_notifications_read_all(self, ctx):
+        actor = need_auth(ctx)
+        return ctx["app"].store.mark_all_notifications_read(actor)
+
+    @route("POST", r"/api/notifications/(?P<id>[A-Za-z0-9_\-]+)/read")
+    def api_notification_read(self, ctx):
+        actor = need_auth(ctx)
+        return ctx["app"].store.mark_notification_read(ctx["params"]["id"], actor)
 
     # ------------------------------------------------------------ v2.0 보도자료·와이어 수신함
     @route("GET", r"/api/inbox")

@@ -9,13 +9,15 @@ import csv
 import io
 import json
 import os
+import re
 from datetime import datetime, timedelta, timezone
 
 import icons as cue_icons
 
-FORMATS = ["json", "csv", "xml", "txt", "maxnine", "sony"]
+FORMATS = ["json", "csv", "xml", "txt", "maxnine", "sony", "evcr"]
 MAXNINE_LABEL = "송출 XML (MaxNine)"
 SONY_LABEL = "소니 큐시트 XML"
+EVCR_LABEL = "E-VCR 재생목록 (JSON)"
 KST = timezone(timedelta(hours=9))
 
 
@@ -521,7 +523,79 @@ ADAPTERS: dict[str, ExportAdapter] = {
     "txt": TxtAdapter(),
     "maxnine": MaxNineAdapter(),
     "sony": SonyAdapter(),
+    "evcr": None,  # 아래 EvcrAdapter 정의 후 채운다
 }
+
+
+# ---------------------------------------------------------------- E-VCR 연계 브리지
+#  E-VCR 은 '편집 완료 파일명 = 기사 제목' 규칙으로 완성된 영상을 자동 매칭한다.
+#  그래서 큐시트 순서를 그대로 옇긴 재생목록 JSON 에 파일명 매칭 힌트(title_match_key)를 함께 넣는다.
+#  기존 MaxNine·소니 XML 내보내기와는 별도 포맷(evcr)으로 병존한다.
+def title_match_key(text) -> str:
+    """기사 제목 → E-VCR 파일명 매칭 힌트(공백·기호 → _, 한글·영문·숫자 유지, 80자)."""
+    key = re.sub(r"[^0-9A-Za-z가-힣]+", "_", str(text or "")).strip("_")
+    return key[:80]
+
+
+def render_evcr_payload(doc: dict) -> dict:
+    """E-VCR 재생목록 JSON 페이로드 — 방송일·프로그램명·큐시트 순서별 매칭 힌트."""
+    items = []
+    for idx, it in enumerate(doc.get("items") or [], start=1):
+        title = str(it.get("title") or "")
+        try:
+            dur = int(it.get("duration_sec") or 0)
+        except (TypeError, ValueError):
+            dur = 0
+        items.append({
+            "order": int(it.get("order") or idx),
+            "article_id": str(it.get("article_id") or ""),
+            "title": title,
+            "clip_id": str(it.get("clip_id") or ""),
+            "duration_sec": dur,
+            "item_type": str(it.get("type") or ("비기사" if it.get("custom") else "")),
+            "status": str(it.get("status") or "대기"),
+            "title_match_key": title_match_key(title),
+            "start_sec": int(it.get("start_offset") or 0),
+            "start_text": mmss(it.get("start_offset") or 0),
+            "fmt": str(it.get("fmt") or ""),
+            "custom": bool(it.get("custom")),
+            "float": bool(it.get("float")),
+            "break": bool(it.get("break")),
+        })
+    return {
+        "format": "evcr-playlist/1.0",
+        "kind": "evcr_playlist",
+        "date": str(doc.get("date") or ""),
+        "news_id": str(doc.get("news_id") or ""),
+        "news_name": str(doc.get("news_name") or ""),
+        "title": str(doc.get("title") or ""),
+        "status": str(doc.get("status") or "draft"),
+        "generated_at": str(doc.get("generated_at") or ""),
+        "item_count": len(items),
+        "items": items,
+    }
+
+
+class EvcrAdapter(ExportAdapter):
+    """E-VCR 재생목록 JSON — 파일명 매칭 힌트가 들어간 경량 연계 브리지."""
+
+    fmt, ext = "evcr", "json"
+
+    def render(self, doc: dict) -> str:
+        payload = render_evcr_payload(doc)
+        if not payload.get("generated_at"):
+            payload["generated_at"] = datetime.now(KST).isoformat(timespec="seconds")
+        return json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+
+    def filenames(self, doc: dict) -> list[str]:
+        nid = doc.get("news_id") or ""
+        date = str(doc.get("date") or "").replace("-", "")[:8]
+        if nid:
+            return [f"evcr_playlist_{nid}_latest.json", f"evcr_playlist_{date}_{nid}.json"]
+        return ["evcr_playlist_latest.json", f"evcr_playlist_{date}.json"]
+
+
+ADAPTERS["evcr"] = EvcrAdapter()
 
 
 def get_adapter(fmt: str) -> ExportAdapter:

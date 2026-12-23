@@ -69,12 +69,23 @@ create table if not exists public.nd_plans (
   data       jsonb
 );
 
+-- v2.1: CG실 작업 의뢰(의뢰 1건 = 행 1개)
+create table if not exists public.nd_cg_requests (
+  id         text primary key,
+  title      text,
+  status     text,
+  article_id text,
+  updated_at timestamptz default now(),
+  data       jsonb
+);
+
 -- 동기화 속도용 인덱스
 create index if not exists nd_articles_updated_idx on public.nd_articles (updated_at);
 create index if not exists nd_notices_updated_idx  on public.nd_notices  (updated_at);
 create index if not exists nd_cuesheets_date_idx   on public.nd_cuesheets (news_date, news_id);
 create index if not exists nd_cuesheets_updated_idx on public.nd_cuesheets (updated_at);
 create index if not exists nd_plans_updated_idx    on public.nd_plans    (updated_at);
+create index if not exists nd_cg_requests_updated_idx on public.nd_cg_requests (updated_at);
 
 -- -------------------------------------------------------------
 --  접근 권한 (anon 키 = 기자용 키)
@@ -84,6 +95,7 @@ alter table public.nd_cuesheets enable row level security;
 alter table public.nd_notices   enable row level security;
 alter table public.nd_meta      enable row level security;
 alter table public.nd_plans     enable row level security;
+alter table public.nd_cg_requests enable row level security;
 
 grant usage on schema public to anon, authenticated;
 grant select, insert, update, delete on public.nd_articles  to anon, authenticated;
@@ -91,6 +103,7 @@ grant select, insert, update, delete on public.nd_cuesheets to anon, authenticat
 grant select, insert, update, delete on public.nd_notices   to anon, authenticated;
 grant select, insert, update, delete on public.nd_meta      to anon, authenticated;
 grant select, insert, update, delete on public.nd_plans     to anon, authenticated;
+grant select, insert, update, delete on public.nd_cg_requests to anon, authenticated;
 
 drop policy if exists nd_articles_all on public.nd_articles;
 create policy nd_articles_all on public.nd_articles
@@ -110,6 +123,10 @@ create policy nd_meta_all on public.nd_meta
 
 drop policy if exists nd_plans_all on public.nd_plans;
 create policy nd_plans_all on public.nd_plans
+  for all to anon, authenticated using (true) with check (true);
+
+drop policy if exists nd_cg_requests_all on public.nd_cg_requests;
+create policy nd_cg_requests_all on public.nd_cg_requests
   for all to anon, authenticated using (true) with check (true);
 
 -- 확인: 아래 두 줄은 각각 0 을 돌려주면 정상입니다(테이블이 만들어짐).

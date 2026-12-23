@@ -48,7 +48,8 @@ class MockPostgrest:
         self.key = key
         self.serve_dir = os.path.abspath(serve_dir) if serve_dir else None
         self.tables: dict[str, dict[str, dict]] = {
-            "nd_articles": {}, "nd_cuesheets": {}, "nd_notices": {}, "nd_meta": {}, "nd_plans": {},
+            "nd_articles": {}, "nd_cuesheets": {}, "nd_notices": {}, "nd_meta": {},
+            "nd_plans": {}, "nd_cg_requests": {},
         }
         for table, rows in (seed or {}).items():
             for row in rows:
