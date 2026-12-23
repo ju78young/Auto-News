@@ -443,7 +443,9 @@
         author_id: a.author_id, air_date: a.air_date, duration_sec: a.duration_sec,
         duration_text: mmss(a.duration_sec), keywords: a.keywords || [], updated_at: a.updated_at,
         created_at: a.created_at, rev: a.rev, status: a.status, status_label: STATUS_LABEL[a.status] || a.status,
-        breaking: !!a.breaking, clip_id: a.clip_id || '', excerpt: (a.body || '').slice(0, 90),
+        breaking: !!a.breaking, clip_id: a.clip_id || '',
+        excerpt: String(a.body || a.anchor || '').trim().replace(/\n/g, ' ').slice(0, 140),
+        anchor_excerpt: String(a.anchor || '').trim().replace(/\n/g, ' ').slice(0, 90),
         subtitle_count: (a.subtitles || []).length, embargo_at: a.embargo_at || '', plan_ref: a.plan_ref || '',
         lock: lock || undefined,
       };
@@ -451,6 +453,26 @@
     function dur(anchor, body, cps) {
       const n = ((anchor || '') + (body || '')).replace(/\s/g, '').length;
       return n ? Math.max(1, Math.ceil(n / (cps || 5))) : 0;
+    }
+    /* v2.0.2 UX — 프롬프터·뷰어가 원고 내용 변경을 감지하는 서명(서버 cue_content_signature 와 같은 취지) */
+    function contentSig(items) {
+      const parts = (items || []).map(it => [
+        it.order, it.item_id || it.id, it.article_id, !!it.custom, it.title || '', it.type || '', it.badge || '',
+        it.author || '', it.anchor || '', it.body || '', it.subtitles || [], it.clip_id || '', it.embargo_at || '',
+        !!it.breaking, it.status || '', !!it.prompter, it.fmt || '', it.mic || '', it.audio || '', it.read || '',
+        it.icons || [], !!it.float, !!it.break, !!it.placeholder, Number(it.duration_sec) || 0,
+        Number(it.start_offset) || 0, it.note || '', it.article_status || '', !!it.article_missing,
+      ]);
+      const raw = JSON.stringify(parts);
+      let h = 0;
+      for (let i = 0; i < raw.length; i++) { h = ((h << 5) - h + raw.charCodeAt(i)) | 0; }
+      return 'js' + (h >>> 0).toString(16).padStart(8, '0') + raw.length.toString(16);
+    }
+    function articleSnap(a) {
+      return { title: a.title || '', type: a.type || '', badge: BADGE[a.type] || '–', author: a.author || '',
+        duration_sec: Number(a.duration_sec) || 0, clip_id: a.clip_id || '', subtitles: cleanSubtitles(a.subtitles),
+        embargo_at: a.embargo_at || '', anchor: a.anchor || '', body: a.body || '',
+        article_rev: Number(a.rev) || 0, article_updated_at: a.updated_at || '' };
     }
     function mustAdmin() { const d = db(); if (!d.session || d.session.role !== 'admin') throw new ApiError('데스크 권한이 필요합니다.', 403); }
 
@@ -617,6 +639,23 @@
         if (d.session.role !== 'admin' && ['approved', 'submitted', 'rejected'].includes(a.status)) { a.status = 'draft'; a.review_note = ''; }
         a.duration_sec = a.duration_manual ? a.duration_sec : dur(a.anchor, a.body, d.settings.read_cps);
         a.updated_at = nowISO(); a.rev++;
+        // v2.0.2 UX — 이 기사를 참조하는 모든 큐시트 행의 원고 사본을 맞추고 rev·updated_at 을 올린다
+        (d.cuesheets || []).forEach(c => {
+          let touched = false;
+          const snap = articleSnap(a);
+          (c.items || []).forEach(it => {
+            if (it.article_id !== id) return;
+            Object.keys(snap).forEach(k => {
+              if (JSON.stringify(it[k]) !== JSON.stringify(snap[k])) { it[k] = snap[k]; touched = true; }
+            });
+            const prevSrc = it.article_breaking;
+            if (prevSrc === undefined || !!it.breaking === !!prevSrc) {
+              if (!!it.breaking !== !!a.breaking) { it.breaking = !!a.breaking; touched = true; }
+            }
+            if (prevSrc !== !!a.breaking) { it.article_breaking = !!a.breaking; touched = true; }
+          });
+          if (touched) { c.updated_at = nowISO(); c.rev = (c.rev || 1) + 1; }
+        });
         save(d); return a;
       },
       async deleteArticle(id) {
@@ -696,6 +735,8 @@
                      duration_sec: a.duration_sec, status: ITEM_STATUS.includes(raw.status) ? raw.status : '대기',
                      breaking: raw.breaking !== undefined ? !!raw.breaking : !!base.breaking, note: raw.note || '',
                      subtitles: cleanSubtitles(a.subtitles), embargo_at: a.embargo_at || '', clip_id: a.clip_id || '',
+                     anchor: a.anchor || '', body: a.body || '', article_rev: Number(a.rev) || 0,
+                     article_updated_at: a.updated_at || '', article_breaking: !!a.breaking,
                      read: READ_LABELS.hasOwnProperty(raw.read) ? raw.read : base.read,
                      audio: AUDIO_TEXT.hasOwnProperty(raw.audio) ? raw.audio : base.audio,
                      prompter: raw.prompter !== undefined ? !!raw.prompter : base.prompter,
@@ -712,7 +753,9 @@
         const a = d.articles.find(x => x.id === articleId);
         c.items.push({ id: uid('it_'), article_id: a.id, title: a.title, type: a.type, author: a.author,
                        duration_sec: a.duration_sec, status: '대기', breaking: !!a.breaking, note: '',
-                       subtitles: cleanSubtitles(a.subtitles), embargo_at: a.embargo_at || '', clip_id: a.clip_id || '' });
+                       subtitles: cleanSubtitles(a.subtitles), embargo_at: a.embargo_at || '', clip_id: a.clip_id || '',
+                       anchor: a.anchor || '', body: a.body || '', article_rev: Number(a.rev) || 0,
+                       article_updated_at: a.updated_at || '', article_breaking: !!a.breaking });
         c.updated_at = nowISO(); c.rev++; save(d); return normalizeCue(c);
       },
       async removeCueItem(date, news, itemId) {
@@ -786,27 +829,40 @@
       async cueScript(date, news) {
         const d = db(); const c = await this._cue(date, news, false); normalizeCue(c);
         const items = c.items.map(it => {
-          const a = d.articles.find(x => x.id === it.article_id) || {};
-          return { ...it, title: a.title || it.title, badge: it.custom ? '–' : (BADGE[a.type] || '–'),
-                   author: a.author || it.author,
-                   clip_id: a.clip_id || it.clip_id || '', anchor: a.anchor || '', body: a.body || '',
-                   subtitles: it.custom ? [] : cleanSubtitles(a.subtitles || it.subtitles),
-                   embargo_at: a.embargo_at || it.embargo_at || '',
+          const hasRef = !!it.article_id;
+          const a = hasRef ? (d.articles.find(x => x.id === it.article_id) || null) : null;
+          const missing = hasRef && !a;
+          const art = a || {};
+          const subs = it.custom ? [] : (a ? cleanSubtitles(art.subtitles) : []);
+          const dur = it.duration_sec;
+          return { ...it, item_id: it.id, article_id: it.article_id || '',
+                   title: a ? art.title : it.title, type: a ? art.type : it.type,
+                   badge: it.custom ? '–' : (BADGE[a ? art.type : it.type] || '–'),
+                   author: a ? (art.author || '') : (it.author || ''),
+                   duration_sec: dur, duration_text: mmss(dur),
+                   clip_id: a ? (art.clip_id || it.clip_id || '') : (missing ? (it.clip_id || '') : (it.clip_id || '')),
+                   anchor: a ? (art.anchor || '') : '', body: a ? (art.body || '') : '',
+                   subtitles: subs, subtitle_count: subs.length,
+                   embargo_at: a ? (art.embargo_at || '') : (missing ? '' : (it.embargo_at || '')),
+                   article_status: a ? (art.status || 'draft') : '',
+                   article_status_label: a ? (STATUS_LABEL[art.status || 'draft'] || '') : '',
+                   article_missing: missing, article_rev: a ? (Number(art.rev) || 0) : 0,
+                   article_updated_at: a ? (art.updated_at || '') : '',
                    read: it.read || '', read_label: READ_LABELS[it.read || ''], read_short: READ_SHORT[it.read || ''],
                    audio: it.audio || '', audio_text: AUDIO_TEXT[it.audio || ''],
                    video_anchor: READ_ANCHOR[it.read || ''] || '', video_vcr: /vcr/.test(it.read || ''),
                    prompter: !!it.prompter, slate: it.slate || '',
-                   duration_text: mmss(it.duration_sec), start_text: mmss(it.start_offset),
-                   breaking: !!it.breaking };
+                   start_text: mmss(it.start_offset), breaking: !!it.breaking };
         });
         return { date: c.date, news_id: c.news_id, news_name: c.news_name, title: c.title,
-                 status: c.status, locked: c.locked, channel: d.settings.channel_title,
+                 status: c.status, locked: c.locked, channel: d.settings.channel_title, staff: c.staff || {},
                  total_duration_sec: c.total_duration_sec, total_duration_text: c.total_duration_text,
                  used_duration_sec: c.used_duration_sec, used_duration_text: c.used_duration_text,
                  article_count: c.article_count, custom_count: c.custom_count, subtitle_count: c.subtitle_count,
                  finalized: !!c.finalized, finalized_at: c.finalized_at || '', finalized_by: c.finalized_by || '',
                  target_sec: c.target_sec, target_text: c.target_text, diff_sec: c.diff_sec,
-                 diff_text: c.diff_text, diff_state: c.diff_state, items, updated_at: c.updated_at };
+                 diff_text: c.diff_text, diff_state: c.diff_state, items,
+                 updated_at: c.updated_at, rev: c.rev || 1, content_sig: contentSig(items) };
       },
       async exportToFolder() { throw new ApiError('데모 모드에서는 다운로드만 됩니다. PC 서버에서 폴더 내보내기를 쓰세요.', 400); },
       async exportDownload(date, news, fmt) {
@@ -1064,6 +1120,8 @@
         c.items[idx] = { id: old.id, article_id: a.id, title: a.title, type: a.type, author: a.author,
           duration_sec: a.duration_sec, status: old.status || '대기', breaking: !!a.breaking, note: old.note || '',
           subtitles: cleanSubtitles(a.subtitles), embargo_at: a.embargo_at || '', clip_id: a.clip_id || '',
+          anchor: a.anchor || '', body: a.body || '', article_rev: Number(a.rev) || 0,
+          article_updated_at: a.updated_at || '', article_breaking: !!a.breaking,
           fmt: ['리포트', '단신'].includes(a.type) ? a.type : (old.fmt || ''), placeholder: false };
         c.updated_at = nowISO(); c.rev++; save(d); return normalizeCue(c);
       },

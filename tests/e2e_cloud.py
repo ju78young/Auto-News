@@ -248,6 +248,36 @@ def main() -> int:
                 dp.screenshot(path=os.path.join(SHOTS, "64_cloud_desk_cuesheet.png"))
             step("데스크: 클라우드에서 큐시트 편성(ON AIR)", cloud_desk_cue)
 
+            def cloud_article_edit_refreshes_cue_and_prompter():
+                """v2.0.2 UX — 클라우드에서 기사 본문을 고치면 큐시트 사본·프롬프터 스크립트도 바로 바뀐다."""
+                date_js = json.dumps(today_str())
+                before = dp.evaluate("""async ([d]) => {
+                    const sc = await ND.cueScript(d, 'news2');
+                    const cue = await ND.getCuesheet(d, 'news2');
+                    return { sig: sc.content_sig, body: sc.items[0].body, cueRev: cue.rev,
+                             cueBody: (cue.items[0].body || '') };
+                }""", [today_str()])
+                dp.click('#mainnav button[data-view="articles"]')
+                dp.wait_for_timeout(400)
+                dp.locator(".acard", has_text="시내버스").first.click()
+                dp.wait_for_selector("#editor:not(.hidden)")
+                new_body = before["body"] + "\n클라우드에서 고친 본문 문장."
+                dp.fill("#ed-body", new_body)
+                dp.click("#ed-save")
+                dp.wait_for_selector("#editor.hidden", state="attached")
+                dp.wait_for_timeout(900)
+                after = dp.evaluate("""async ([d]) => {
+                    const sc = await ND.cueScript(d, 'news2');
+                    const cue = await ND.getCuesheet(d, 'news2');
+                    return { sig: sc.content_sig, body: sc.items[0].body, cueRev: cue.rev,
+                             cueBody: (cue.items[0].body || '') };
+                }""", [today_str()])
+                assert after["body"] == new_body, after["body"]
+                assert after["cueBody"] == new_body, after["cueBody"]
+                assert after["sig"] != before["sig"], (before["sig"], after["sig"])
+                assert after["cueRev"] > before["cueRev"], (before["cueRev"], after["cueRev"])
+            step("클라우드: 기사 수정 → 큐시트 사본·프롬프터 서명 갱신", cloud_article_edit_refreshes_cue_and_prompter)
+
             def cloud_settings_screen():
                 dp.click('#mainnav button[data-view="settings"]')
                 expect(dp.locator("#panel-supabase")).to_be_visible()
@@ -276,7 +306,7 @@ def main() -> int:
                 pp.fill("#login-pin", "2222")
                 pp.click("#login-go")
                 expect(pp.locator("#app")).to_be_visible()
-                expect(pp.locator("#who")).to_contain_text("데스크")     # 본인 이름 + 관리자 권한
+                expect(pp.locator("#who")).to_contain_text("관리자")     # 본인 이름 + 관리자 권한 (v2.0.2 역할 표시)
                 pp.click('#mainnav button[data-view="settings"]')
                 expect(pp.locator("#settings-admin")).to_be_visible()
                 expect(pp.locator("#panel-my-pin")).to_be_visible()      # 본인 PIN 변경 가능

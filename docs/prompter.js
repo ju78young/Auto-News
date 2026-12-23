@@ -394,6 +394,42 @@
     }
   }
 
+  /* v2.0.2 UX — 원고 내용(제목·앵커·본문·자막·순서) 변경 감지용 로컬 서명.
+     서버가 content_sig 를 주지 않는 옛 서버·클라우드 구버전도 본문 변경을 놓치지 않게 한다. */
+  function localSig(items) {
+    return JSON.stringify((items || []).map(it => [it.order, it.item_id || it.id, it.article_id, !!it.custom,
+      it.title || '', it.type || '', it.anchor || '', it.body || '', it.subtitles || [], it.clip_id || '',
+      it.embargo_at || '', it.status || '', !!it.breaking, !!it.prompter, it.fmt || '', it.mic || '',
+      it.article_status || '', !!it.article_missing, Number(it.duration_sec) || 0, it.note || '']));
+  }
+
+  /* 읽던 위치(화면 32% 줄)에 있던 꼭지를 기억해 두었다가 다시 그린 뒤 같은 자리로 돌린다.
+     전체를 다시 그려도 아나운서가 보던 위치·재생 지점이 첫 줄로 튀지 않는다. */
+  function captureReadingAnchor() {
+    const secs = Array.from(document.querySelectorAll('#script .item'));
+    if (!secs.length) return null;
+    const line = window.innerHeight * 0.32;
+    let cur = secs[0];
+    for (const s of secs) { if (s.getBoundingClientRect().top <= line) cur = s; else break; }
+    return { itemId: cur.dataset.itemId || '', articleId: cur.dataset.articleId || '', title: cur.dataset.title || '',
+             offset: cur.getBoundingClientRect().top, scrollY: window.scrollY };
+  }
+  function restoreReadingAnchor(anchor) {
+    if (!anchor) return;
+    const secs = Array.from(document.querySelectorAll('#script .item'));
+    if (!secs.length) return;
+    let target = null;
+    if (anchor.itemId) target = secs.find(s => (s.dataset.itemId || '') === anchor.itemId) || null;
+    if (!target && anchor.articleId) {
+      target = secs.find(s => (s.dataset.articleId || '') === anchor.articleId && (s.dataset.title || '') === anchor.title)
+        || secs.find(s => (s.dataset.articleId || '') === anchor.articleId) || null;
+    }
+    if (!target && anchor.title) target = secs.find(s => (s.dataset.title || '') === anchor.title) || null;
+    if (!target) { window.scrollTo(0, Math.max(0, anchor.scrollY || 0)); return; }
+    const top = target.getBoundingClientRect().top + window.scrollY;
+    window.scrollTo(0, Math.max(0, top - anchor.offset));
+  }
+
   async function loadScript(resetScroll, manual) {
     $('#psync').textContent = '불러오는 중';
     let data;
@@ -409,7 +445,15 @@
       toast(e.message || '불러오지 못했습니다.');
       return;
     }
-    const sig = [data.updated_at, data.rev, data.items.length, data.status].join('|');
+    // 날짜·뉴스가 정확히 일치하는 큐시트만 표시한다(다른 프로그램 원고가 섞여 나오는 것을 막는다)
+    if (data && (String(data.date || '') !== String(date || '') ||
+                 (news && data.news_id && String(data.news_id) !== String(news)))) {
+      renderMismatch(data);
+      return;
+    }
+    const items = data.items || [];
+    const sig = [data.updated_at, data.rev, data.status, items.length,
+                 data.content_sig || localSig(items)].join('|');
     const changed = sig !== signature;
     script = data;
     signature = sig;
@@ -420,33 +464,59 @@
     if ($('#pstaff')) $('#pstaff').textContent = staffParts.length ? staffParts.join(' · ') : '—';
     syncHeader();
     $('#pstatus').textContent = (data.status === 'confirmed' ? '확정' : '작성중') + ' · ' +
-      data.items.length + '건 · ' + mmss(data.total_duration_sec);
+      items.length + '건 · ' + mmss(data.total_duration_sec) + (pOnly ? ' · P만 보기' : '');
     $('#pstatus').className = 'pchip ' + (data.status === 'confirmed' ? 'ok' : '');
     $('#psync').textContent = '동기화 ' + new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
     if (changed || resetScroll) {
-      const ratio = resetScroll ? 0 : (document.body.scrollHeight - innerHeight > 0
-        ? window.scrollY / (document.body.scrollHeight - innerHeight) : 0);
-      render();
+      const anchor = resetScroll ? null : captureReadingAnchor();
+      render(anchor);
       if (resetScroll) window.scrollTo(0, 0);
-      else if (ratio > 0) window.scrollTo(0, ratio * (document.body.scrollHeight - innerHeight));
       if (manual) toast('큐시트를 새로 불러왔습니다.');
-      else if (!resetScroll) toast('데스크 편성이 반영되었습니다.');
+      else if (!resetScroll && changed) toast('최신 원고가 반영되었습니다.');
     }
   }
 
-  function renderEmpty() {
-    $('#script').innerHTML = '<p class="loading">이 뉴스·날짜의 큐시트가 아직 없습니다.<br>데스크에서 기사를 편성하고 확정하면 여기에 나타납니다.</p>';
-    $('#jump').innerHTML = '';
+  function filterBarHtml(totalCount, shownCount) {
+    if (!pOnly) return '<div id="pfilter" class="pfilter hidden"></div>';
+    return `<div id="pfilter" class="pfilter" role="status">`
+      + `P(프롬프터) 표시 항목만 보기 — 전체 ${totalCount}건 중 ${shownCount}건만 표시 중`
+      + `<span class="pf-hint">[전체 보기]를 누르면 전체 큐시트가 보입니다.</span></div>`;
   }
 
-  function render() {
+  function renderEmpty() {
+    $('#script').innerHTML = '<div id="pfilter" class="pfilter hidden"></div>'
+      + '<p class="loading">이 뉴스·날짜의 큐시트가 아직 없습니다.<br>데스크에서 기사를 편성하고 확정하면 여기에 나타납니다.</p>';
+    $('#jump').innerHTML = '';
+    shownItems = [];
+  }
+
+  function renderMismatch(data) {
+    script = null; signature = ''; shownItems = [];
+    $('#script').innerHTML = '<div id="pfilter" class="pfilter hidden"></div>'
+      + `<p class="loading">요청한 날짜·뉴스와 다른 큐시트입니다. 표시하지 않았습니다.<br>`
+      + `요청 ${esc(date)} · ${esc(news)} / 받은 ${esc((data && data.date) || '')} · ${esc((data && data.news_id) || '')}</p>`;
+    $('#jump').innerHTML = '';
+    $('#psync').textContent = '날짜·뉴스 불일치';
+  }
+
+  function render(anchor) {
+    if (anchor === undefined) anchor = captureReadingAnchor();
     const allItems = (script && script.items) || [];
     const items = pOnly ? allItems.filter(x => x.prompter) : allItems;
     shownItems = items;
+    // 머리 상태줄에도 현재 필터 상태를 분명히 적는다(P만 보기로 일부만 보이는 중임을 오해하지 않게)
+    const stEl = $('#pstatus');
+    if (stEl && script) {
+      stEl.textContent = (script.status === 'confirmed' ? '확정' : '작성중') + ' · ' +
+        allItems.length + '건 · ' + mmss(script.total_duration_sec) +
+        (pOnly ? ' · P만 보기 ' + items.length + '/' + allItems.length : '');
+    }
     if (!allItems.length) return renderEmpty();
     if (!items.length) {
       $('#jump').innerHTML = '';
-      $('#script').innerHTML = '<p class="loading">프롬프터(P) 표시가 켜진 항목이 없습니다.<br>[전체 보기]를 누르면 전체 큐시트가 보입니다.</p>';
+      $('#script').innerHTML = filterBarHtml(allItems.length, 0)
+        + '<p class="loading">프롬프터(P) 표시가 켜진 항목이 없습니다.<br>[전체 보기]를 누르면 전체 큐시트가 보입니다.</p>';
+      restoreReadingAnchor(anchor);
       return;
     }
     const READ = { male: '남자 앵커', female: '여자 앵커', both: '남+여 투샷', vcr: 'VCR 완제품',
@@ -461,8 +531,12 @@
       const aimg = ANCHOR_IMG[it.read] ? `<img class="panchor" src="${ANCHOR_IMG[it.read]}" alt="${esc((READ[it.read] || '').slice(0, 2))}" title="${esc(READ[it.read] || '')}">` : '';
       const fmt = it.fmt || (it.custom ? (it.type && it.type !== '기타' ? it.type : '') : '');
       const micOn = (it.mic === 'on') || it.mic_on === true;
+      const stChip = it.article_missing
+        ? '<span class="stchip err" title="원본 기사가 삭제되어 이전 원고를 표시하지 않습니다">원본 기사 삭제됨</span>'
+        : (it.article_status && it.article_status !== 'approved'
+          ? `<span class="stchip st-${esc(it.article_status)}" title="기사 상태">${esc(it.article_status_label || STATUS_LABEL_P[it.article_status] || it.article_status)}</span>` : '');
       return `
-      <section class="item ${it.status === 'SKIP' ? 'skip' : ''} ${it.status === 'ON AIR' ? 'onair' : ''}" data-idx="${i}" id="it-${i}">
+      <section class="item ${it.status === 'SKIP' ? 'skip' : ''} ${it.status === 'ON AIR' ? 'onair' : ''}" data-idx="${i}" id="it-${i}" data-item-id="${esc(it.item_id || it.id || '')}" data-article-id="${esc(it.article_id || '')}" data-title="${esc(it.title || '')}">
         <div class="ihead">
           <span class="onum">${String(it.order).padStart(2, '0')}</span>
           ${aimg}
@@ -473,6 +547,7 @@
           ${it.custom && !it.placeholder && it.type && it.type !== it.title && !(it.type === '기타' && fmt) ? `<span class="kindchip">${esc(it.type || '비기사')}</span>` : ''}
           <span class="ititle">${esc(it.title)}</span>
           ${it.breaking ? '<span class="brk">속보</span>' : ''}
+          ${stChip}
           <span class="idur">${esc(it.duration_text)} · ${esc(it.start_text)}</span>
           <span class="ist">${esc(it.status)}</span>
         </div>
@@ -483,10 +558,12 @@
         ${it.note ? `<div class="note">${esc(it.note)}</div>` : ''}
       </section>`;
     }).join('<div class="sep"></div>');
-    $('#script').innerHTML = html;
+    $('#script').innerHTML = filterBarHtml(allItems.length, items.length) + html;
+    restoreReadingAnchor(anchor);
     resetWordCursor();
     detectActive();
   }
+  const STATUS_LABEL_P = { draft: '작성중', submitted: '데스킹 요청', approved: '승인 완료', rejected: '반려' };
 
   function splitBody(body) {
     return String(body || '').split(/\n+/).map(s => s.trim()).filter(Boolean);
@@ -813,7 +890,8 @@
   }
 
   // 테스트/점검용 훅 — 단어 매칭 전진 전용 규칙을 브라우저에서 직접 검증한다.
-  window.__NDPrompter = { bigramsOf, normalizeWords, pickForwardY, setVoiceMode, getVoiceMode: () => voiceMode };
+  window.__NDPrompter = { bigramsOf, normalizeWords, pickForwardY, setVoiceMode, getVoiceMode: () => voiceMode,
+                          localSig, captureReadingAnchor, getSignature: () => signature };
   document.addEventListener('DOMContentLoaded', boot);
   if (document.readyState !== 'loading') boot();
 })();

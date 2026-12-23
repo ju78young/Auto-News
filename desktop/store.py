@@ -18,6 +18,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -677,6 +678,30 @@ ARTICLE_SNAPSHOT_FIELDS = ("title", "type", "anchor", "body", "subtitles", "keyw
                            "duration_sec", "duration_manual")
 
 
+def cue_content_signature(items: list[dict]) -> str:
+    """프롬프터·뷰어가 '원고 내용' 변경을 감지하는 짧은 서명(16자).
+
+    큐시트의 updated_at·rev 는 큐시트 자체 편집에서만 올라가므로, 기사 원본(본문·제목·앵커·자막 등)이
+    바뀐 것을 놓칠 수 있다. 순서·제목·앵커·본문·자막·클립·상태·아이콘 등 화면에 보이는 내용을 모두
+    직렬화해 해시한다.
+    """
+    payload = []
+    for it in items or []:
+        payload.append([
+            it.get("order"), it.get("item_id"), it.get("article_id"), bool(it.get("custom")),
+            it.get("title", ""), it.get("type", ""), it.get("badge", ""), it.get("author", ""),
+            it.get("anchor", ""), it.get("body", ""), it.get("subtitles") or [], it.get("clip_id", ""),
+            it.get("embargo_at", ""), bool(it.get("breaking")), it.get("status", ""),
+            bool(it.get("prompter")), it.get("fmt", ""), it.get("mic", ""), it.get("audio", ""),
+            it.get("read", ""), it.get("icons") or [], bool(it.get("float")), bool(it.get("break")),
+            bool(it.get("placeholder")), int(it.get("duration_sec") or 0),
+            int(it.get("start_offset") or 0), it.get("note", ""),
+            it.get("article_status", ""), bool(it.get("article_missing")),
+        ])
+    raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
+
+
 # ---------------------------------------------------------------- 저장소
 class Store:
     def __init__(self, data_dir: str):
@@ -1246,7 +1271,8 @@ class Store:
             "embargo_at": doc.get("embargo_at", ""),
             "subtitle_count": len(doc.get("subtitles") or []),
             "plan_ref": doc.get("plan_ref", ""),
-            "excerpt": (doc.get("body") or "").strip().replace("\n", " ")[:90],
+            "excerpt": ((doc.get("body") or "").strip() or (doc.get("anchor") or "").strip()).replace("\n", " ")[:140],
+            "anchor_excerpt": (doc.get("anchor") or "").strip().replace("\n", " ")[:90],
             "has_shorts": bool((doc.get("outputs") or {}).get("shorts", {}).get("hook")
                                or (doc.get("outputs") or {}).get("shorts", {}).get("summary_3lines")),
             "has_web": bool((doc.get("outputs") or {}).get("web", {}).get("summary")),
@@ -1344,6 +1370,8 @@ class Store:
                    "last_edited_by": actor.get("name", "")}
             _atomic_write(self._article_path(article_id), _dump(doc))
             self._changed(f"articles/art_{article_id}.json")
+            # 이 기사를 참조하는 모든 큐시트 행의 원고 사본을 맞추고 작은 변경(rev)도 밀어 준다.
+            self._sync_article_to_cuesheets(doc, actor.get("name", ""))
         return doc
 
     # ------------------------------------------------------------ 원고 수정 이력(Revision History)
@@ -1458,7 +1486,78 @@ class Store:
             _atomic_write(self._article_path(article_id), _dump(doc))
             self._changed(f"articles/art_{article_id}.json")
             self._save_revision(doc, actor, reason="restore")
+            self._sync_article_to_cuesheets(doc, actor.get("name", ""))
         return doc
+
+    def _sync_article_to_cuesheets(self, art: dict, actor_name: str = "") -> int:
+        """기사 원본이 바뀌면 그 article_id 를 참조하는 모든 큐시트 행의 원고 사본을 맞춘다.
+
+        · 제목·구분·기자·소요·클립ID·자막·엠바고·앵커·본문·판번호를 사본에 반영한다(원본과 사본 차이 방지).
+        · 바뀐 큐시트는 rev·updated_at 을 올려 프롬프터·다른 PC·클라우드 동기화가 변경을 감지하게 한다.
+        · 큐시트에서 손으로 켠 속보(breaking) 표시는 기사 속보값이 바뀌지 않은 한 유지한다.
+        반환값: 갱신한 큐시트 수.
+        """
+        aid = str(art.get("id") or "")
+        if not aid:
+            return 0
+        changed_cues = 0
+        try:
+            names = sorted(os.listdir(self.cuesheets_dir))
+        except FileNotFoundError:
+            return 0
+        for name in names:
+            if not (name.startswith("cue_") and name.endswith(".json")):
+                continue
+            path = os.path.join(self.cuesheets_dir, name)
+            doc = _read_json(path, None)
+            if not isinstance(doc, dict):
+                continue
+            touched = False
+            for it in doc.get("items") or []:
+                if str(it.get("article_id") or "") != aid:
+                    continue
+                try:
+                    dur = int(art.get("duration_sec") or 0)
+                except (TypeError, ValueError):
+                    dur = 0
+                nxt = {
+                    "title": str(art.get("title") or ""),
+                    "type": str(art.get("type") or ""),
+                    "author": str(art.get("author") or ""),
+                    "duration_sec": dur,
+                    "clip_id": str(art.get("clip_id") or ""),
+                    "subtitles": _clean_subtitles(art.get("subtitles")),
+                    "embargo_at": str(art.get("embargo_at") or ""),
+                    "anchor": str(art.get("anchor") or ""),
+                    "body": str(art.get("body") or ""),
+                    "article_rev": int(art.get("rev") or 0),
+                    "article_updated_at": str(art.get("updated_at") or ""),
+                }
+                for k, v in nxt.items():
+                    if it.get(k) != v:
+                        it[k] = v
+                        touched = True
+                art_br = bool(art.get("breaking"))
+                prev_src = it.get("article_breaking")
+                if prev_src is None or bool(it.get("breaking")) == bool(prev_src):
+                    if bool(it.get("breaking")) != art_br:
+                        it["breaking"] = art_br
+                        touched = True
+                if prev_src != art_br:
+                    it["article_breaking"] = art_br
+                    touched = True
+            if not touched:
+                continue
+            doc["updated_at"] = now_iso()
+            if actor_name:
+                doc["updated_by"] = actor_name
+            doc["rev"] = int(doc.get("rev", 1)) + 1
+            doc = self._normalize_cue(doc)
+            _atomic_write(path, _dump(doc))
+            self._changed(f"cuesheets/{name}")
+            self.export_after_change(doc.get("date"), doc.get("news_id"))
+            changed_cues += 1
+        return changed_cues
 
     def copy_article(self, article_id: str, actor: dict) -> dict:
         """아카이브의 옛 기사를 새 기사 초안으로 복사한다."""
@@ -1845,6 +1944,16 @@ class Store:
             it["embargo_at"] = str(it.get("embargo_at") or "")
             it["clip_id"] = str(it.get("clip_id") or "")
             it["note"] = str(it.get("note") or "")[:300]
+            # v2.0.2 UX — 원고 사본(앵커·본문)·원본 기사 판 번호(옛 큐시트에는 없으므로 빈 값 허용)
+            it["anchor"] = str(it.get("anchor") or "")[:20000]
+            it["body"] = str(it.get("body") or "")[:60000]
+            try:
+                it["article_rev"] = int(it.get("article_rev") or 0)
+            except (TypeError, ValueError):
+                it["article_rev"] = 0
+            it["article_updated_at"] = str(it.get("article_updated_at") or "")
+            if "article_breaking" not in it:
+                it["article_breaking"] = bool(it.get("breaking"))
             # v2.0.2 — 기본 틀 빈칸(placeholder) · 형식(fmt) · MIC ON/OFF
             it["placeholder"] = bool(it.get("placeholder")) and it["custom"]
             fmt = str(it.get("fmt") or "").strip()
@@ -1955,6 +2064,13 @@ class Store:
             "note": str(base.get("note", ""))[:300],
             "subtitles": _clean_subtitles(art.get("subtitles")),
             "embargo_at": str(art.get("embargo_at") or ""),
+            # v2.0.2 UX — 기사 원본의 최신 원고를 큐시트 행에도 함께 보관한다(원본 추적용 article_id 유지).
+            # 기사가 수정되면 _sync_article_to_cuesheets 가 이 사본들을 즉시 맞춘다.
+            "anchor": str(art.get("anchor") or ""),
+            "body": str(art.get("body") or ""),
+            "article_rev": int(art.get("rev") or 1),
+            "article_updated_at": str(art.get("updated_at") or ""),
+            "article_breaking": bool(art.get("breaking")),
             "fmt": fmt,
             "placeholder": False,
             **self._marks_from(base),
@@ -2449,23 +2565,57 @@ class Store:
 
     # ------------------------------------------------------------ 프롬프터/송출
     def cuesheet_script(self, date: str, news_id: str | None = None) -> dict:
+        """프롬프터·인쇄·뷰어·내보내기 공용 원고.
+
+        v2.0.2 UX — 큐시트 행에 보관한 사본이 아니라 **기사 원본(article_id)의 최신 원고**를 우선한다.
+        원본이 사라진 행은 이전 원고를 남기지 않고 빈 원고 + article_missing 표시로 내보낸다.
+        """
         cue = self.get_cuesheet(date, news_id, create=False)
         items = []
         offset = 0
         for it in cue["items"]:
-            art = self.find_article_or_none(it["article_id"]) or {}
+            art_id = str(it.get("article_id") or "")
+            art = self.find_article_or_none(art_id) if art_id else None
+            missing = bool(art_id) and art is None
+            is_custom = bool(it.get("custom")) or not art_id
+            # 소요 시간은 큐시트 행의 값(수동 조정 포함)을 그대로 쓴다 — 기사 수정 시 _sync_article_to_cuesheets 가 맞춘다
+            dur = it["duration_sec"]
+            if art:
+                typ = art.get("type") or it.get("type", "")
+                title = art.get("title") or it.get("title", "")
+                author = art.get("author") or it.get("author", "")
+                clip = art.get("clip_id") or it.get("clip_id", "")
+                subs = _clean_subtitles(art.get("subtitles"))
+                embargo = str(art.get("embargo_at") or "")
+                anchor = str(art.get("anchor") or "")
+                body = str(art.get("body") or "")
+                art_status = str(art.get("status") or "draft")
+                art_rev = int(art.get("rev") or 0)
+                art_upd = str(art.get("updated_at") or "")
+            else:
+                typ = it.get("type", "")
+                title = it.get("title", "")
+                author = it.get("author", "")
+                clip = it.get("clip_id", "")
+                subs = [] if (is_custom or missing) else (it.get("subtitles") or [])
+                embargo = "" if missing else str(it.get("embargo_at") or "")
+                anchor = ""
+                body = ""
+                art_status = ""
+                art_rev = 0
+                art_upd = ""
             items.append({
-                "order": it["order"], "item_id": it["id"], "article_id": it["article_id"],
-                "title": art.get("title") or it.get("title", ""),
-                "type": art.get("type") or it.get("type", ""),
-                "badge": "–" if it.get("custom") else badge_for_type(art.get("type") or it.get("type", "")),
-                "author": art.get("author") or it.get("author", ""),
-                "duration_sec": it["duration_sec"], "duration_text": mmss(it["duration_sec"]),
+                "order": it["order"], "item_id": it["id"], "article_id": art_id,
+                "title": title,
+                "type": typ,
+                "badge": "–" if is_custom else badge_for_type(typ),
+                "author": author,
+                "duration_sec": dur, "duration_text": mmss(dur),
                 "start_offset": offset, "start_text": mmss(offset), "status": it["status"],
                 "breaking": bool(it.get("breaking")),
-                "clip_id": art.get("clip_id") or it.get("clip_id", ""),
+                "clip_id": clip,
                 "note": it.get("note", ""),
-                "custom": bool(it.get("custom")),
+                "custom": is_custom,
                 "read": it.get("read", ""), "read_label": it.get("read_label", ""),
                 "read_short": it.get("read_short", ""),
                 "audio": it.get("audio", ""), "audio_text": it.get("audio_text", ""),
@@ -2478,11 +2628,15 @@ class Store:
                 "placeholder": bool(it.get("placeholder")),
                 "mic": it.get("mic", "off"), "mic_on": bool(it.get("mic_on")),
                 "mic_auto": it.get("mic_auto", "off"), "mic_manual": bool(it.get("mic_manual")),
-                "subtitles": it.get("subtitles") or [],
-                "embargo_at": it.get("embargo_at", ""),
-                "anchor": art.get("anchor", ""), "body": art.get("body", ""),
+                "subtitles": subs,
+                "embargo_at": embargo,
+                "anchor": anchor, "body": body,
+                "article_status": art_status,
+                "article_status_label": ARTICLE_STATUS.get(art_status, art_status) if art_status else "",
+                "article_missing": missing,
+                "article_rev": art_rev, "article_updated_at": art_upd,
             })
-            offset += it["duration_sec"]
+            offset += dur
         prog = self.get_program(cue.get("news_id") or "") or {}
         return {
             "date": cue["date"], "news_id": cue.get("news_id", ""), "news_name": cue.get("news_name", ""),
@@ -2507,6 +2661,7 @@ class Store:
             "float_count": cue.get("float_count", 0), "break_count": cue.get("break_count", 0),
             "back_timing": cue.get("back_timing") or compute_back_timing(cue, prog),
             "items": items, "updated_at": cue.get("updated_at"), "rev": cue.get("rev", 1),
+            "content_sig": cue_content_signature(items),
         }
 
     def broadcast_doc(self, date: str, news_id: str | None = None) -> dict:

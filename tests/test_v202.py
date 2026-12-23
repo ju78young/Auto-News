@@ -596,10 +596,12 @@ class UiV202FinalBrowserTest(unittest.TestCase):
             cls.call("/api/setup", "POST", {"password": "admin1234"})
             cls.adm = cls.call("/api/auth/login", "POST", {"mode": "admin", "password": "admin1234"})[1]["token"]
             # 기본 틀 + 첫 빈칸에 승인 기사 연결
-            cue = cls.call(f"/api/cuesheets/{DATE}/news1/skeleton", "POST", {}, cls.adm)[1]["cuesheet"]
+            # 브라우저는 오늘 날짜(todayStr)의 큐시트를 연다 — 고정 날짜를 쓰면 날이 바뀔 때 다른 큐시트를 보게 된다
+            cls.ui_date = time.strftime("%Y-%m-%d")
+            cue = cls.call(f"/api/cuesheets/{cls.ui_date}/news1/skeleton", "POST", {}, cls.adm)[1]["cuesheet"]
             slot = next(i for i in cue["items"] if i.get("placeholder"))
             arts = cls.call("/api/articles?status=approved", token=cls.adm)[1]["articles"]
-            cls.call(f"/api/cuesheets/{DATE}/news1/items/{slot['id']}/article", "POST", {"article_id": arts[0]["id"]}, cls.adm)
+            cls.call(f"/api/cuesheets/{cls.ui_date}/news1/items/{slot['id']}/article", "POST", {"article_id": arts[0]["id"]}, cls.adm)
             cls.pw = sync_playwright().start()
             try:
                 cls.browser = cls.pw.chromium.launch()
@@ -704,7 +706,7 @@ class UiV202FinalBrowserTest(unittest.TestCase):
             page.wait_for_selector("#icon-picker.hidden", state="attached", timeout=6000)
             page.wait_for_timeout(400)
             self.assertIn("여", row().locator(".anchor-chip").inner_text())
-            cue = self.call(f"/api/cuesheets/{DATE}/news1", token=self.adm)[1]["cuesheet"]
+            cue = self.call(f"/api/cuesheets/{self.ui_date}/news1", token=self.adm)[1]["cuesheet"]
             read_val = next(x for x in cue["items"] if x["id"] == item_id)["read"]
             self.assertTrue(read_val.startswith("female"), read_val)   # 기존 _vcr 접미사는 유지된다
 
@@ -730,7 +732,7 @@ class UiV202FinalBrowserTest(unittest.TestCase):
             page.click("#ip-apply")
             page.wait_for_selector("#icon-picker.hidden", state="attached", timeout=6000)
             page.wait_for_timeout(400)
-            cue = self.call(f"/api/cuesheets/{DATE}/news1", token=self.adm)[1]["cuesheet"]
+            cue = self.call(f"/api/cuesheets/{self.ui_date}/news1", token=self.adm)[1]["cuesheet"]
             it = next(x for x in cue["items"] if x["id"] == item_id)
             self.assertEqual(it["mic"], "on")
             self.assertIn("nat", it["icons"])
