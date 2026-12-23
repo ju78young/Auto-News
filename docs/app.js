@@ -1507,17 +1507,25 @@
   }
 
   /* ─────────────────────────── 큐시트(뉴스별) ─────────────────────────── */
+  let cueLoadSeq = 0;
   const loadCue = guard(async () => {
+    // 뉴스 탭·날짜를 빠르게 바꿀 때 늦게 끝난 이전 요청이 새 큐시트를 덮어쓰지 않도록 요청 번호를 매긴다
+    const seq = ++cueLoadSeq;
     const date = S.cueDate;
     const news = currentNews();
-    S.cueSummaries = await API.listCuesheets(date).catch(() => []);
+    const summaries = await API.listCuesheets(date).catch(() => []);
+    if (seq !== cueLoadSeq) return;
+    S.cueSummaries = summaries;
     let cue = null;
     try { cue = await API.getCuesheet(date, news); } catch (e) { cue = null; }
+    if (seq !== cueLoadSeq) return;
     // v2.0.2 — 빈 큐시트(0건)이고 데스크(편집 권한)이면 프로그램 기본 틀을 자동으로 채운다.
     // 이미 항목이 있는 큐시트(≥1건)는 절대 건드리지 않는다(서버도 409 로 막는다).
     if (isDesk() && (!cue || !(cue.items || []).length) && !(cue && cue.skeleton_seeded)) {
       try { cue = await API.applyCueSkeleton(date, news); } catch (e) { /* 권한·잠금 등은 조용히 빈 화면 유지 */ }
     }
+    if (seq !== cueLoadSeq) return;
+    if (date !== S.cueDate || news !== currentNews()) return;   // 그새 다른 탭·날짜로 바뀌었으면 버린다
     S.cue = cue || { date, news_id: news, news_name: newsName(news), title: '', status: 'draft',
                      locked: false, target_sec: 0, items: [], rev: 1 };
     const itemIds = (S.cue.items || []).map(i => i.id);
