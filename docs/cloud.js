@@ -288,7 +288,7 @@
         { id: 'news3', name: '뉴스라인', order: 3, active: true },
         { id: 'news4', name: '프라임뉴스', order: 4, active: true },
       ],
-      articles: [], cuesheets: [], notices: [], plans: [], locks: {},
+      articles: [], cuesheets: [], notices: [], plans: [], cg_requests: [], notifications: [], locks: {},
       branding: { logo_data: '', logo_name: '', updated_at: null, rev: 0 },
       settings: {
         channel_title: '뉴스 데스크', read_cps: 5, export_dir_set: false, auto_export: true,
@@ -322,6 +322,12 @@
   function planRow(p) {
     return {
       id: p.date, news_date: p.date, updated_at: p.updated_at || nowISO(), data: p,
+    };
+  }
+  function cgRow(c) {
+    return {
+      id: c.id, title: c.title || '', status: c.status || '요청', article_id: c.article_id || '',
+      updated_at: c.updated_at || nowISO(), data: c,
     };
   }
 
@@ -439,6 +445,24 @@
       return changed;
     }
 
+    function mergeCgRequests(rows) {
+      let changed = 0;
+      if (!Array.isArray(db.cg_requests)) db.cg_requests = [];
+      rows.forEach(row => {
+        const doc = (row.data && row.data.id) ? row.data : null;
+        if (!doc) return;
+        const key = 'g:' + doc.id;
+        const idx = db.cg_requests.findIndex(c => c.id === doc.id);
+        if (idx < 0) { db.cg_requests.push(doc); synced[key] = doc.updated_at || row.updated_at; changed++; }
+        else {
+          const l = ts(db.cg_requests[idx].updated_at), r = ts(row.updated_at);
+          if (l < r) { db.cg_requests[idx] = doc; synced[key] = doc.updated_at || row.updated_at; changed++; }
+          else if (l === r) synced[key] = doc.updated_at || row.updated_at;
+        }
+      });
+      return changed;
+    }
+
     function mergeMeta(rows) {
       let changed = 0;
       rows.forEach(row => {
@@ -525,6 +549,14 @@
           // nd_plans 표가 아직 없어도(구 스키마) 다른 데이터 동기화는 계속된다
           console.warn('[cloud] nd_plans:', e.message);
         }
+        try {
+          const gRows = await rest.selectAll('nd_cg_requests', full ? {} : deltaSince('cg'));
+          pulledAt.cg = nowISO();
+          changed += mergeCgRequests(gRows || []);
+        } catch (e) {
+          // nd_cg_requests 표가 아직 없어도(구 스키마) 다른 데이터 동기화는 계속된다
+          console.warn('[cloud] nd_cg_requests:', e.message);
+        }
         last.errors = [];
       } catch (e) {
         last.errors = [e.message || String(e)];
@@ -609,6 +641,20 @@
             pushed += pRows.length;
           } catch (e) {
             errors.push('기획 보드 올리기: ' + e.message);
+          }
+        }
+        const gRows = [];
+        (db.cg_requests || []).forEach(c => {
+          const key = 'g:' + c.id;
+          if (ts(c.updated_at || '') > ts(synced[key])) gRows.push(cgRow(c));
+        });
+        if (gRows.length) {
+          try {
+            await rest.upsert('nd_cg_requests', gRows);
+            gRows.forEach(r => { synced['g:' + r.id] = r.updated_at; });
+            pushed += gRows.length;
+          } catch (e) {
+            errors.push('CG 의뢰 올리기: ' + e.message);
           }
         }
 

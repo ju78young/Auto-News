@@ -96,6 +96,24 @@
     async getRevision(id, rid) { return (await this._json('/api/articles/' + id + '/revisions/' + rid, 'GET')).revision; },
     async restoreRevision(id, rid) { return (await this._json('/api/articles/' + id + '/revisions/' + rid + '/restore', 'POST', {})).article; },
 
+    /* v2.1 — 기사 사진 첨부 · CG실 작업 의뢰 · 인앱 알림(알림함) */
+    async uploadAttachment(data) { return (await this._json('/api/attachments', 'POST', data)).attachment; },
+    async deleteAttachment(id) { return this._json('/api/attachments/' + id, 'DELETE'); },
+    async listCgRequests(params) {
+      const q = new URLSearchParams();
+      Object.keys(params || {}).forEach(k => { if (params[k]) q.set(k, params[k]); });
+      const qs = q.toString();
+      return this._json('/api/cg-requests' + (qs ? '?' + qs : ''), 'GET');
+    },
+    async createCgRequest(data) { return (await this._json('/api/cg-requests', 'POST', data)).request; },
+    async getCgRequest(id) { return (await this._json('/api/cg-requests/' + id, 'GET')).request; },
+    async updateCgRequest(id, patch) { return (await this._json('/api/cg-requests/' + id, 'PATCH', patch)).request; },
+    async setCgStatus(id, status) { return (await this._json('/api/cg-requests/' + id + '/status', 'POST', { status })).request; },
+    async deleteCgRequest(id) { return this._json('/api/cg-requests/' + id, 'DELETE'); },
+    async listNotifications() { return this._json('/api/notifications', 'GET'); },
+    async readNotification(id) { return this._json('/api/notifications/' + id + '/read', 'POST', {}); },
+    async readAllNotifications() { return this._json('/api/notifications/read-all', 'POST', {}); },
+
     /* v2.0 — 표준 아이콘·역할·템플릿·수신함 */
     async icons() { return this._json('/api/icons', 'GET'); },
     async saveIcon(data) { return (await this._json('/api/icons', 'POST', data)).icon; },
@@ -447,7 +465,7 @@
         excerpt: String(a.body || a.anchor || '').trim().replace(/\n/g, ' ').slice(0, 140),
         anchor_excerpt: String(a.anchor || '').trim().replace(/\n/g, ' ').slice(0, 90),
         subtitle_count: (a.subtitles || []).length, embargo_at: a.embargo_at || '', plan_ref: a.plan_ref || '',
-        lock: lock || undefined,
+        attachment_count: (a.attachments || []).length, lock: lock || undefined,
       };
     }
     function dur(anchor, body, cps) {
@@ -475,14 +493,106 @@
         article_rev: Number(a.rev) || 0, article_updated_at: a.updated_at || '' };
     }
     function mustAdmin() { const d = db(); if (!d.session || d.session.role !== 'admin') throw new ApiError('데스크 권한이 필요합니다.', 403); }
+    function hasPermLocal(u, perm) { const ps = permsFor(u); return ps.includes('*') || ps.includes(perm); }
+    /* v2.1 — 사진 첨부(CG) · 알림 로컬 엔진(데모/클라우드) */
+    const CG_TYPES_L = ['자막', '그래픽', '도표', '인포그래픽', '사진 보정', '기타'];
+    const CG_STATUSES_L = ['요청', '제작중', '완료', '보류'];
+    const NOTIF_LABELS_L = { article_submitted: '기사 송고', article_approved: '기사 승인',
+      cg_completed: 'CG 작업 완료', cg_requested: 'CG 작업 신규 의뢰', cg_revision_requested: 'CG 수정 의뢰' };
+    const ATT_EXT_MIME_L = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif' };
+    const ATT_MIME_EXT_L = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' };
+    const ATT_MAX_LOCAL = 3 * 1024 * 1024;   // 브라우저(데모·클라우드)는 기사 JSON 에 base64 로 들어가므로 3MB
+    const ATT_MAX_COUNT = 20;
+    function nowNotif(prefix) { return prefix + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+    function pushNotif(d, item) { d.notifications = d.notifications || []; d.notifications.unshift(item); d.notifications = d.notifications.slice(0, 300); return item; }
+    function notifVisible(item, u) {
+      if (!u) return false;
+      if (u.role === 'admin' || u.role === 'desk') return true;
+      if (u.id && u.id === item.requester_id) return true;
+      if (u.name && (u.name === item.requester || (item.pd_names || []).includes(u.name) || (item.assignees || []).includes(u.name))) return true;
+      if ((item.audience || []).includes('cg') && hasPermLocal(u, 'cg.work')) return true;
+      return false;
+    }
+    function publicNotif(item, u) {
+      const key = (u && (u.id || u.name)) || '';
+      return { ...item, read: (item.read_by || []).includes(key), kind_label: NOTIF_LABELS_L[item.kind] || item.kind };
+    }
+    function cuePdName(d, date, newsId) {
+      if (!date) return '';
+      const c = (d.cuesheets || []).find(x => x.date === date && (!newsId || x.news_id === newsId))
+        || (d.cuesheets || []).find(x => x.date === date);
+      return (c && c.staff && String(c.staff.pd || '').trim()) || '';
+    }
+    function pdNamesForArticle(d, art) {
+      const names = [];
+      (d.cuesheets || []).forEach(c => {
+        if (!c.staff || !c.staff.pd) return;
+        const pd = String(c.staff.pd).trim();
+        const hit = art.id && (c.items || []).some(i => i.article_id === art.id);
+        if (hit && !names.includes(pd)) names.push(pd);
+      });
+      if (!names.length) {
+        (d.cuesheets || []).forEach(c => {
+          if (c.date === art.air_date && c.staff && c.staff.pd && !names.includes(c.staff.pd)) names.push(c.staff.pd);
+        });
+      }
+      return names.slice(0, 5);
+    }
+    function notifyArticle(d, kind, art, actor, word) {
+      const at = nowISO();
+      pushNotif(d, { id: nowNotif('ntf_'), kind, event: kind, kind_label: NOTIF_LABELS_L[kind],
+        title: art.title || '', article_id: art.id, article_title: art.title || '', cg_id: '', cg_title: '',
+        actor: actor.name || '', actor_id: actor.id || '', requester_id: art.author_id || '', requester: art.author || '',
+        pd_names: pdNamesForArticle(d, art), assignees: [], audience: ['pd', 'requester', 'desk'],
+        message: `${actor.name || ''} 님이 ${word}`, at, created_at: at, read_by: [], link: 'articles:' + art.id });
+    }
+    function notifyCg(d, cg, kind, actor, word) {
+      const at = nowISO();
+      const cgSide = kind === 'cg_requested' || kind === 'cg_revision_requested';
+      const assignees = cg.assignee ? [cg.assignee] : [];
+      const pd = String(cg.news_pd || '').trim() || cuePdName(d, cg.air_date, cg.news_id);
+      pushNotif(d, { id: nowNotif('ntf_'), kind, event: kind, kind_label: NOTIF_LABELS_L[kind],
+        title: cg.title || '', cg_id: cg.id, cg_title: cg.title || '', article_id: cg.article_id || '', article_title: cg.article_title || '',
+        actor: actor.name || '', actor_id: actor.id || '', requester_id: cg.requester_id || '', requester: cg.requester || '',
+        assignee: cg.assignee || '', assignees, pd_names: pd ? [pd] : [],
+        audience: cgSide ? ['cg'] : ['requester', 'pd', 'desk'],
+        completed_at: kind === 'cg_completed' ? (cg.completed_at || '') : '',
+        result_note: kind === 'cg_completed' ? (cg.result_note || '') : '', request_type: cg.type || '',
+        message: `${actor.name || ''} 님이 ${word}`, at, created_at: at, read_by: [], link: 'cg:' + cg.id });
+    }
+    function sniffImage(bytes) {
+      const b = (i) => bytes[i] & 0xff;
+      if (b(0) === 0xff && b(1) === 0xd8 && b(2) === 0xff) return 'image/jpeg';
+      if (b(0) === 0x89 && b(1) === 0x50 && b(2) === 0x4e && b(3) === 0x47) return 'image/png';
+      if (b(0) === 0x47 && b(1) === 0x49 && b(2) === 0x46 && b(3) === 0x38) return 'image/gif';
+      if (b(0) === 0x52 && b(1) === 0x49 && b(2) === 0x46 && b(3) === 0x46 && b(8) === 0x57 && b(9) === 0x45 && b(10) === 0x42 && b(11) === 0x50) return 'image/webp';
+      return '';
+    }
+    function cleanAttsLocal(d, raw, limit) {
+      if (!Array.isArray(raw)) return [];
+      const out = [];
+      raw.forEach(item => {
+        if (!item || typeof item !== 'object') return;
+        const id = String(item.id || '');
+        if (!/^att_[a-z0-9]{8,32}$/.test(id)) return;
+        if (out.some(x => x.id === id)) return;
+        const found = null;
+        const url = String(item.url || item.data_url || '');
+        if (!url) return;
+        out.push({ id, filename: String(item.filename || (found && found.filename) || 'photo').slice(0, 120),
+          mime: String(item.mime || (found && found.mime) || 'image/jpeg'), size: Number(item.size || (found && found.size) || 0),
+          caption: String(item.caption || '').slice(0, 300), created_at: item.created_at || nowISO(), url });
+      });
+      return out.slice(0, limit || ATT_MAX_COUNT);
+    }
 
     const ROLE_PERMS_LOCAL = {
       admin: ['*'],
-      desk: ['articles.view', 'article.create', 'article.edit_all', 'article.review', 'cues.view', 'prompter.open', 'viewer.open', 'cue.edit', 'cue.confirm', 'export', 'planning.view', 'planning.edit_all', 'inbox.view', 'inbox.add', 'notice.own', 'viewer'],
-      reporter: ['articles.view', 'article.create', 'cues.view', 'prompter.open', 'viewer.open', 'planning.view', 'planning.own', 'inbox.view', 'inbox.add', 'notice.own', 'viewer'],
-      editor: ['articles.view', 'cues.view', 'prompter.open', 'viewer.open', 'export', 'viewer'],
+      desk: ['articles.view', 'article.create', 'article.edit_all', 'article.review', 'cues.view', 'prompter.open', 'viewer.open', 'cue.edit', 'cue.confirm', 'export', 'planning.view', 'planning.edit_all', 'inbox.view', 'inbox.add', 'notice.own', 'viewer', 'cg.view', 'cg.create', 'cg.work', 'cg.manage'],
+      reporter: ['articles.view', 'article.create', 'cues.view', 'prompter.open', 'viewer.open', 'planning.view', 'planning.own', 'inbox.view', 'inbox.add', 'notice.own', 'viewer', 'cg.view', 'cg.create'],
+      editor: ['articles.view', 'cues.view', 'prompter.open', 'viewer.open', 'export', 'viewer', 'cg.view', 'cg.work'],
       anchor: ['cues.view', 'prompter.open', 'viewer.open', 'viewer'],
-      viewer: ['articles.view', 'cues.view', 'prompter.open', 'viewer.open'],
+      viewer: ['articles.view', 'cues.view', 'prompter.open', 'viewer.open', 'cg.view'],
     };
     function permsFor(u) {
       if (!u) return [];
@@ -620,6 +730,7 @@
           status: 'draft', review_note: '', created_at: nowISO(), updated_at: nowISO(), rev: 1,
           subtitles: cleanSubtitles(data.subtitles), embargo_at: cleanEmbargo(data.embargo_at || data.embargo),
           memo: data.memo || '', plan_ref: data.plan_ref || '',
+          attachments: cleanAttsLocal(d, data.attachments),
           duration_sec: data.duration_manual ? data.duration_sec : dur(data.anchor, data.body, d.settings.read_cps),
           badge: BADGE[data.type] || '–',
         };
@@ -635,6 +746,7 @@
         }
         Object.assign(a, data);
         a.subtitles = cleanSubtitles(a.subtitles);
+        a.attachments = cleanAttsLocal(d, a.attachments);
         a.embargo_at = cleanEmbargo(a.embargo_at || a.embargo);
         if (d.session.role !== 'admin' && ['approved', 'submitted', 'rejected'].includes(a.status)) { a.status = 'draft'; a.review_note = ''; }
         a.duration_sec = a.duration_manual ? a.duration_sec : dur(a.anchor, a.body, d.settings.read_cps);
@@ -670,6 +782,7 @@
         if (!a) throw new ApiError('기사를 찾을 수 없습니다.', 404);
         a.status = 'submitted'; a.updated_at = nowISO(); a.rev++;
         if (d.locks) delete d.locks[id];
+        notifyArticle(d, 'article_submitted', a, d.session, '기사를 송고했습니다');
         save(d); return a;
       },
       async reviewArticle(id, decision, note) {
@@ -679,7 +792,217 @@
         a.review_note = note || ''; a.reviewed_by = d.session.name; a.reviewed_at = nowISO();
         a.updated_at = nowISO(); a.rev++;
         if (d.locks) delete d.locks[id];
+        if (decision === 'approve') notifyArticle(d, 'article_approved', a, d.session, '기사를 승인했습니다');
         save(d); return a;
+      },
+
+      /* ── v2.1 사진 첨부(로컬 엔진) — 메타데이터 + data URL 을 기사 안에 보관 --------- */
+      async uploadAttachment(data) {
+        const d = db(); const me = d.session;
+        if (!me || !(hasPermLocal(me, 'article.create') || hasPermLocal(me, 'cg.manage') || hasPermLocal(me, 'cg.work'))) {
+          throw new ApiError('사진을 첨부할 권한이 없습니다.', 403);
+        }
+        const filename = String(data.filename || '');
+        if (/[\/\\]|\.\./.test(filename)) throw new ApiError('파일 이름에 경로를 넣을 수 없습니다.', 422);
+        const m = /\.([A-Za-z0-9]+)$/.exec(filename);
+        const ext = m ? m[1].toLowerCase() : '';
+        if (!ATT_EXT_MIME_L[ext]) throw new ApiError('JPG·PNG·WEBP·GIF 이미지만 첨부할 수 있습니다.', 422);
+        let b64 = String(data.data_base64 || '');
+        if (b64.startsWith('data:') && b64.includes(',')) b64 = b64.split(',')[1];
+        if (!b64) throw new ApiError('이미지 데이터가 비어 있습니다.', 422);
+        const size = Math.floor(b64.length * 3 / 4);
+        if (size > ATT_MAX_LOCAL) throw new ApiError('브라우저(데모·클라우드) 모드에서는 사진 한 장 3MB 이하만 첨부할 수 있습니다.', 422);
+        let mime = '';
+        try {
+          const head = atob(b64.slice(0, 32));
+          const bytes = []; for (let i = 0; i < head.length; i++) bytes.push(head.charCodeAt(i));
+          mime = sniffImage(bytes);
+        } catch (e) { mime = ''; }
+        if (!mime) throw new ApiError('JPG·PNG·WEBP·GIF 이미지 파일 내용만 첨부할 수 있습니다.', 422);
+        if (ATT_EXT_MIME_L[ext] !== mime) throw new ApiError('파일 확장자와 실제 이미지 형식이 다릅니다.', 422);
+        const declared = String(data.mime || '').toLowerCase();
+        if (declared && declared !== 'application/octet-stream' && declared !== mime) {
+          throw new ApiError('파일 형식(MIME)이 실제 이미지와 다릅니다.', 422);
+        }
+        const id = 'att_' + Array.from({ length: 16 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
+        const base = filename.replace(/\.[A-Za-z0-9]+$/, '') + '.' + ATT_MIME_EXT_L[mime];
+        return { id, filename: base, mime, size, caption: String(data.caption || '').slice(0, 300),
+                 created_at: nowISO(), url: 'data:' + mime + ';base64,' + b64 };
+      },
+      async deleteAttachment(id) {
+        const d = db(); const me = d.session;
+        let hit = false;
+        (d.articles || []).forEach(a => {
+          if ((a.attachments || []).some(x => x.id === id)) {
+            if (!hasPermLocal(me, 'article.edit_all') && a.author_id !== me.id) throw new ApiError('다른 기자의 첨부 사진은 삭제할 수 없습니다.', 403);
+            a.attachments = (a.attachments || []).filter(x => x.id !== id); a.updated_at = nowISO(); a.rev++; hit = true;
+          }
+        });
+        (d.cg_requests || []).forEach(cg => {
+          ['attachments', 'result_files'].forEach(k => {
+            if ((cg[k] || []).some(x => x.id === id)) {
+              if (!(hasPermLocal(me, 'cg.manage') || hasPermLocal(me, 'cg.work') || (k === 'attachments' && cg.requester_id === me.id))) {
+                throw new ApiError('이 CG 의뢰의 첨부 사진을 삭제할 권한이 없습니다.', 403);
+              }
+              cg[k] = (cg[k] || []).filter(x => x.id !== id); cg.updated_at = nowISO(); cg.rev++; hit = true;
+            }
+          });
+        });
+        if (hit) save(d);
+        return { ok: true, id };
+      },
+
+      /* ── v2.1 CG실 작업 의뢰(로컬 엔진) ---------------------------------- */
+      async listCgRequests(p = {}) {
+        const d = db(); const me = d.session;
+        if (!me || !hasPermLocal(me, 'cg.view')) throw new ApiError('CG 의뢰 보기 권한이 없습니다.', 403);
+        d.cg_requests = d.cg_requests || [];
+        const counts = { all: d.cg_requests.length, '요청': 0, '제작중': 0, '완료': 0, '보류': 0 };
+        d.cg_requests.forEach(r => { counts[r.status] = (counts[r.status] || 0) + 1; });
+        const q = String(p.q || '').trim().toLowerCase();
+        let list = d.cg_requests.slice();
+        if (p.status) list = list.filter(r => r.status === p.status);
+        if (p.air_date) list = list.filter(r => r.air_date === p.air_date);
+        if (p.article_id) list = list.filter(r => r.article_id === p.article_id);
+        if (q) {
+          const toks = q.split(/\s+/).filter(Boolean);
+          list = list.filter(r => {
+            const hay = [r.title, r.body, r.article_title, r.requester, r.assignee, r.news_name, r.type].join(' ').toLowerCase();
+            return toks.every(t => hay.includes(t));
+          });
+        }
+        list.sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || ''));
+        return { requests: list, counts };
+      },
+      async getCgRequest(id) {
+        const d = db(); const me = d.session;
+        if (!me || !hasPermLocal(me, 'cg.view')) throw new ApiError('CG 의뢰 보기 권한이 없습니다.', 403);
+        const r = (d.cg_requests || []).find(x => x.id === id);
+        if (!r) throw new ApiError('CG 의뢰를 찾을 수 없습니다.', 404);
+        return r;
+      },
+      async createCgRequest(data) {
+        const d = db(); const me = d.session;
+        if (!me || !hasPermLocal(me, 'cg.create')) throw new ApiError('CG 작업을 의뢰할 권한이 없습니다.', 403);
+        d.cg_requests = d.cg_requests || [];
+        const art = data.article_id ? d.articles.find(x => x.id === data.article_id) : null;
+        if (data.article_id && !art) throw new ApiError('기사를 찾을 수 없습니다.', 404);
+        const title = String(data.title || '').trim().slice(0, 200) || (art ? art.title : '');
+        if (!title) throw new ApiError('의뢰 제목을 입력해 주세요.', 422);
+        const type = CG_TYPES_L.includes(data.type) ? data.type : '기타';
+        const newsId = String(data.news_id || '');
+        const newsName = (d.programs.find(x => x.id === newsId) || {}).name || '';
+        const airDate = String(data.air_date || (art ? art.air_date : '') || '');
+        const at = nowISO();
+        const cg = {
+          id: nowNotif('cg_'), article_id: art ? art.id : '', article_title: art ? art.title : '',
+          title, type, body: String(data.body || '').trim().slice(0, 5000),
+          attachments: cleanAttsLocal(d, data.attachments, ATT_MAX_COUNT),
+          air_date: airDate, news_id: newsId, news_name: newsName,
+          deadline: String(data.deadline || '').replace('T', ' ').slice(0, 16),
+          requester: String(data.requester || me.name || '').slice(0, 40), requester_id: me.id,
+          assignee: String(data.assignee || '').trim().slice(0, 40),
+          news_pd: String(data.news_pd || '').trim().slice(0, 40) || cuePdName(d, airDate, newsId),
+          status: '요청', result_note: '', result_files: [], created_at: at, updated_at: at, rev: 1,
+          status_history: [{ status: '요청', at, by: me.name || '' }], completed_at: '', completed_by: '',
+        };
+        d.cg_requests.unshift(cg);
+        notifyCg(d, cg, 'cg_requested', me, 'CG 작업을 새로 의뢰했습니다');
+        save(d); return cg;
+      },
+      async updateCgRequest(id, patch) {
+        const d = db(); const me = d.session; patch = patch || {};
+        const cg = (d.cg_requests || []).find(x => x.id === id);
+        if (!cg) throw new ApiError('CG 의뢰를 찾을 수 없습니다.', 404);
+        const isManager = hasPermLocal(me, 'cg.manage'), isWorker = hasPermLocal(me, 'cg.work');
+        const isOwner = cg.requester_id === me.id || (!cg.requester_id && cg.requester === me.name);
+        if (!(isManager || isWorker || (isOwner && hasPermLocal(me, 'cg.create')))) throw new ApiError('이 CG 의뢰를 수정할 권한이 없습니다.', 403);
+        const oldStatus = cg.status;
+        const snapOf = (c) => JSON.stringify({ t: c.title, ty: c.type, b: c.body, d: c.deadline,
+          a: (isManager || isWorker) ? '' : c.assignee, ad: c.air_date, n: c.news_id, at: c.attachments });
+        const old = snapOf(cg);
+        if (isManager || (isOwner && hasPermLocal(me, 'cg.create'))) {
+          ['title', 'body', 'assignee', 'news_pd', 'requester'].forEach(k => { if (k in patch) cg[k] = String(patch[k] || '').trim(); });
+          if (patch.type && CG_TYPES_L.includes(patch.type)) cg.type = patch.type;
+          if ('article_id' in patch) { const a = d.articles.find(x => x.id === patch.article_id); cg.article_id = a ? a.id : ''; cg.article_title = a ? a.title : ''; }
+          if ('air_date' in patch) cg.air_date = String(patch.air_date || '');
+          if ('news_id' in patch) { cg.news_id = String(patch.news_id || ''); cg.news_name = (d.programs.find(x => x.id === cg.news_id) || {}).name || ''; }
+          if ('deadline' in patch) cg.deadline = String(patch.deadline || '').replace('T', ' ').slice(0, 16);
+          if ('attachments' in patch) cg.attachments = cleanAttsLocal(d, patch.attachments, ATT_MAX_COUNT);
+        }
+        let justCompleted = false;
+        if (isManager || isWorker) {
+          if ('result_note' in patch) cg.result_note = String(patch.result_note || '').trim().slice(0, 2000);
+          if ('result_files' in patch) cg.result_files = cleanAttsLocal(d, patch.result_files, ATT_MAX_COUNT);
+          if ('assignee' in patch) cg.assignee = String(patch.assignee || '').trim().slice(0, 40);
+          if (patch.status && CG_STATUSES_L.includes(patch.status) && patch.status !== cg.status) {
+            cg.status = patch.status; cg.status_history = cg.status_history || [];
+            cg.status_history.push({ status: patch.status, at: nowISO(), by: me.name || '' });
+            if (patch.status === '완료') { cg.completed_at = nowISO(); cg.completed_by = me.name || ''; justCompleted = true; }
+          }
+        }
+        const now = snapOf(cg);
+        const contentChanged = old !== now;
+        if (contentChanged && (oldStatus === '보류' || oldStatus === '완료') && !(isManager || isWorker)) {
+          cg.status = '요청'; cg.status_history = cg.status_history || [];
+          cg.status_history.push({ status: '요청', at: nowISO(), by: me.name || '' });
+        }
+        cg.updated_at = nowISO(); cg.rev = (cg.rev || 1) + 1;
+        if (contentChanged && cg.status !== '완료') notifyCg(d, cg, 'cg_revision_requested', me, 'CG 작업 내용을 수정해 다시 의뢰했습니다');
+        if (justCompleted) notifyCg(d, cg, 'cg_completed', me, 'CG 작업을 완료했습니다');
+        save(d); return cg;
+      },
+      async setCgStatus(id, status) {
+        const d = db(); const me = d.session;
+        if (!CG_STATUSES_L.includes(status)) throw new ApiError('상태가 올바르지 않습니다.', 422);
+        const cg = (d.cg_requests || []).find(x => x.id === id);
+        if (!cg) throw new ApiError('CG 의뢰를 찾을 수 없습니다.', 404);
+        const allowed = hasPermLocal(me, 'cg.manage') || hasPermLocal(me, 'cg.work')
+          || (status === '요청' && (cg.requester_id === me.id || cg.requester === me.name));
+        if (!allowed) throw new ApiError('CG 의뢰 상태를 바꿀 권한이 없습니다.', 403);
+        if (cg.status !== status) {
+          cg.status = status; cg.status_history = cg.status_history || [];
+          cg.status_history.push({ status, at: nowISO(), by: me.name || '' });
+          cg.updated_at = nowISO(); cg.rev = (cg.rev || 1) + 1;
+          if (status === '완료') {
+            cg.completed_at = nowISO(); cg.completed_by = me.name || '';
+            notifyCg(d, cg, 'cg_completed', me, 'CG 작업을 완료했습니다');
+          }
+          save(d);
+        }
+        return cg;
+      },
+      async deleteCgRequest(id) {
+        const d = db(); const me = d.session;
+        if (!hasPermLocal(me, 'cg.manage')) throw new ApiError('CG 의뢰 삭제는 데스크(관리자)만 할 수 있습니다.', 403);
+        d.cg_requests = (d.cg_requests || []).filter(x => x.id !== id); save(d); return { ok: true };
+      },
+
+      /* ── v2.1 인앱 알림(로컬 엔진) -------------------------------------- */
+      async listNotifications() {
+        const d = db(); const me = d.session;
+        const items = (d.notifications || []).filter(it => notifVisible(it, me))
+          .sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')))
+          .map(it => publicNotif(it, me));
+        return { notifications: items.slice(0, 100), unread: items.filter(x => !x.read).length };
+      },
+      async readNotification(id) {
+        const d = db(); const me = d.session; const key = me && (me.id || me.name);
+        const it = (d.notifications || []).find(x => x.id === id);
+        if (!it) throw new ApiError('알림을 찾을 수 없습니다.', 404);
+        if (!notifVisible(it, me)) throw new ApiError('이 알림을 볼 권한이 없습니다.', 403);
+        it.read_by = it.read_by || []; if (!it.read_by.includes(key)) it.read_by.push(key);
+        save(d);
+        const items = (d.notifications || []).filter(x => notifVisible(x, me)).map(x => publicNotif(x, me));
+        return { ok: true, notification: publicNotif(it, me), unread: items.filter(x => !x.read).length };
+      },
+      async readAllNotifications() {
+        const d = db(); const me = d.session; const key = me && (me.id || me.name);
+        (d.notifications || []).forEach(it => {
+          if (!notifVisible(it, me)) return;
+          it.read_by = it.read_by || []; if (!it.read_by.includes(key)) it.read_by.push(key);
+        });
+        save(d); return { ok: true, unread: 0 };
       },
 
       async listCuesheets(date) {
@@ -873,13 +1196,15 @@
                       finalized: script.finalized, sony_body: true,
                       total_duration_sec: script.total_duration_sec, generated_at: nowISO(), items: script.items };
         const text = renderExport(doc, fmt);
-        let name = `cuesheet_${date}_${news}.${fmt === 'maxnine' || fmt === 'sony' ? 'xml' : fmt}`;
+        let name = `cuesheet_${date}_${news}.${fmt === 'maxnine' || fmt === 'sony' ? 'xml' : (fmt === 'evcr' ? 'json' : fmt)}`;
         if (fmt === 'maxnine') {
           const d8 = String(date || '').replace(/-/g, '');
           const air = String(doc.air_time || '').replace(/\D/g, '').padEnd(4, '0').slice(0, 4);
           name = `${doc.news_name || '뉴스'}_${d8}_${air}_90.xml`;
         } else if (fmt === 'sony') {
           name = `${String(date || '').replace(/-/g, '')}_${doc.news_name || '뉴스'}_cuesheet.xml`;
+        } else if (fmt === 'evcr') {
+          name = `evcr_playlist_${String(date || '').replace(/-/g, '')}_${news}.json`;
         }
         downloadBlob(new Blob([text], { type: mimeFor(fmt) }), name, mimeFor(fmt));
       },
@@ -1180,7 +1505,7 @@
     localStorage.removeItem(TOKEN_KEY); localStorage.removeItem(USER_KEY);
   }
   function mmss(s) { s = Math.max(0, Math.floor(s || 0)); return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0'); }
-  function mimeFor(fmt) { return { json: 'application/json', csv: 'text/csv', xml: 'application/xml', sony: 'application/xml', txt: 'text/plain' }[fmt] || 'application/octet-stream'; }
+  function mimeFor(fmt) { return { json: 'application/json', csv: 'text/csv', xml: 'application/xml', sony: 'application/xml', txt: 'text/plain', evcr: 'application/json' }[fmt] || 'application/octet-stream'; }
   function downloadBlob(blob, filename) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -1191,6 +1516,19 @@
   function cdata(t) { return '<![CDATA[' + String(t || '').replace(/]]>/g, ']]]]><![CDATA[>') + ']]>'; }
   function renderExport(doc, fmt) {
     const rd = it => ({ male: '남자앵커', female: '여자앵커', both: '투샷', vcr: 'VCR' }[it.read] || '');
+    if (fmt === 'evcr') {
+      const key = t => String(t || '').replace(/[^0-9A-Za-z가-힣]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 80);
+      const items = (doc.items || []).map((it, i) => ({
+        order: Number(it.order) || i + 1, article_id: String(it.article_id || ''), title: String(it.title || ''),
+        clip_id: String(it.clip_id || ''), duration_sec: Number(it.duration_sec) || 0,
+        item_type: String(it.type || (it.article_id ? '' : '비기사')), status: String(it.status || '대기'),
+        title_match_key: key(it.title), start_sec: Number(it.start_offset) || 0, start_text: mmss(it.start_offset),
+        fmt: String(it.fmt || ''), custom: !it.article_id, float: !!it.float, break: !!it.break,
+      }));
+      return JSON.stringify({ format: 'evcr-playlist/1.0', kind: 'evcr_playlist', date: String(doc.date || ''),
+        news_id: String(doc.news_id || ''), news_name: String(doc.news_name || ''), title: String(doc.title || ''),
+        status: String(doc.status || 'draft'), generated_at: doc.generated_at || nowISO(), item_count: items.length, items }, null, 2) + '\n';
+    }
     if (fmt === 'json') return JSON.stringify({ format: 'newsdesk-cuesheet/1.0', ...doc }, null, 2) + '\n';
     if (fmt === 'csv') {
       const head = ['뉴스', '순번', '시작', '구분', '제목', '작성자', '길이(초)', '길이', '상태', '비고', '앵커멘트', '본문', '자막', '진행'];

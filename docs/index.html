@@ -57,6 +57,9 @@
   <symbol id="i-brief" viewBox="0 0 24 24"><path d="M4.4 7.4h15.2M4.4 12h15.2M4.4 16.6h9.6"/><path d="M17.4 15.4l1.6 1.6 3-3.2"/></symbol>
   <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.6v2.2M12 19.2v2.2M2.6 12h2.2M19.2 12h2.2M5.4 5.4l1.6 1.6M17 17l1.6 1.6M18.6 5.4 17 7M7 17l-1.6 1.6"/></symbol>
   <symbol id="i-moon" viewBox="0 0 24 24"><path d="M19.4 14.6A7.6 7.6 0 0 1 9.4 4.6a7.8 7.8 0 1 0 10 10Z"/></symbol>
+  <symbol id="i-cg" viewBox="0 0 24 24"><rect x="3" y="4.6" width="18" height="14.8" rx="2"/><path d="M7 9.6h10M7 13h6M16.4 15.6h1.2"/></symbol>
+  <symbol id="i-image" viewBox="0 0 24 24"><rect x="3.2" y="4.8" width="17.6" height="14.4" rx="2"/><circle cx="8.6" cy="10" r="1.6"/><path d="M4.4 17.4l4.8-4.6 3.6 3.4 2.6-2.4 4.2 3.8"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6.4 16.8V11a5.6 5.6 0 0 1 11.2 0v5.8l1.6 2H4.8l1.6-2Z"/><path d="M10 19.4a2.2 2.2 0 0 0 4 0"/></symbol>
 </svg>
 
 <!-- ───────────── 로그인 -->
@@ -130,6 +133,7 @@
         <button type="button" data-theme-set="dark" title="조정실용 고대비 다크 테마"><svg class="ic"><use href="#i-moon"/></svg><span>다크</span></button>
       </div>
       <span id="who" class="who"></span>
+      <button class="btn tiny ghost notif-btn" id="notif-btn" type="button" title="알림함" aria-haspopup="true"><svg class="ic"><use href="#i-bell"/></svg><span>알림</span><span id="notif-badge" class="notif-badge hidden">0</span></button>
       <button class="btn tiny ghost" id="logout" type="button"><svg class="ic"><use href="#i-close"/></svg>나가기</button>
     </div>
   </header>
@@ -137,6 +141,7 @@
   <nav class="mainnav" id="mainnav">
     <button type="button" data-view="articles" class="on"><svg class="ic"><use href="#i-articles"/></svg><span>기사</span></button>
     <button type="button" data-view="cuesheet"><svg class="ic"><use href="#i-cuesheet"/></svg><span>큐시트</span></button>
+    <button type="button" data-view="cgrequests" id="nav-cg"><svg class="ic"><use href="#i-cg"/></svg><span>CG 의뢰</span><span id="cg-dot" class="dot hidden"></span></button>
     <button type="button" data-view="planning"><svg class="ic"><use href="#i-plan"/></svg><span>기획</span></button>
     <button type="button" data-view="inbox"><svg class="ic"><use href="#i-doc"/></svg><span>수신함</span></button>
     <button type="button" data-view="notices"><svg class="ic"><use href="#i-notice"/></svg><span>공지</span><span id="notice-dot" class="dot hidden"></span></button>
@@ -267,6 +272,7 @@
               <div class="menu-lbl">내보내기</div>
               <button type="button" data-export="sony">소니 큐시트 XML 다운로드</button>
               <button type="button" data-export="maxnine">송출 XML (MaxNine) 다운로드</button>
+              <button type="button" data-export="evcr">E-VCR 재생목록 내보내기 (JSON)</button>
               <button type="button" data-export="json">JSON 다운로드</button>
               <button type="button" data-export="csv">CSV 다운로드</button>
               <button type="button" data-export="xml">XML 다운로드</button>
@@ -366,6 +372,26 @@
           </div>
         </aside>
       </div>
+    </section>
+
+    <!-- CG실 작업 의뢰 -->
+    <section id="view-cgrequests" class="view hidden">
+      <div class="toolbar wrap">
+        <h2 class="h2" style="margin:0">CG실 작업 의뢰</h2>
+        <div class="chips" id="cg-status-chips">
+          <button type="button" class="chipbtn on" data-cg-status="">전체 <b id="cg-count-all">0</b></button>
+          <button type="button" class="chipbtn" data-cg-status="요청">요청 <b id="cg-count-req">0</b></button>
+          <button type="button" class="chipbtn" data-cg-status="제작중">제작중 <b id="cg-count-work">0</b></button>
+          <button type="button" class="chipbtn" data-cg-status="완료">완료 <b id="cg-count-done">0</b></button>
+          <button type="button" class="chipbtn" data-cg-status="보류">보류 <b id="cg-count-hold">0</b></button>
+        </div>
+        <div class="search"><input id="cg-q" type="search" placeholder="의뢰 제목·내용·기사·담당자 검색"></div>
+        <input id="cg-air-date" type="date" aria-label="방송일 필터">
+        <button type="button" class="btn tiny" id="cg-refresh"><svg class="ic"><use href="#i-refresh"/></svg>새로고침</button>
+        <button type="button" class="btn tiny primary" id="cg-new"><svg class="ic"><use href="#i-plus"/></svg>CG 작업 의뢰</button>
+      </div>
+      <div id="cg-list" class="cg-list"></div>
+      <p id="cg-empty" class="empty hidden">조건에 맞는 CG 의뢰가 없습니다. 기사 작성 화면의 [CG 작업 의뢰]나 위 [＋ CG 작업 의뢰]로 보세요.</p>
     </section>
 
     <!-- 기획 · 이슈 보드 · 취재/차량 배차 -->
@@ -809,6 +835,7 @@
     <button type="button" class="btn tiny ghost" id="ed-close">‹ 닫기</button>
     <div class="sheet-title"><span id="ed-mode">새 기사</span><span id="ed-status" class="chip"></span></div>
     <div class="sheet-actions">
+      <button type="button" class="btn tiny soft" id="ed-cg-request" title="현재 기사로 CG실 작업 의뢰"><svg class="ic"><use href="#i-cg"/></svg>CG 작업 의뢰</button>
       <button type="button" class="btn tiny ghost js-ed-copy" id="ed-copy-top" title="제목·앵커·본문·자막·키워드를 텍스트로 복사">기사 복사</button>
       <button type="button" class="btn tiny ghost" id="ed-history-btn">원고 이력</button>
       <button type="button" class="btn tiny ghost" id="ed-delete">삭제</button>
@@ -849,6 +876,16 @@
       <label class="field wide"><span>자막 / 수퍼 (한 줄에 하나)</span>
         <textarea id="ed-subtitles" rows="3" placeholder="예: 부산시 시내버스 노선 개편&#10;다음 달 1일부터 적용"></textarea>
         <span class="hint tiny" id="ed-subcount">0줄 · 큐시트·인쇄·소니 XML의 sscount에 들어갑니다</span></label>
+      <div class="field wide ed-attach-field" id="ed-attach-field">
+        <span>현장 사진 · 자료 첨부 <i class="hint tiny" id="ed-att-count">0/20</i></span>
+        <div class="att-drop" id="ed-att-drop">
+          <input type="file" id="ed-att-input" accept="image/jpeg,image/png,image/webp,image/gif" multiple hidden>
+          <button type="button" class="btn tiny" id="ed-att-pick"><svg class="ic"><use href="#i-plus"/></svg>사진 선택</button>
+          <span class="hint tiny">JPG · PNG · WEBP · GIF · 한 장 15MB 이하 · 최대 20장 · 여기로 끌어다 놓아도 됩니다</span>
+          <span id="ed-att-state" class="hint tiny"></span>
+        </div>
+        <div class="att-grid" id="ed-att-grid"></div>
+      </div>
       <div class="ed-side">
         <div class="meter">
           <div class="meter-row"><span>예상 소요시간</span><strong id="ed-duration">00:00</strong></div>
@@ -876,6 +913,7 @@
       <div class="edpv-head">
         <div class="edpv-title-row">
           <span class="edpv-kicker">방송 원고 미리보기</span>
+          <span class="cg-badge hidden" id="ed-cg-badge"></span>
           <span class="edpv-saved" id="edpv-saved">저장됨</span>
         </div>
         <div class="pv-tools" role="group" aria-label="미리보기 글자 크기와 줄 간격">
@@ -902,6 +940,10 @@
         <div class="edpv-sec subs" id="edpv-subs-wrap">
           <div class="edpv-sec-h">자막 · 수퍼 <span id="edpv-subcount">0</span></div>
           <div class="edpv-subs" id="edpv-subs"></div>
+        </div>
+        <div class="edpv-sec atts" id="edpv-atts-wrap">
+          <div class="edpv-sec-h">첨부 사진 <span id="edpv-attcount">0</span></div>
+          <div class="edpv-atts" id="edpv-atts"></div>
         </div>
         <div class="edpv-clip" id="edpv-clip"></div>
         <div class="pv-kw edpv-kw" id="edpv-keywords"></div>
@@ -1003,6 +1045,65 @@
 </div>
 
 <div id="toast" class="toast"></div>
+
+<!-- v2.1 인앱 알림함 -->
+<div id="notif-panel" class="notif-panel hidden" role="dialog" aria-label="알림함">
+  <header class="notif-head">
+    <strong>알림함</strong><span id="notif-count" class="hint tiny"></span><span class="spacer"></span>
+    <button type="button" class="btn tiny ghost" id="notif-read-all">모두 읽음</button>
+    <button type="button" class="btn tiny ghost" id="notif-close">✕</button>
+  </header>
+  <div id="notif-list" class="notif-list"></div>
+</div>
+
+<!-- v2.1 CG실 작업 의뢰 작성/수정 -->
+<div id="cg-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="cg-modal-title">
+  <div class="modal-card cg-modal-card">
+    <header class="cgm-head">
+      <strong id="cg-modal-title">CG 작업 의뢰</strong>
+      <button type="button" class="btn tiny ghost" id="cgm-close">✕</button>
+    </header>
+    <div class="cgm-body">
+      <input type="hidden" id="cgm-id" value="">
+      <div class="row wrap">
+        <label class="field inline grow"><span>연결 기사</span><input id="cgm-article-title" readonly placeholder="(단독 의뢰)"></label>
+        <select id="cgm-article-pick" aria-label="연결 기사 선택"><option value="">— 연결 기사 선택 (선택) —</option></select>
+        <button type="button" class="btn tiny ghost" id="cgm-article-clear">연결 해제</button>
+      </div>
+      <div class="row wrap">
+        <label class="field inline grow"><span>의뢰 제목 *</span><input id="cgm-title" maxlength="200" placeholder="예: 시내버스 노선 개편 도표"></label>
+        <label class="field inline"><span>유형</span>
+          <select id="cgm-type"><option>자막</option><option>그래픽</option><option>도표</option><option>인포그래픽</option><option>사진 보정</option><option>기타</option></select></label>
+      </div>
+      <div class="row wrap">
+        <label class="field inline"><span>방송일</span><input id="cgm-air-date" type="date"></label>
+        <label class="field inline"><span>뉴스</span><select id="cgm-news"></select></label>
+        <label class="field inline"><span>마감 시각</span><input id="cgm-deadline" type="datetime-local"></label>
+        <label class="field inline"><span>요청자</span><input id="cgm-requester" readonly></label>
+        <label class="field inline"><span>담당자(CG)</span><input id="cgm-assignee" placeholder="예: CG실 · 김CG" maxlength="40"></label>
+      </div>
+      <label class="field"><span>요청 내용</span><textarea id="cgm-body" rows="6" placeholder="무엇을 만들어야 하는지 적어 주세요"></textarea></label>
+      <div class="cgm-att">
+        <span class="hint tiny">참고 첨부 (기사 첨부 사진 · 직접 추가) <b id="cgm-ref-count">0</b></span>
+        <div id="cgm-ref-list" class="att-grid compact"></div>
+        <input type="file" id="cgm-ref-input" accept="image/jpeg,image/png,image/webp,image/gif" multiple hidden>
+        <button type="button" class="btn tiny" id="cgm-ref-pick"><svg class="ic"><use href="#i-plus"/></svg>참고 사진 추가</button>
+      </div>
+    </div>
+    <footer class="cgm-foot">
+      <span id="cgm-msg" class="hint tiny"></span><span class="spacer"></span>
+      <button type="button" class="btn tiny ghost" id="cgm-cancel">취소</button>
+      <button type="button" class="btn tiny primary" id="cgm-save">의뢰 보내기</button>
+    </footer>
+  </div>
+</div>
+
+<!-- v2.1 첨부 사진 확대 -->
+<div id="att-viewer" class="att-viewer hidden" role="dialog" aria-label="첨부 사진 확대">
+  <button type="button" class="btn tiny ghost att-viewer-close" id="att-viewer-close">✕ 닫기</button>
+  <img id="att-viewer-img" alt="첨부 사진">
+  <div id="att-viewer-cap" class="att-viewer-cap"></div>
+</div>
 
 <!-- v2.0.2 기사 선택 팝업(빈 줄·행 클릭) -->
 <div id="article-picker" class="modal picker-modal hidden" role="dialog" aria-modal="true" aria-labelledby="ap-title">
