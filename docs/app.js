@@ -35,6 +35,8 @@
     iconItemId: null, iconDraft: new Set(), iconDraftFloat: false,
     iconCtx: 'all', iconPrevCtx: null, iconDraftMic: null, anchorVcr: false,
     apMode: null, apItemId: null, apQ: '', apStatus: '', apType: '', apList: [], apUsed: new Set(), apSeq: 0,
+    // v2.0.2 UX — 기사 작성 미리보기·저장 여부·기사 선택 상세 미리보기
+    edBaseline: '', apDetail: null,
   };
   const isDesk = () => {
     const role = (S.me || {}).role || '';
@@ -137,6 +139,88 @@
       if (!b) return;
       applyTheme(b.dataset.themeSet, true);
     });
+  }
+
+  /* ───────────── v2.0.2 UX — 긴 원고 읽기용 미리보기 글자 크기·줄 간격 ───────────── */
+  const PV_KEY = 'nd.pv.prefs';
+  let PV = { fs: 14, lh: 1.7 };
+  try {
+    const raw = JSON.parse(localStorage.getItem(PV_KEY) || 'null');
+    if (raw) {
+      PV.fs = Math.max(11, Math.min(28, Number(raw.fs) || 14));
+      PV.lh = Math.max(1.2, Math.min(2.8, Number(raw.lh) || 1.7));
+    }
+  } catch (e) { /* 기본값 */ }
+  function pvClamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+  function applyPreviewPrefs(save) {
+    document.documentElement.style.setProperty('--pv-fs', PV.fs + 'px');
+    document.documentElement.style.setProperty('--pv-lh', String(PV.lh));
+    $$('[data-pv-val]').forEach(el => { el.textContent = PV.fs + 'px · ' + PV.lh.toFixed(1); });
+    if (save) { try { localStorage.setItem(PV_KEY, JSON.stringify(PV)); } catch (e) {} }
+  }
+  function bindPreviewTools() {
+    applyPreviewPrefs(false);
+    document.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-pv-act]');
+      if (!b) return;
+      const act = b.dataset.pvAct;
+      if (act === 'font-inc') PV.fs = pvClamp(PV.fs + 1, 11, 28);
+      else if (act === 'font-dec') PV.fs = pvClamp(PV.fs - 1, 11, 28);
+      else if (act === 'lh-inc') PV.lh = Math.round(pvClamp(PV.lh + 0.1, 1.2, 2.8) * 10) / 10;
+      else if (act === 'lh-dec') PV.lh = Math.round(pvClamp(PV.lh - 0.1, 1.2, 2.8) * 10) / 10;
+      applyPreviewPrefs(true);
+    });
+  }
+
+  /* 기사 복사 — 제목·구분·기자·앵커 멘트·본문·자막·키워드를 한 번에 텍스트로 */
+  function copyTextToClipboard(text) {
+    window.__NDLastCopied = text;
+    const fallback = () => {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed'; ta.style.left = '-9999px'; ta.style.top = '0';
+        document.body.appendChild(ta); ta.focus(); ta.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        return ok;
+      } catch (e) { return false; }
+    };
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        return navigator.clipboard.writeText(text).then(() => true).catch(() => fallback());
+      }
+    } catch (e) { /* fallback */ }
+    return Promise.resolve(fallback());
+  }
+  function articleCopyText(src) {
+    const s = src || {};
+    const out = [];
+    out.push('[제목] ' + (s.title || ''));
+    const meta = [];
+    if (s.type) meta.push('구분 ' + s.type);
+    if (s.air_date) meta.push('방송일 ' + s.air_date);
+    if (s.author) meta.push('기자 ' + s.author);
+    if (s.breaking) meta.push('속보');
+    if (s.embargo_at) meta.push('엠바고 ' + embargoText(s.embargo_at));
+    if (s.clip_id) meta.push('클립 ' + s.clip_id);
+    if (meta.length) out.push('[' + meta.join(' · ') + ']');
+    out.push('');
+    out.push('[앵커 멘트]');
+    out.push(String(s.anchor || '').trim() ? String(s.anchor) : '(없음)');
+    out.push('');
+    out.push('[리포트 본문]');
+    out.push(String(s.body || '').trim() ? String(s.body) : '(없음)');
+    const subs = Array.isArray(s.subtitles) ? s.subtitles
+      : String(s.subtitles || '').split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+    if (subs.length) {
+      out.push('');
+      out.push('[자막·수퍼]');
+      subs.forEach((x, i) => out.push((i + 1) + '. ' + x));
+    }
+    const keys = Array.isArray(s.keywords) ? s.keywords : splitList(s.keywords);
+    if (keys.length) { out.push(''); out.push('[키워드] ' + keys.join(', ')); }
+    return out.join('\n');
   }
 
   /* ─────────────────────────── 시작 ─────────────────────────── */
@@ -627,29 +711,62 @@
   async function selectArticlePreview(id) {
     S.selArticleId = id;
     $$('#article-list .acard').forEach(c => c.classList.toggle('sel', c.dataset.id === id));
-    let art = S.artCache[id];
-    if (!art) {
-      try { art = await API.getArticle(id); S.artCache[id] = art; } catch (e) { return; }
-    }
+    let art = null;
+    try { art = await API.getArticle(id); S.artCache[id] = art; } catch (e) { return; }
+    if (S.selArticleId !== id) return;
     renderArticleSide(art);
     loadArticleHistory(id);
+  }
+
+  function pvSubtitlesHtml(subs, emptyText) {
+    const list = Array.isArray(subs) ? subs : [];
+    if (!list.length) return `<p class="hint tiny">${emptyText || '입력된 자막·수퍼가 없습니다.'}</p>`;
+    return `<div class="pv-subs">${list.map((x, i) => `<div class="pv-sub"><span>${i + 1}</span>${esc(x)}</div>`).join('')}</div>`;
   }
 
   function renderArticleSide(art) {
     const box = $('#art-preview-body');
     if (!box) return;
-    const html = (art.anchor ? '<p><b>앵커</b> ' + esc(art.anchor) + '</p>' : '')
-      + (art.body ? '<p>' + esc(art.body.slice(0, 1200)) + '</p>' : '<p class="hint tiny">본문이 없습니다.</p>');
+    const st = art.status || 'draft';
+    const anchor = String(art.anchor || '');
+    const body = String(art.body || '');
+    const clip = art.clip_id || '';
+    const subs = Array.isArray(art.subtitles) ? art.subtitles : [];
+    const keys = Array.isArray(art.keywords) ? art.keywords : [];
     box.innerHTML = `
       <div class="pv-title">${esc(art.title)}</div>
-      <div class="pv-meta"><span class="badge ${esc(ART_BADGE(art.type))}">${esc(ART_BADGE(art.type))}</span><span>${esc(art.author || '')}</span><span>${esc(art.type || '')}</span><span>${esc(mmss(art.duration_sec || 0))}</span><span>${esc(art.air_date || '')}</span>${art.embargo_at ? `<span class="chip embargo">엠바고 ${esc(embargoText(art.embargo_at))}</span>` : ''}</div>
-      <div class="pv-body">${html}</div>
-      ${art.clip_id ? `<div class="clip"><span class="muted">CLIP ID</span><b>${esc(art.clip_id)}</b></div>` : ''}
-      <div class="row" style="margin-top:4px"><button type="button" class="btn tiny primary" id="art-side-edit">편집 열기</button><button type="button" class="btn tiny ghost" id="art-side-copy">복사해 새 기사</button></div>
+      <div class="pv-meta">
+        <span class="badge ${esc(ART_BADGE(art.type))}">${esc(art.type || '기사')}</span>
+        <span>${esc(art.author || '')}</span>
+        <span>${esc(art.air_date || '')}</span>
+        <span>${esc(mmss(art.duration_sec || 0))}</span>
+        <span class="chip ${esc(st)}">${esc(art.status_label || STATUS_LABEL[st] || st)}</span>
+        ${art.breaking ? '<span class="chip breaking">속보</span>' : ''}
+        ${art.embargo_at ? `<span class="chip embargo">엠바고 ${esc(embargoText(art.embargo_at))}</span>` : ''}
+      </div>
+      <div class="pv-sec">
+        <div class="pv-sec-h">앵커 멘트</div>
+        <div class="pv-body pv-script${anchor.trim() ? '' : ' empty'}" id="art-side-anchor">${anchor.trim() ? esc(anchor) : '앵커 멘트가 없습니다.'}</div>
+      </div>
+      <div class="pv-sec">
+        <div class="pv-sec-h">리포트 본문 <span class="pv-sec-n">${body.replace(/\s/g, '').length.toLocaleString()}자</span></div>
+        <div class="pv-body pv-script${body.trim() ? '' : ' empty'}" id="art-side-body">${body.trim() ? esc(body) : '본문이 없습니다.'}</div>
+      </div>
+      <div class="pv-sec">
+        <div class="pv-sec-h">자막 · 수퍼 <span class="pv-sec-n">${subs.length}</span></div>
+        ${pvSubtitlesHtml(subs)}
+      </div>
+      ${clip ? `<div class="clip"><span class="muted">CLIP ID</span><b>${esc(clip)}</b></div>` : ''}
+      ${keys.length ? `<div class="pv-kw"><span class="muted">키워드</span>${keys.map(k => `<span class="hook-pill">#${esc(k)}</span>`).join('')}</div>` : ''}
+      <div class="row wrap" style="margin-top:4px">
+        <button type="button" class="btn tiny primary" id="art-side-edit">편집 열기</button>
+        <button type="button" class="btn tiny" id="art-side-copytext">기사 복사</button>
+        <button type="button" class="btn tiny ghost" id="art-side-copy">복사해 새 기사</button>
+      </div>
       <div class="hooks-body" style="margin-top:6px">
         <div class="row wrap">
           <span class="hook-pill on">TV 원고</span>
-          <span class="hook-pill ${(art.subtitles || []).length ? 'on' : ''}">자막 ${(art.subtitles || []).length}</span>
+          <span class="hook-pill ${subs.length ? 'on' : ''}">자막 ${subs.length}</span>
           <span class="hook-pill ${(art.outputs && art.outputs.shorts && (art.outputs.shorts.hook || (art.outputs.shorts.summary_3lines || []).length)) ? 'on' : ''}">쇼츠</span>
           <span class="hook-pill ${(art.outputs && art.outputs.web && art.outputs.web.summary) ? 'on' : ''}">홈페이지</span>
           <span class="hook-pill ${(art.outputs && art.outputs.sns && art.outputs.sns.text) ? 'on' : ''}">SNS</span>
@@ -660,16 +777,21 @@
     const hk = $('#art-hooks-body');
     if (hk) hk.innerHTML = `<div class="row wrap">
         <span class="hook-pill on">TV 원고</span>
-        <span class="hook-pill ${(art.subtitles || []).length ? 'on' : ''}">자막/수퍼 ${(art.subtitles || []).length}</span>
+        <span class="hook-pill ${subs.length ? 'on' : ''}">자막/수퍼 ${subs.length}</span>
         <span class="hook-pill ${(art.outputs && art.outputs.shorts && (art.outputs.shorts.hook || (art.outputs.shorts.summary_3lines || []).length)) ? 'on' : ''}">유튜브 쇼츠</span>
         <span class="hook-pill ${(art.outputs && art.outputs.web && art.outputs.web.summary) ? 'on' : ''}">홈페이지</span>
         <span class="hook-pill ${(art.outputs && art.outputs.sns && art.outputs.sns.text) ? 'on' : ''}">SNS</span>
       </div>
-      <div class="his"><div class="hrow"><span>LiveCG Studio JSON 훅</span><span class="hook-pill ${lcOn ? 'on' : ''}">${lcOn ? '활성' : '준비(비활성)'}</span></div>
+      <div class="his"><div class="hrow"><span>LiveCG Studio JSON 훅</span><span class="hook-pill ${lcOn ? 'on' : 'neutral'}">${lcOn ? '활성' : '준비(비활성)'}</span></div>
       <div class="hrow"><span>Shortmaker 쇼츠 훅</span><span class="hook-pill on">/api/hooks/shorts</span></div></div>`;
     $('#art-preview-no').textContent = art.type || '기사';
     const editBtn = $('#art-side-edit');
     if (editBtn) editBtn.addEventListener('click', () => openEditor(art.id));
+    const copyTextBtn = $('#art-side-copytext');
+    if (copyTextBtn) copyTextBtn.addEventListener('click', guard(async () => {
+      const ok = await copyTextToClipboard(articleCopyText(art));
+      toast(ok ? '기사를 복사했습니다.' : '클립보드에 복사하지 못했습니다.');
+    }));
     const copyBtn = $('#art-side-copy');
     if (copyBtn) copyBtn.addEventListener('click', guard(async () => {
       const created = await API.copyArticle(art.id);
@@ -706,8 +828,8 @@
     delete S.artCache[articleId]; delete S.revCache[articleId];
     await loadArticles();
     await selectArticlePreview(articleId);
-    if (S.editing && S.editing.id === articleId) { S.editing = art; fillEditorFields(art); }
-    if (S.view === 'cuesheet') await loadCue();
+    if (S.editing && S.editing.id === articleId) { S.editing = art; fillEditorFields(art); renderEditorStatus(); }
+    if (S.view === 'cuesheet') { await loadCue(); renderCueSide(S.cue); }
     toast('원고를 되돌렸습니다.');
   }
 
@@ -939,6 +1061,7 @@
     $('#ed-title').value = a.title || '';
     $('#ed-type').value = TYPE_OPTIONS.includes(a.type) ? a.type : '기타';
     $('#ed-date').value = a.air_date || todayStr();
+    if ($('#ed-author')) $('#ed-author').value = a.author || (S.me || {}).name || '';
     $('#ed-clip').value = a.clip_id || '';
     $('#ed-keywords').value = (a.keywords || []).join(', ');
     $('#ed-subtitles').value = (a.subtitles || []).join('\n');
@@ -965,6 +1088,82 @@
     $('#ed-submit').classList.toggle('hidden', !owner || a.status === 'approved');
     $('#ed-delete').classList.toggle('hidden', !(owner || isDesk()) || S.edNew);
     $('#ed-meta').textContent = S.edNew ? '' : `작성자 ${a.author} · 최종수정 ${hhmm(a.updated_at)} · rev ${a.rev}`;
+    resetEditorBaseline();
+    renderEditorPreview();
+  }
+
+  /* v2.0.2 UX — 저장 여부 추적 · 방송 원고 실시간 미리보기 */
+  function editorSnapshot() { return JSON.stringify(editorData()); }
+  function isEditorDirty() { return !!S.editing && editorSnapshot() !== S.edBaseline; }
+  function resetEditorBaseline() { S.edBaseline = S.editing ? editorSnapshot() : ''; updateSavedIndicators(); }
+  function updateSavedIndicators() {
+    const el = $('#edpv-saved');
+    if (!el) return;
+    const dirty = isEditorDirty();
+    el.classList.remove('dirty', 'ok', 'new');
+    if (dirty) { el.textContent = '저장 안 됨 · 변경 있음'; el.classList.add('dirty'); }
+    else if (S.edNew) { el.textContent = '새 기사 · 아직 저장 전'; el.classList.add('new'); }
+    else { el.textContent = '저장됨'; el.classList.add('ok'); }
+  }
+  function editorPreviewStats() {
+    const anchor = $('#ed-anchor').value || '';
+    const body = $('#ed-body').value || '';
+    const cps = Number((S.status && S.status.settings && S.status.settings.read_cps) || 5);
+    const combined = anchor + body;
+    const chars = combined.replace(/\s/g, '').length;
+    const charsSpace = combined.replace(/\r/g, '').length;
+    const sec = $('#ed-manual').checked
+      ? Number($('#ed-duration-input').value || 0)
+      : (chars ? Math.max(1, Math.ceil(chars / cps)) : 0);
+    return { anchor, body, chars, charsSpace, sec, cps };
+  }
+  function renderEditorPreview() {
+    if (!S.editing) return;
+    const t = $('#ed-title').value.trim();
+    const type = $('#ed-type').value || '기타';
+    const dateV = $('#ed-date').value || '';
+    const author = ($('#ed-author') && $('#ed-author').value) || '';
+    const clip = $('#ed-clip').value.trim();
+    const keys = splitList($('#ed-keywords').value);
+    const breaking = $('#ed-breaking').checked;
+    const embargo = $('#ed-embargo').value || '';
+    const subs = ($('#ed-subtitles').value || '').split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+    const st = (S.editing.status || 'draft');
+    const { anchor, body, chars, charsSpace, sec } = editorPreviewStats();
+
+    const tEl = $('#edpv-title'); if (tEl) tEl.textContent = t || '제목 없음';
+    const mEl = $('#edpv-meta');
+    if (mEl) {
+      mEl.innerHTML = `<span class="badge ${esc(ART_BADGE(type))}">${esc(type)}</span>`
+        + (dateV ? `<span>${esc(dateV)}</span>` : '')
+        + (author ? `<span>기자 ${esc(author)}</span>` : '')
+        + `<span class="chip ${esc(st)}">${esc(STATUS_LABEL[st] || st)}</span>`
+        + (breaking ? '<span class="chip breaking">속보</span>' : '')
+        + (embargo ? `<span class="chip embargo">엠바고 ${esc(embargoText(embargo))}</span>` : '');
+    }
+    const aEl = $('#edpv-anchor');
+    if (aEl) { aEl.textContent = anchor.trim() ? anchor : '앵커 멘트를 입력하면 여기에 그대로 보입니다.'; aEl.classList.toggle('empty', !anchor.trim()); }
+    const bEl = $('#edpv-body');
+    if (bEl) { bEl.textContent = body.trim() ? body : '리포트 본문을 입력하면 여기에 그대로 보입니다.'; bEl.classList.toggle('empty', !body.trim()); }
+    const sEl = $('#edpv-subs');
+    if (sEl) sEl.innerHTML = subs.length
+      ? subs.map((x, i) => `<div class="pv-sub"><span>${i + 1}</span>${esc(x)}</div>`).join('')
+      : '<span class="hint tiny">입력된 자막·수퍼가 없습니다.</span>';
+    const scEl = $('#edpv-subcount'); if (scEl) scEl.textContent = subs.length;
+    const cEl = $('#edpv-clip');
+    if (cEl) cEl.innerHTML = clip
+      ? `<span class="muted">CLIP ID</span><b>${esc(clip)}</b>`
+      : '<span class="muted">CLIP ID</span><span class="hint tiny">없음</span>';
+    const kEl = $('#edpv-keywords');
+    if (kEl) kEl.innerHTML = keys.length ? keys.map(k => `<span class="hook-pill">#${esc(k)}</span>`).join('') : '';
+    const ch = $('#edpv-chars'); if (ch) ch.textContent = '공백 제외 ' + chars.toLocaleString() + '자';
+    const cs = $('#edpv-chars-space'); if (cs) cs.textContent = '공백 포함 ' + charsSpace.toLocaleString() + '자';
+    const tm = $('#edpv-time'); if (tm) tm.textContent = '예상 ' + mmss(sec);
+    updateSavedIndicators();
+  }
+  function editorChanged() {
+    updateDuration();
+    renderEditorPreview();
   }
 
   function switchEdTab(tab) {
@@ -1054,11 +1253,20 @@
     stopLockTimer();
     $('#editor').classList.add('hidden');
     document.body.style.overflow = '';
-    S.editing = null; S.edLock = null;
+    S.editing = null; S.edLock = null; S.edBaseline = '';
     if (id && mine && API.unlockArticle) {
       API.unlockArticle(id).catch(() => {});
     }
     if (S.view === 'articles' && S.articlesLoaded) loadArticles();
+  }
+  /* 저장하지 않은 변경이 있으면 닫기 전에 묻는다 */
+  async function requestCloseEditor() {
+    if (!S.editing) return;
+    if (isEditorDirty()) {
+      const ok = await confirmBox('저장하지 않은 변경사항이 있습니다.\n저장하지 않고 닫을까요?', '닫기');
+      if (!ok) return;
+    }
+    closeEditor();
   }
 
   function renderEditorStatus() {
@@ -1076,6 +1284,7 @@
     const canReview = isDesk() && !S.edNew && st === 'submitted';
     $('#ed-review-actions').classList.toggle('hidden', !canReview);
     renderFlow(st);
+    if ($('#edpv-meta')) renderEditorPreview();
   }
 
   function editorData() {
@@ -1119,13 +1328,19 @@
     const d = editorData();
     if (!d.title) return toast('제목을 입력하세요.');
     if (d.duration_manual && !(d.duration_sec > 0)) return toast('소요시간을 입력하세요.');
+    if (thenSubmit) {
+      const ok = await confirmBox('송고하면 데스크 승인 대기로 넘어갑니다.\n저장하고 송고할까요?', '송고');
+      if (!ok) return;
+    }
     let saved;
     if (S.edNew) {
       saved = await API.createArticle(d);
     } else {
       saved = await API.updateArticle(S.editing.id, d, S.editing.rev);
     }
+    delete S.artCache[saved.id]; delete S.revCache[saved.id];
     S.editing = saved; S.edNew = false;
+    resetEditorBaseline();
     if (thenSubmit) {
       if (saved.status !== 'approved') saved = await API.submitArticle(saved.id);
       toast('데스킹 요청을 보냈습니다. 데스크가 확인합니다.');
@@ -1135,19 +1350,25 @@
     stopLockTimer();
     closeEditor();
     await loadArticles();
-    if (S.view === 'cuesheet') await loadCue();
+    if (S.view === 'cuesheet') {
+      await loadCue();
+      renderCueSide(S.cue);
+    }
   });
 
   const deleteEditor = guard(async () => {
     if (!S.editing || S.edNew) return;
     const ok = await confirmBox('이 기사를 삭제할까요?\n삭제하면 되돌릴 수 없습니다.', '삭제');
     if (!ok) return;
-    await API.deleteArticle(S.editing.id);
+    const delId = S.editing.id;
+    await API.deleteArticle(delId);
+    delete S.artCache[delId]; delete S.revCache[delId];
     toast('삭제했습니다.');
     stopLockTimer();
+    S.edBaseline = editorSnapshot();   // 삭제는 의도한 일 — 닫기 경고 없이
     closeEditor();
     await loadArticles();
-    if (S.view === 'cuesheet') await loadCue();
+    if (S.view === 'cuesheet') { await loadCue(); renderCueSide(S.cue); }
   });
 
   const reviewEditor = guard(async (decision) => {
@@ -1156,17 +1377,36 @@
     if (decision === 'reject' && !note) return toast('반려 사유를 적어 주세요.');
     const saved = await API.reviewArticle(S.editing.id, decision, note);
     S.editing = saved;
+    delete S.artCache[saved.id]; delete S.revCache[saved.id];
     renderEditorStatus();
+    renderEditorPreview();
     toast(decision === 'approve' ? '승인 완료로 바꿨습니다.' : '반려했습니다.');
     await loadArticles();
+    if (S.view === 'cuesheet') { await loadCue(); renderCueSide(S.cue); }
   });
 
   function bindEditor() {
-    $('#ed-close').addEventListener('click', closeEditor);
+    $('#ed-close').addEventListener('click', requestCloseEditor);
     $('#ed-save').addEventListener('click', () => saveEditor(false));
     $('#ed-submit').addEventListener('click', () => saveEditor(true));
     $('#ed-delete').addEventListener('click', deleteEditor);
-    ['#ed-anchor', '#ed-body', '#ed-subtitles'].forEach(sel => $(sel).addEventListener('input', updateDuration));
+    ['#ed-title', '#ed-type', '#ed-date', '#ed-clip', '#ed-keywords', '#ed-anchor', '#ed-body',
+     '#ed-subtitles', '#ed-embargo', '#ed-breaking'].forEach(sel => {
+      const el = $(sel);
+      if (!el) return;
+      el.addEventListener('input', editorChanged);
+      el.addEventListener('change', editorChanged);
+    });
+    document.addEventListener('click', guard(async (e) => {
+      const b = e.target.closest('.js-ed-copy');
+      if (!b || !S.editing) return;
+      const d = editorData();
+      const ok = await copyTextToClipboard(articleCopyText(d));
+      toast(ok ? '기사 내용을 복사했습니다.' : '클립보드에 복사하지 못했습니다.');
+    }));
+    window.addEventListener('beforeunload', (e) => {
+      if (S.editing && isEditorDirty()) { e.preventDefault(); e.returnValue = ''; }
+    });
     const edTabs = $('#ed-tabs');
     if (edTabs) edTabs.addEventListener('click', (e) => {
       const b = e.target.closest('button[data-etab]');
@@ -1182,9 +1422,9 @@
     });
     $('#ed-manual').addEventListener('change', (e) => {
       $('#ed-duration-input').disabled = !e.target.checked;
-      updateDuration();
+      editorChanged();
     });
-    $('#ed-duration-input').addEventListener('input', updateDuration);
+    $('#ed-duration-input').addEventListener('input', editorChanged);
     $('#ed-apply-time').addEventListener('click', () => {
       const cps = Number((S.status && S.status.settings && S.status.settings.read_cps) || 5);
       const chars = ($('#ed-anchor').value + $('#ed-body').value).replace(/\s/g, '').length;
@@ -1193,7 +1433,7 @@
       $('#ed-manual').checked = true;
       $('#ed-duration-input').disabled = false;
       $('#ed-duration-input').value = sec;
-      updateDuration();
+      editorChanged();
       toast('예상시간 ' + mmss(sec) + '을 소요시간으로 적용했습니다.');
     });
     $('#ed-review-actions').addEventListener('click', (e) => {
@@ -1201,7 +1441,7 @@
       if (b) reviewEditor(b.dataset.review);
     });
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && !$('#editor').classList.contains('hidden')) closeEditor();
+      if (e.key === 'Escape' && !$('#editor').classList.contains('hidden')) requestCloseEditor();
     });
   }
 
@@ -1755,36 +1995,83 @@
       box.innerHTML = `<div class="pv-title">${esc(it.title)}</div><div class="pv-meta"><span class="badge">–</span><span>${esc(it.fmt_label || it.type || '비기사')}</span><span>${esc(it.placeholder ? '기사 선택 대기' : (it.duration_text || ''))}</span><span>${it.mic_on ? 'MIC ON' : 'MIC OFF'}</span></div><div class="pv-body"><p>${esc(phHint)}</p></div>`;
       return;
     }
+    // RBAC 유지 — 기사 보기 권한이 없는 사용자(아나운서 등)에게는 본문을 노출하지 않는다
     if (!can('articles.view')) {
       box.innerHTML = `<div class="pv-title">${esc(it.title)}</div><div class="pv-meta"><span class="badge ${esc(it.badge || '–')}">${esc(it.badge || '–')}</span><span>${esc(it.author || '')}</span><span>${esc(mmss(it.duration_sec))}</span></div><div class="pv-body"><p class="hint tiny">기사 원고 미리보기는 기사 보기 권한이 있을 때 표시됩니다. 프롬프터에서 전체 원고를 볼 수 있습니다.</p></div>`;
       return;
     }
-    let art = S.artCache[it.article_id];
-    if (!art) { try { art = await API.getArticle(it.article_id); S.artCache[it.article_id] = art; } catch (e) { art = null; } }
+    let art = null;
+    try { art = await API.getArticle(it.article_id); S.artCache[it.article_id] = art; }
+    catch (e) { art = null; }
     if (S.selItemId !== it.id) return;
-    const title = (art && art.title) || it.title;
-    const anchor = (art && art.anchor) || '';
-    const body = (art && art.body) || '';
-    const clip = (art && art.clip_id) || it.clip_id || '';
-    const excerpt = [anchor, body].filter(Boolean).join('\n').slice(0, 420);
+    if (!art) {
+      // 원본 기사가 사라진 경우 — 이전 원고(사본)를 보여 주지 않고 상태만 알린다
+      box.innerHTML = `<div class="pv-title">${esc(it.title)}</div>
+        <div class="pv-meta"><span class="badge ${esc(it.badge || '–')}">${esc(it.badge || '–')}</span><span>${esc(it.author || '')}</span><span>${esc(mmss(it.duration_sec))}</span></div>
+        <div class="state-note err">원본 기사가 삭제되었거나 찾을 수 없습니다. 이전 원고는 표시하지 않습니다.${isDesk() && !(c.locked || c.status === 'confirmed') ? ' 행을 눌러 다른 기사로 바꾸세요.' : ''}</div>`;
+      return;
+    }
+    const st = art.status || 'draft';
+    const anchor = String(art.anchor || '');
+    const body = String(art.body || '');
+    const clip = art.clip_id || it.clip_id || '';
+    const subs = Array.isArray(art.subtitles) ? art.subtitles : [];
+    const keys = Array.isArray(art.keywords) ? art.keywords : [];
+    const stHint = { draft: '작성 중인 기사입니다. 확정된 원고가 아니면 데스크가 확인하세요.',
+      submitted: '데스크 확인을 기다리는 기사입니다.', rejected: '반려된 기사입니다. 사유를 확인한 뒤 재승인하세요.' }[st] || '';
     let revHtml = '<p class="hint tiny">이력을 불러오는 중…</p>';
     if (API.listRevisions) {
       let revs = S.revCache[it.article_id];
       if (!revs) { try { revs = await API.listRevisions(it.article_id); S.revCache[it.article_id] = revs; } catch (e) { revs = null; } }
-      if (revs && revs.length) {
-        revHtml = `<div class="hrow"><span>원고 이력 · <b>${revs.length}판</b></span></div>` + revs.slice(0, 2).map((r, i) => `<div class="hrow"><span>${esc(hhmm(r.saved_at))} <b>${esc(r.saved_by || '')}</b>${i === 0 ? ' · 직전 판' : ''}</span><button type="button" class="undo" data-side-restore="${esc(r.id)}">↩ 이 판으로 되돌리기</button></div>`).join('');
+      if (revs === null) revHtml = '<p class="hint tiny">원고 이력은 본인 기사나 데스크만 볼 수 있습니다.</p>';
+      else if (revs.length) {
+        revHtml = `<div class="hrow"><span>원고 이력 · <b>${revs.length}판</b></span></div>` + revs.slice(0, 3).map((r, i) => `<div class="hrow"><span>${esc(hhmm(r.saved_at))} <b>${esc(r.saved_by || '')}</b>${i === 0 ? ' · 직전 판' : ''} · r${esc(r.rev_no)}</span><button type="button" class="undo" data-side-restore="${esc(r.id)}">↩ 이 판으로 되돌리기</button></div>`).join('');
       } else revHtml = '<p class="hint tiny">저장 이력이 아직 없습니다.</p>';
     }
     if (S.selItemId !== it.id) return;
-    box.innerHTML = `<div class="pv-title">${esc(title)}</div><div class="pv-meta"><span class="badge ${esc(it.badge || '–')}">${esc(it.badge || '–')}</span><span>${esc(it.author || '')}</span><span>${esc(mmss(it.duration_sec))}</span>${it.breaking ? '<span class="chip breaking">속보</span>' : ''}${it.embargo_at ? `<span class="chip embargo">엠바고 ${esc(embargoText(it.embargo_at))}</span>` : ''}</div>
-      <div class="pv-body">${esc(excerpt || '본문이 없습니다.')}</div>
+    const canEdit = isDesk() || art.author_id === (S.me || {}).id;
+    box.innerHTML = `<div class="pv-title">${esc(art.title || it.title)}</div>
+      <div class="pv-meta">
+        <span class="badge ${esc(ART_BADGE(art.type || it.type))}">${esc(art.type || it.type || '기사')}</span>
+        <span>${esc(art.author || it.author || '')}</span>
+        <span>${esc(art.air_date || '')}</span>
+        <span>${esc(mmss(it.duration_sec))}</span>
+        <span class="chip ${esc(st)}">${esc(art.status_label || STATUS_LABEL[st] || st)}</span>
+        ${it.breaking ? '<span class="chip breaking">속보</span>' : ''}
+        ${it.embargo_at ? `<span class="chip embargo">엠바고 ${esc(embargoText(it.embargo_at))}</span>` : ''}
+      </div>
+      ${stHint ? `<div class="state-note ${st === 'rejected' ? 'err' : ''}">${esc(stHint)}</div>` : ''}
+      <div class="pv-sec">
+        <div class="pv-sec-h">앵커 멘트</div>
+        <div class="pv-body pv-script${anchor.trim() ? '' : ' empty'}" id="cue-side-anchor">${anchor.trim() ? esc(anchor) : '앵커 멘트가 없습니다.'}</div>
+      </div>
+      <div class="pv-sec">
+        <div class="pv-sec-h">리포트 본문 <span class="pv-sec-n">${body.replace(/\s/g, '').length.toLocaleString()}자</span></div>
+        <div class="pv-body pv-script${body.trim() ? '' : ' empty'}" id="cue-side-body">${body.trim() ? esc(body) : '본문이 없습니다.'}</div>
+      </div>
+      <div class="pv-sec">
+        <div class="pv-sec-h">자막 · 수퍼 <span class="pv-sec-n">${subs.length}</span></div>
+        ${pvSubtitlesHtml(subs)}
+      </div>
       ${clip ? `<div class="clip"><span class="muted">CLIP ID</span><b>${esc(clip)}</b></div>` : ''}
-      <div class="his" id="cue-side-history">${revHtml}</div>`;
+      ${keys.length ? `<div class="pv-kw"><span class="muted">키워드</span>${keys.map(k => `<span class="hook-pill">#${esc(k)}</span>`).join('')}</div>` : ''}
+      <div class="his" id="cue-side-history">${revHtml}</div>
+      <div class="row wrap" style="margin-top:4px">
+        <button type="button" class="btn tiny primary" id="cue-side-edit" ${canEdit ? '' : 'disabled title="본인 기사나 데스크만 수정할 수 있습니다"'}>기사 수정</button>
+        <button type="button" class="btn tiny" id="cue-side-copytext">기사 복사</button>
+      </div>`;
     const hist = $('#cue-side-history');
     if (hist) $$('[data-side-restore]', hist).forEach(btn => btn.addEventListener('click', guard(async () => {
       await restoreRevisionFlow(it.article_id, btn.dataset.sideRestore);
       await loadCue();
     })));
+    const editBtn = $('#cue-side-edit');
+    if (editBtn) editBtn.addEventListener('click', () => openEditor(it.article_id));
+    const copyBtn = $('#cue-side-copytext');
+    if (copyBtn) copyBtn.addEventListener('click', guard(async () => {
+      const ok = await copyTextToClipboard(articleCopyText(art));
+      toast(ok ? '기사를 복사했습니다.' : '클립보드에 복사하지 못했습니다.');
+    }));
   }
 
   function bindDrag() {
@@ -1833,20 +2120,25 @@
       box.innerHTML = `<p class="empty">담을 기사가 없습니다.<br><span class="hint tiny">기사 탭에서 송고하면 여기에 나타납니다.</span></p>`;
       return;
     }
+    // 목록: 제목·기사 구분·기자·방송 날짜·소요시간·승인 상태·본문 미리보기 (누르면 상세 미리보기 → 편성)
     box.innerHTML = S.pickList.map(a => `
-      <div class="pickitem" data-id="${esc(a.id)}">
+      <div class="pickitem" data-id="${esc(a.id)}" role="button" tabindex="0" title="눌러서 상세 미리보기">
         <span class="badge ${esc(a.badge)}">${esc(a.badge)}</span>
-        <div class="t"><b>${it(a)}</b><span>${esc(a.author)} · ${esc(a.duration_text)} · ${esc(a.status_label)}</span></div>
-        <span class="plus">+</span>
+        <div class="t">
+          <b>${esc(a.title)}</b>
+          <span>${esc(a.type || '')} · ${esc(a.author)} · ${esc(a.air_date || '')} · ${esc(a.duration_text)} · ${esc(a.status_label)}</span>
+          <em class="pk-ex">${esc(a.excerpt || a.anchor_excerpt || '본문 없음')}</em>
+        </div>
+        <span class="plus" title="상세 미리보기">보기 ›</span>
       </div>`).join('');
-    function it(a) { return esc(a.title); }
-    $$('.pickitem', box).forEach(el => el.addEventListener('click', guard(async () => {
-      if (!can('cue.edit')) return toast('큐시트 편성은 데스크만 할 수 있습니다.');
-      S.cue = await API.addCueItem(S.cueDate, currentNews(), el.dataset.id);
-      renderCue();
-      await loadPicker();
-      toast('큐시트에 담았습니다.');
-    })));
+    $$('.pickitem', box).forEach(el => {
+      const open = () => {
+        if (!can('cue.edit')) return toast('큐시트 편성은 데스크만 할 수 있습니다.');
+        openArticlePicker(null, 'append', el.dataset.id);
+      };
+      el.addEventListener('click', guard(open));
+      el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
+    });
   }
 
   /* ───────────── v2.0.2 아이콘 선택 팝업 ───────────── */
@@ -1972,12 +2264,13 @@
     toast('앵커 — ' + (m.label || next) + (m.short ? ' (' + m.short + ')' : ''));
   });
 
-  /* ───────────── v2.0.2 기사 선택 팝업(빈 줄·행 클릭) ───────────── */
-  function openArticlePicker(itemId, mode) {
+  /* ───────────── v2.0.2 기사 선택 팝업(빈 줄·행 클릭) — 목록 → 상세 미리보기 → 편성 ───────────── */
+  function openArticlePicker(itemId, mode, detailId) {
     if (!isDesk()) return toast('큐시트 편성은 데스크만 할 수 있습니다.');
     if (S.cue.locked || S.cue.status === 'confirmed') return toast('확정된 큐시트입니다. 먼저 잠금을 해제하세요.');
     S.apMode = itemId ? 'replace' : 'append';
     S.apItemId = itemId || null;
+    S.apDetail = null;
     S.apQ = ''; S.apStatus = ''; S.apType = '';
     const q = $('#ap-q'); if (q) q.value = '';
     const st = $('#ap-status'); if (st) st.value = '';
@@ -1986,12 +2279,20 @@
     $('#ap-title').textContent = item ? '기사 선택 — 이 행 바꾸기' : '기사 선택 — 빈 줄에 담기';
     $('#ap-sub').textContent = item ? `No.${item.order} · ${item.title}${item.placeholder ? ' (기사 선택 대기)' : ''}` : '빈 줄';
     $('#ap-icon').classList.toggle('hidden', !item);
+    showApView('list');
     $('#article-picker').classList.remove('hidden');
-    loadApList();
-    setTimeout(() => { if (q) q.focus(); }, 40);
+    loadApList().then(() => { if (detailId) openApDetail(detailId); });
+    setTimeout(() => { if (!detailId && q) q.focus(); }, 40);
+  }
+  function showApView(view) {
+    const card = document.querySelector('#article-picker .picker-card');
+    const detail = $('#ap-detail');
+    if (card) card.classList.toggle('detail-open', view === 'detail');
+    if (detail) detail.classList.toggle('hidden', view !== 'detail');
   }
   function closeArticlePicker() {
-    S.apMode = null; S.apItemId = null;
+    S.apMode = null; S.apItemId = null; S.apDetail = null;
+    showApView('list');
     const m = $('#article-picker'); if (m) m.classList.add('hidden');
   }
   const loadApList = guard(async () => {
@@ -2008,24 +2309,94 @@
     const box = $('#ap-list');
     if (!box) return;
     const list = S.apList || [];
-    $('#ap-foot-hint').textContent = `${list.length}건 · 기사를 누르면 ${S.apMode === 'append' ? '빈 줄에 담기고' : '이 행에 연결되고'} 제목·소요·누적 시간이 바로 계산됩니다.`;
+    $('#ap-foot-hint').textContent = `${list.length}건 · 기사를 누르면 상세 미리보기가 먼저 열립니다. 미리보기에서 [이 기사로 편성]을 눌러야 편성됩니다.`;
     if (!list.length) {
       box.innerHTML = `<p class="ap-empty">조건에 맞는 기사가 없습니다.<br><span class="hint tiny">검색어·형식·상태 필터를 바꾸거나 [+ 새 기사]로 추가하세요.</span></p>`;
       return;
     }
     box.innerHTML = list.map(a => {
       const used = S.apUsed.has(a.id);
-      return `<button type="button" class="ap-item${used ? ' used' : ''}" data-aid="${esc(a.id)}" ${used ? 'title="이미 다른 행에 편성된 기사"' : ''}>
+      const st = a.status || 'draft';
+      return `<button type="button" class="ap-item${used ? ' used' : ''}" data-aid="${esc(a.id)}" ${used ? 'title="이미 다른 행에 편성된 기사 — 상세 보기만 가능"' : 'title="상세 미리보기 열기"'}>
         <span class="badge ${esc(a.badge || '–')}">${esc(a.badge || '–')}</span>
-        <span class="ap-t"><b>${esc(a.title)}</b><small>${esc(a.type || '')} · ${esc(a.author || '')} · ${esc(a.status_label || '')}${a.is_demo ? ' · 테스트' : ''}</small></span>
+        <span class="ap-t">
+          <b>${esc(a.title)}</b>
+          <small>${esc(a.type || '')} · ${esc(a.author || '')} · ${esc(a.air_date || '')} · <span class="ap-st st-${esc(st)}">${esc(a.status_label || STATUS_LABEL[st] || st)}</span>${a.is_demo ? ' · 테스트' : ''}</small>
+          <em class="ap-ex">${esc(a.excerpt || a.anchor_excerpt || '본문 없음')}</em>
+        </span>
         <span class="ap-dur">${esc(a.duration_text || mmss(a.duration_sec || 0))}</span>
         ${used ? '<span class="ap-used">편성됨</span>' : ''}
       </button>`;
     }).join('');
     $$('.ap-item', box).forEach(btn => btn.addEventListener('click', guard(async () => {
-      if (btn.classList.contains('used')) return toast('이미 다른 행에 편성된 기사입니다.');
-      await chooseArticle(btn.dataset.aid);
+      await openApDetail(btn.dataset.aid);
     })));
+  }
+  /* 상세 미리보기 — 제목·앵커 전체·본문 전체·자막·클립 ID·기자·예상 시간·승인 상태 + 편성/수정/취소 */
+  async function openApDetail(articleId) {
+    let art = null;
+    if (API.getArticle) { try { art = await API.getArticle(articleId); } catch (e) { art = null; } }
+    if (!art) art = (S.apList || []).find(x => x.id === articleId) || null;
+    if (!art) return toast('기사를 불러오지 못했습니다.');
+    S.apDetail = art;
+    const used = S.apUsed.has(art.id);
+    const st = art.status || 'draft';
+    const subs = Array.isArray(art.subtitles) ? art.subtitles : [];
+    const keys = Array.isArray(art.keywords) ? art.keywords : [];
+    const anchor = String(art.anchor || '');
+    const body = String(art.body || '');
+    const clip = art.clip_id || '';
+    const box = $('#ap-detail');
+    box.innerHTML = `
+      <div class="apd-scroll">
+        <div class="apd-top">
+          <span class="badge ${esc(ART_BADGE(art.type))}">${esc(art.type || '기사')}</span>
+          <span class="chip ${esc(st)}">${esc(art.status_label || STATUS_LABEL[st] || st)}</span>
+          ${art.breaking ? '<span class="chip breaking">속보</span>' : ''}
+          ${art.embargo_at ? `<span class="chip embargo">엠바고 ${esc(embargoText(art.embargo_at))}</span>` : ''}
+          ${used ? '<span class="ap-used">이미 다른 행에 편성됨</span>' : ''}
+        </div>
+        <div class="apd-title">${esc(art.title)}</div>
+        <div class="apd-meta">
+          <span>기자 <b>${esc(art.author || '')}</b></span>
+          <span>방송일 <b>${esc(art.air_date || '')}</b></span>
+          <span>소요 <b>${esc(art.duration_text || mmss(art.duration_sec || 0))}</b></span>
+          ${clip ? `<span>클립 <b class="mono">${esc(clip)}</b></span>` : '<span>클립 <b>없음</b></span>'}
+        </div>
+        <div class="apd-sec">
+          <div class="apd-h">앵커 멘트</div>
+          <div class="pv-body pv-script${anchor.trim() ? '' : ' empty'}" id="ap-detail-anchor">${anchor.trim() ? esc(anchor) : '앵커 멘트가 없습니다.'}</div>
+        </div>
+        <div class="apd-sec">
+          <div class="apd-h">리포트 본문 <span class="pv-sec-n">${body.replace(/\s/g, '').length.toLocaleString()}자</span></div>
+          <div class="pv-body pv-script${body.trim() ? '' : ' empty'}" id="ap-detail-body">${body.trim() ? esc(body) : '본문이 없습니다.'}</div>
+        </div>
+        <div class="apd-sec">
+          <div class="apd-h">자막 · 수퍼 <span class="pv-sec-n">${subs.length}</span></div>
+          ${pvSubtitlesHtml(subs)}
+        </div>
+        ${keys.length ? `<div class="pv-kw"><span class="muted">키워드</span>${keys.map(k => `<span class="hook-pill">#${esc(k)}</span>`).join('')}</div>` : ''}
+      </div>
+      <div class="apd-actions">
+        <button type="button" class="btn primary" id="ap-detail-choose" ${used ? 'disabled title="이미 다른 행에 편성된 기사입니다"' : ''}>이 기사로 편성</button>
+        <button type="button" class="btn" id="ap-detail-edit">기사 수정</button>
+        <button type="button" class="btn ghost" id="ap-detail-cancel">취소</button>
+      </div>`;
+    showApView('detail');
+    if (box.querySelector('.apd-scroll')) box.querySelector('.apd-scroll').scrollTop = 0;
+    $('#ap-detail-choose').addEventListener('click', guard(async () => {
+      if (used) return toast('이미 다른 행에 편성된 기사입니다.');
+      await chooseArticle(art.id);
+    }));
+    $('#ap-detail-edit').addEventListener('click', guard(async () => {
+      closeArticlePicker();
+      openEditor(art.id);
+    }));
+    $('#ap-detail-cancel').addEventListener('click', () => {
+      S.apDetail = null;
+      showApView('list');
+      const q = $('#ap-q'); if (q) q.focus();
+    });
   }
   const chooseArticle = guard(async (articleId) => {
     if (!isDesk()) return toast('큐시트 편성은 데스크만 할 수 있습니다.');
@@ -2037,6 +2408,7 @@
       const keepId = S.apItemId;
       S.cue = await API.setCueArticle(S.cueDate, currentNews(), keepId, articleId);
       S.selItemId = keepId;
+      delete S.artCache[articleId]; delete S.revCache[articleId];
     }
     const picked = (S.cue && S.cue.items || []).find(x => x.id === S.selItemId) || null;
     closeArticlePicker();
@@ -3504,6 +3876,7 @@ NEWSDESK_GOOGLE_CLIENT_ID / NEWSDESK_GOOGLE_CLIENT_SECRET 환경변수를 설정
   /* ─────────────────────────── 공통 이벤트 ─────────────────────────── */
   function bindGlobal() {
     bindTheme();
+    bindPreviewTools();
     bindLogin();
     bindArticleFilters();
     bindEditor();

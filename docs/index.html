@@ -210,6 +210,15 @@
         <aside class="art-side" id="art-side">
           <div class="card pcard" id="art-preview-card">
             <div class="ptop-row"><span class="panel-title">선택 기사 미리보기</span><span id="art-preview-no" class="badge b-sub">—</span></div>
+            <div class="pv-tools" role="group" aria-label="미리보기 글자 크기와 줄 간격">
+              <span class="pv-tools-lbl">글자</span>
+              <button type="button" class="pvt" data-pv-act="font-dec" title="글자 작게">가−</button>
+              <button type="button" class="pvt" data-pv-act="font-inc" title="글자 크게">가+</button>
+              <span class="pv-tools-lbl">줄간격</span>
+              <button type="button" class="pvt" data-pv-act="lh-dec" title="줄 간격 좁게">−</button>
+              <button type="button" class="pvt" data-pv-act="lh-inc" title="줄 간격 넓게">+</button>
+              <span class="pv-val" data-pv-val>14px · 1.7</span>
+            </div>
             <div id="art-preview-body"><p class="hint tiny">왼쪽 목록에서 기사를 누르면 여기에 앵커 멘트·본문·이력이 보입니다.</p></div>
           </div>
           <div class="card pcard" id="art-history-card">
@@ -323,6 +332,15 @@
         <aside class="cue-side" id="cue-side">
           <div class="card pcard" id="cue-preview-card">
             <div class="ptop-row"><span class="panel-title">선택 기사 미리보기</span><span id="cue-preview-no" class="badge b-sub">—</span></div>
+            <div class="pv-tools" role="group" aria-label="미리보기 글자 크기와 줄 간격">
+              <span class="pv-tools-lbl">글자</span>
+              <button type="button" class="pvt" data-pv-act="font-dec" title="글자 작게">가−</button>
+              <button type="button" class="pvt" data-pv-act="font-inc" title="글자 크게">가+</button>
+              <span class="pv-tools-lbl">줄간격</span>
+              <button type="button" class="pvt" data-pv-act="lh-dec" title="줄 간격 좁게">−</button>
+              <button type="button" class="pvt" data-pv-act="lh-inc" title="줄 간격 넓게">+</button>
+              <span class="pv-val" data-pv-val>14px · 1.7</span>
+            </div>
             <div id="cue-preview-body"><p class="hint tiny">큐시트 행을 누르면 앵커 멘트·본문·클립 ID·원고 이력이 보입니다.</p></div>
           </div>
           <div class="card pcard" id="cue-delivery-card">
@@ -791,10 +809,11 @@
     <button type="button" class="btn tiny ghost" id="ed-close">‹ 닫기</button>
     <div class="sheet-title"><span id="ed-mode">새 기사</span><span id="ed-status" class="chip"></span></div>
     <div class="sheet-actions">
+      <button type="button" class="btn tiny ghost js-ed-copy" id="ed-copy-top" title="제목·앵커·본문·자막·키워드를 텍스트로 복사">기사 복사</button>
       <button type="button" class="btn tiny ghost" id="ed-history-btn">원고 이력</button>
       <button type="button" class="btn tiny ghost" id="ed-delete">삭제</button>
-      <button type="button" class="btn tiny" id="ed-save">저장</button>
-      <button type="button" class="btn tiny primary" id="ed-submit">송고</button>
+      <button type="button" class="btn tiny" id="ed-save" title="작성 상태 그대로 저장만 합니다">임시 저장</button>
+      <button type="button" class="btn tiny primary" id="ed-submit" title="저장하고 데스크 승인 요청으로 보냅니다">송고 (승인 요청)</button>
     </div>
   </header>
   <div class="sheet-body">
@@ -808,6 +827,7 @@
       <button type="button" data-etab="history">원고 이력</button>
     </div>
     <div class="ed-pane" data-epane="tv">
+    <div class="ed-tv-wrap">
     <div class="ed-grid">
       <label class="field wide"><span>제목 *</span><input id="ed-title" placeholder="기사 제목"></label>
       <label class="field"><span>구분</span>
@@ -817,16 +837,18 @@
         </select>
       </label>
       <label class="field"><span>방송 날짜</span><input id="ed-date" type="date"></label>
+      <label class="field"><span>기자 이름</span><input id="ed-author" readonly tabindex="-1" title="작성한 기자"></label>
       <label class="field"><span>보도유예(엠바고)</span><input id="ed-embargo" type="datetime-local" title="이 시각 전에는 내보내지 않습니다"></label>
       <label class="field"><span>클립 / 영상 파일명 · ID</span><input id="ed-clip" placeholder="예: 1210_3R_01.mp4"></label>
       <label class="field"><span>키워드 (쉼표)</span><input id="ed-keywords" placeholder="예: 부산, 교통, 파업"></label>
-      <label class="field wide"><span>자막 / 수퍼 (한 줄에 하나)</span>
-        <textarea id="ed-subtitles" rows="3" placeholder="예: 부산시 시내버스 노선 개편&#10;다음 달 1일부터 적용"></textarea>
-        <span class="hint tiny" id="ed-subcount">0줄 · 큐시트·인쇄·소니 XML의 sscount에 들어갑니다</span></label>
       <label class="field wide"><span>앵커 멘트</span>
         <textarea id="ed-anchor" rows="3" placeholder="앵커가 읽는 멘트"></textarea></label>
       <label class="field wide"><span>리포트 본문</span>
-        <textarea id="ed-body" rows="12" placeholder="리포트 본문"></textarea></label>
+        <textarea id="ed-body" rows="14" placeholder="리포트 본문"></textarea>
+        <span class="hint tiny" id="ed-body-limit">본문은 길어도 잘리지 않습니다 · 전체 내용은 오른쪽 미리보기에서 확인</span></label>
+      <label class="field wide"><span>자막 / 수퍼 (한 줄에 하나)</span>
+        <textarea id="ed-subtitles" rows="3" placeholder="예: 부산시 시내버스 노선 개편&#10;다음 달 1일부터 적용"></textarea>
+        <span class="hint tiny" id="ed-subcount">0줄 · 큐시트·인쇄·소니 XML의 sscount에 들어갑니다</span></label>
       <div class="ed-side">
         <div class="meter">
           <div class="meter-row"><span>예상 소요시간</span><strong id="ed-duration">00:00</strong></div>
@@ -849,6 +871,51 @@
         </div>
         <p class="hint tiny" id="ed-meta"></p>
       </div>
+    </div>
+    <aside class="ed-preview" id="ed-preview" aria-label="방송 원고 미리보기">
+      <div class="edpv-head">
+        <div class="edpv-title-row">
+          <span class="edpv-kicker">방송 원고 미리보기</span>
+          <span class="edpv-saved" id="edpv-saved">저장됨</span>
+        </div>
+        <div class="pv-tools" role="group" aria-label="미리보기 글자 크기와 줄 간격">
+          <span class="pv-tools-lbl">글자</span>
+          <button type="button" class="pvt" data-pv-act="font-dec" title="글자 작게">가−</button>
+          <button type="button" class="pvt" data-pv-act="font-inc" title="글자 크게">가+</button>
+          <span class="pv-tools-lbl">줄간격</span>
+          <button type="button" class="pvt" data-pv-act="lh-dec" title="줄 간격 좁게">−</button>
+          <button type="button" class="pvt" data-pv-act="lh-inc" title="줄 간격 넓게">+</button>
+          <span class="pv-val" data-pv-val>14px · 1.7</span>
+        </div>
+      </div>
+      <div class="edpv-scroll" id="edpv-scroll">
+        <div class="edpv-title" id="edpv-title">제목 없음</div>
+        <div class="edpv-meta" id="edpv-meta"></div>
+        <div class="edpv-sec anchor">
+          <div class="edpv-sec-h">앵커 멘트</div>
+          <div class="edpv-text" id="edpv-anchor"></div>
+        </div>
+        <div class="edpv-sec body">
+          <div class="edpv-sec-h">리포트 본문</div>
+          <div class="edpv-text" id="edpv-body"></div>
+        </div>
+        <div class="edpv-sec subs" id="edpv-subs-wrap">
+          <div class="edpv-sec-h">자막 · 수퍼 <span id="edpv-subcount">0</span></div>
+          <div class="edpv-subs" id="edpv-subs"></div>
+        </div>
+        <div class="edpv-clip" id="edpv-clip"></div>
+        <div class="pv-kw edpv-kw" id="edpv-keywords"></div>
+      </div>
+      <div class="edpv-stats">
+        <span id="edpv-chars">공백 제외 0자</span>
+        <span id="edpv-chars-space">공백 포함 0자</span>
+        <span id="edpv-time" class="edpv-time">00:00</span>
+      </div>
+      <div class="edpv-foot">
+        <button type="button" class="btn tiny primary js-ed-copy" id="ed-copy">기사 복사</button>
+        <span class="hint tiny">앵커·본문·자막·키워드를 한 번에 복사</span>
+      </div>
+    </aside>
     </div>
     </div>
     <!-- 자막·수퍼 탭 — 실제 입력은 TV 원고의 자막/수퍼 칸과 같이 저장된다 -->
@@ -944,6 +1011,7 @@
       <div class="picker-title"><span id="ap-title">기사 선택</span><span id="ap-sub" class="hint tiny"></span></div>
       <button type="button" class="btn tiny ghost" id="ap-close">✕ 닫기</button>
     </header>
+    <div id="ap-detail" class="ap-detail hidden" aria-live="polite"></div>
     <div class="ap-tools">
       <input id="ap-q" type="search" placeholder="기사 검색 (제목·기자·키워드)" autocomplete="off">
       <select id="ap-type" aria-label="형식 필터">
