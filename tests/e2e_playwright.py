@@ -639,11 +639,13 @@ def main():
                 assert wait_idx(start), ("numpad4", idx())
                 pg.keyboard.press("Digit6")
                 assert wait_idx(start + 1), ("digit6", idx())
-                # 넘패드 5 / 0 = 재생·일시정지
+                # 넘패드 5 / 0 = 재생·일시정지 (v2.1.1: 아이콘+라벨 버튼 — .on 클래스와 라벨로 확인)
                 pg.keyboard.press("Numpad5")
-                expect(pg.locator("#pplay")).to_have_text("❚❚")
+                expect(pg.locator("#pplay")).to_have_class(__import__("re").compile(r"\bon\b"))
+                expect(pg.locator("#pplay")).to_contain_text("일시정지")
                 pg.keyboard.press("Numpad0")
-                expect(pg.locator("#pplay")).to_have_text("▶")
+                expect(pg.locator("#pplay")).not_to_have_class(__import__("re").compile(r"\bon\b"))
+                expect(pg.locator("#pplay")).to_contain_text("재생")
                 # 단축키 변경 — [키 지정] 뒤 넘패드9 를 누르면 '다음 기사'가 그 키로 동작한다
                 pg.click("#pkeys")
                 expect(pg.locator("#keysheet")).to_be_visible()

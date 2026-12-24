@@ -192,6 +192,8 @@
     },
     async seedDemoArticles() { return this._json('/api/demo/articles/seed', 'POST', {}); },
     async clearDemoArticles() { return this._json('/api/demo/articles/clear', 'POST', {}); },
+    async seedDemoSamples() { return this._json('/api/demo/samples/seed', 'POST', {}); },
+    async clearDemoSamples() { return this._json('/api/demo/samples/clear', 'POST', {}); },
     async snapshotCue(date, news) { return this._json(`/api/cuesheets/${date}/${news}/snapshot`, 'POST', {}); },
     async listSnapshots() { return (await this._json('/api/snapshots', 'GET')).snapshots; },
     async viewerState(date, news) { return this._json(`/api/viewer?date=${encodeURIComponent(date || '')}&news=${encodeURIComponent(news || '')}`, 'GET'); },
@@ -1467,6 +1469,8 @@
       },
       async seedDemoArticles() { throw new ApiError('테스트 기사 채우기는 PC 서버(관리자)에서만 됩니다.', 400); },
       async clearDemoArticles() { throw new ApiError('테스트 기사 비우기는 PC 서버(관리자)에서만 됩니다.', 400); },
+      async seedDemoSamples() { throw new ApiError('시연 샘플 불러오기는 PC 서버(관리자)에서만 됩니다.', 400); },
+      async clearDemoSamples() { throw new ApiError('시연 샘플 비우기는 PC 서버(관리자)에서만 됩니다.', 400); },
       async snapshotCue() { return { ok: true, name: 'demo_snapshot' }; },
       async listSnapshots() { return []; },
       async viewerState(date, news) {

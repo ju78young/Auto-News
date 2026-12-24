@@ -3,6 +3,12 @@
   'use strict';
   const $ = (s) => document.querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
+  /* v2.1.1 — 컨트롤 버튼을 아이콘 + 짧은 한글 라벨로 바꿔 끼운다(기존 ID·클래스 유지) */
+  function setBtn(btn, icon, label) {
+    if (!btn) return;
+    btn.innerHTML = `<svg class="pic" aria-hidden="true"><use href="#${icon}"/></svg><span class="plbl">${label}</span>`;
+    if (label) btn.setAttribute('aria-label', label);
+  }
   const H = () => window.ND.helpers;
   const esc = (t) => H().esc(t);
   const mmss = (s) => H().mmss(s);
@@ -241,6 +247,12 @@
     });
     $('#prefresh').addEventListener('click', () => loadScript(false, true));
     $('#pclose').addEventListener('click', () => window.close());
+    const gotop = $('#pgotop');
+    if (gotop) gotop.addEventListener('click', () => {
+      pause();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      detectActive();
+    });
     $('#pnews-sel').addEventListener('change', async (e) => {
       news = e.target.value;
       refreshUrl();
@@ -312,7 +324,8 @@
     window.addEventListener('touchmove', manualYield, { passive: true });
     window.addEventListener('scroll', onScroll, { passive: true });
     document.addEventListener('fullscreenchange', () => {
-      const b = $('#pfull'); if (b) b.textContent = document.fullscreenElement ? '전체화면 해제' : '전체화면';
+      const b = $('#pfull');
+      if (b) setBtn(b, document.fullscreenElement ? 'p-full-exit' : 'p-full', document.fullscreenElement ? '전체화면 해제' : '전체화면');
     });
     renderKeys();
     refreshHint();
@@ -334,7 +347,7 @@
   function updateOnlyBtn() {
     const b = $('#ponly'); if (!b) return;
     b.classList.toggle('on', pOnly);
-    b.textContent = pOnly ? '전체 보기' : 'P만 보기';
+    setBtn(b, pOnly ? 'p-eye' : 'p-filter', pOnly ? '전체 보기' : 'P만 보기');
   }
 
   function setSpeed(v) {
@@ -576,7 +589,7 @@
     const btn = $('#pplay');
     if (!btn) return;
     const on = voiceMode !== 'off' ? !voicePausedByUser : playing;
-    btn.textContent = on ? '❚❚' : '▶';
+    setBtn(btn, on ? 'p-pause' : 'p-play', on ? '일시정지' : '재생');
     btn.classList.toggle('on', on);
   }
   /* ── 자동 스크롤 ── */
@@ -598,16 +611,14 @@
   function play() {
     if (!script || !(script.items || []).length) return;
     playing = true;
-    $('#pplay').textContent = '❚❚';
-    $('#pplay').classList.add('on');
+    updatePlayBtn();
     lastTs = performance.now();
     lastY = window.scrollY;
     rafId = requestAnimationFrame(tick);
   }
   function pause() {
     playing = false;
-    $('#pplay').textContent = '▶';
-    $('#pplay').classList.remove('on');
+    updatePlayBtn();
     if (rafId) cancelAnimationFrame(rafId);
     rafId = null;
   }

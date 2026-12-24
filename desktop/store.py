@@ -31,6 +31,7 @@ from datetime import datetime, timedelta, timezone
 
 import auth
 import demo_articles
+import demo_samples
 import exporters
 import icons
 
@@ -1350,6 +1351,7 @@ class Store:
             "has_sns": bool((doc.get("outputs") or {}).get("sns", {}).get("text")),
             "attachment_count": len(doc.get("attachments") or []),
             "is_demo": bool(doc.get("is_demo")),
+            "is_sample": bool(doc.get("is_sample")),
             "outputs": doc.get("outputs") or _clean_outputs({}),
         }
 
@@ -2392,6 +2394,109 @@ class Store:
             except StoreError:
                 skipped += 1
         return {"removed": removed, "skipped": skipped, "remaining": self.demo_article_count()}
+
+    # ------------------------------------------------------------ v2.1.1 시연 샘플 6건(가상 울산 뉴스)
+    def sample_article_count(self) -> int:
+        return sum(1 for d in self._iter_articles() if d.get("is_sample"))
+
+    def seed_demo_samples(self, actor: dict | None = None) -> dict:
+        """시연 샘플 6건 채우기 — 가상의 울산 지역 뉴스.
+
+        기존 기사·큐시트·CG 의뢰는 지우거나 덮어쓰지 않는다. 이미 샘플이 있으면 아무것도 하지 않는다.
+        기사를 만든 뒤 오늘 큐시트(기본 뉴스)에 편성하고, CG 의뢰 보드용 샘플도 3건 넣는다.
+        """
+        if actor is not None:
+            self._require_admin(actor)
+        admin_actor = actor if (actor and has_perm(actor, "article.edit_all")) else \
+            {"id": "admin", "name": "관리자", "role": "admin"}
+        with self.lock:
+            existing = self.sample_article_count()
+            if existing:
+                return {"added": 0, "existing": existing, "total": existing,
+                        "cue_added": 0, "cg_added": 0}
+            base = datetime.now(KST)
+            today = base.strftime("%Y-%m-%d")
+            cps = float(self._settings.get("read_cps") or DEFAULT_CPS)
+            created = []
+            for idx, row in enumerate(demo_samples.DEMO_SAMPLES):
+                aid = "sample_%02d_%s" % (idx + 1, secrets.token_hex(3))
+                ts = (base - timedelta(seconds=idx * 5)).isoformat(timespec="seconds")
+                anchor, body = row["anchor"], row["body"]
+                dur = calc_duration_sec(anchor, body, cps)
+                doc = {
+                    "id": aid, "title": row["title"], "type": row["type"],
+                    "anchor": anchor, "body": body, "keywords": list(row.get("keywords") or []),
+                    "air_date": today, "clip_id": row.get("clip_id") or "",
+                    "breaking": bool(row.get("breaking")),
+                    "duration_sec": int(dur), "duration_manual": False,
+                    "subtitles": list(row.get("subtitles") or []),
+                    "embargo_at": "",
+                    "memo": row.get("memo") or "시연용 샘플 — 가상의 울산 지역 뉴스",
+                    "outputs": _clean_outputs({}), "status": "approved", "review_note": "",
+                    "plan_ref": "", "copied_from": "",
+                    "author": row.get("author") or "시연",
+                    "author_id": "demo_sample_" + str(row.get("author") or "sample"),
+                    "is_demo": True, "is_sample": True,
+                    "created_at": ts, "updated_at": ts, "rev": 1,
+                }
+                _atomic_write(self._article_path(aid), _dump(doc))
+                self._changed(f"articles/art_{aid}.json")
+                created.append(doc)
+        # 큐시트 편성 — 이미 확정·잠긴 큐시트면 건너뛴다(기존 편성은 그대로)
+        news_id = self.default_program_id()
+        cue_added = 0
+        for doc in created:
+            try:
+                self.add_cue_item(today, news_id, doc["id"], admin_actor)
+                cue_added += 1
+            except Exception:
+                pass
+        # CG 의뢰 보드 샘플(요청·제작중·완료 상태를 하나씩)
+        cg_added = 0
+        for (art_idx, type_, title, cg_body, status) in demo_samples.DEMO_CG_SAMPLES:
+            if art_idx >= len(created):
+                continue
+            art = created[art_idx]
+            try:
+                cg = self.create_cg_request({
+                    "article_id": art["id"], "title": title, "type": type_, "body": cg_body,
+                    "air_date": today, "news_id": news_id, "deadline": "",
+                }, admin_actor)
+                if status and status != "요청":
+                    try:
+                        self.update_cg_request(cg["id"], {"status": status}, admin_actor)
+                    except Exception:
+                        pass
+                cg_added += 1
+            except Exception:
+                pass
+        return {"added": len(created), "existing": 0, "total": self.sample_article_count(),
+                "cue_added": cue_added, "cg_added": cg_added, "date": today, "news_id": news_id}
+
+    def clear_demo_samples(self, actor: dict | None = None) -> dict:
+        """시연 샘플(is_sample)만 지운다 — 실제 운영 기사·테스트 기사 50건은 그대로 둔다."""
+        if actor is not None:
+            self._require_admin(actor)
+        admin_actor = actor if (actor and has_perm(actor, "article.edit_all")) else \
+            {"id": "admin", "name": "관리자", "role": "admin"}
+        sample_ids = {d["id"] for d in self._iter_articles() if d.get("is_sample")}
+        cg_removed = 0
+        for cg in list(self._iter_cg()):
+            if cg.get("article_id") in sample_ids:
+                try:
+                    self.delete_cg_request(cg["id"], admin_actor)
+                    cg_removed += 1
+                except Exception:
+                    pass
+        removed = skipped = 0
+        for doc in [d for d in self._iter_articles() if d.get("is_sample")]:
+            try:
+                self.delete_article(doc["id"], admin_actor)
+                removed += 1
+            except StoreError:
+                skipped += 1
+        return {"removed": removed, "skipped": skipped, "remaining": self.sample_article_count(),
+                "cg_removed": cg_removed}
 
     def auto_seed_demo_if_empty(self) -> int:
         """빈 DB(첫 설치·데모)일 때만 서버 시작 시 테스트 기사 50건을 한 번 채운다."""

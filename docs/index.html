@@ -60,6 +60,18 @@
   <symbol id="i-cg" viewBox="0 0 24 24"><rect x="3" y="4.6" width="18" height="14.8" rx="2"/><path d="M7 9.6h10M7 13h6M16.4 15.6h1.2"/></symbol>
   <symbol id="i-image" viewBox="0 0 24 24"><rect x="3.2" y="4.8" width="17.6" height="14.4" rx="2"/><circle cx="8.6" cy="10" r="1.6"/><path d="M4.4 17.4l4.8-4.6 3.6 3.4 2.6-2.4 4.2 3.8"/></symbol>
   <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6.4 16.8V11a5.6 5.6 0 0 1 11.2 0v5.8l1.6 2H4.8l1.6-2Z"/><path d="M10 19.4a2.2 2.2 0 0 0 4 0"/></symbol>
+  <symbol id="i-save" viewBox="0 0 24 24"><path d="M5 3.8h11.2L19.8 7.4V20a.8.8 0 0 1-.8.8H5a.8.8 0 0 1-.8-.8V4.6a.8.8 0 0 1 .8-.8Z"/><path d="M7.6 3.8v5h7.4v-5M7.6 20.2v-6h8.8v6"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="M20.4 3.6 3.8 10.2l6.2 2.2 2.2 6.2 8.2-15Z"/><path d="M10 12.4 20.4 3.6"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.6 12S6.2 5.6 12 5.6 21.4 12 21.4 12 17.8 18.4 12 18.4 2.6 12 2.6 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M4 4l16 16"/><path d="M9.9 5.9A9.8 9.8 0 0 1 12 5.6c5.8 0 9.4 6.4 9.4 6.4a17 17 0 0 1-2.6 3.4M6.3 7.6A17 17 0 0 0 2.6 12S6.2 18.4 12 18.4a9.6 9.6 0 0 0 3.4-.6"/><path d="M10 10a2.9 2.9 0 0 0 4 4"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.4" y="8.4" width="11.4" height="11.4" rx="2"/><path d="M15.6 8.4V6.2a2 2 0 0 0-2-2H6.2a2 2 0 0 0-2 2v7.4a2 2 0 0 0 2 2h2.2"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24"><rect x="8.6" y="3" width="6.8" height="11.4" rx="3.4"/><path d="M5.4 11.2a6.6 6.6 0 0 0 13.2 0M12 17.8V21M8.8 21h6.4"/></symbol>
+  <symbol id="i-clip" viewBox="0 0 24 24"><rect x="3.4" y="5" width="17.2" height="14" rx="2"/><path d="M8 5v14M16 5v14M3.4 9.6h4.6M3.4 14.4h4.6M16 9.6h4.6M16 14.4h4.6"/></symbol>
+  <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3.6" y="5.2" width="16.8" height="15" rx="2"/><path d="M3.6 9.8h16.8M8.2 3.2v4M15.8 3.2v4"/></symbol>
+  <symbol id="i-key" viewBox="0 0 24 24"><path d="M20.2 13.2 13.9 19.5a1.6 1.6 0 0 1-2.3 0L4 11.9V4h7.9l8.3 8.3a.7.7 0 0 1 0 .9Z"/><circle cx="8.4" cy="8.4" r="1.3"/></symbol>
+  <symbol id="i-note" viewBox="0 0 24 24"><path d="M5 4.2h14a1 1 0 0 1 1 1v9.4l-4.4 4.6H5a1 1 0 0 1-1-1V5.2a1 1 0 0 1 1-1Z"/><path d="M8 8.6h8M8 12.4h5.4M15.8 15.2v4.2M15.8 15.2h4"/></symbol>
+  <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3.4 13.8 9l5.6 1.8-5.6 1.8L12 18.2l-1.8-5.6L4.6 10.8 10.2 9 12 3.4Z"/><path d="M18.6 16.4l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7.7-2Z"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4.4 19.6h15.2"/><path d="M14.8 4.8l3.4 3.4L8.6 17.8 4.8 19l1.2-3.8 8.8-10.4Z"/></symbol>
 </svg>
 
 <!-- ───────────── 로그인 -->
@@ -167,10 +179,15 @@
             </div>
             <button type="button" class="btn tiny" id="archive-toggle">아카이브 검색</button>
             <div class="menu-wrap admin-only">
+              <button type="button" class="btn tiny sample-seed-btn" id="demo-sample-seed" title="시연용 가상 뉴스 6건을 기사·큐시트·CG 의뢰에 채웁니다 (기존 데이터 유지)"><svg class="ic"><use href="#i-sparkle"/></svg>시연 샘플 불러오기</button>
+            </div>
+            <div class="menu-wrap admin-only">
               <button type="button" class="btn tiny ghost" id="demo-menu-btn">테스트 기사 ▾</button>
               <div class="menu hidden" id="demo-menu">
                 <button type="button" data-demo="seed">테스트 기사 50건 채우기</button>
-                <button type="button" data-demo="clear">테스트 기사 비우기</button>
+                <button type="button" data-demo="clear">테스트 기사 50건 비우기</button>
+                <button type="button" data-sample="seed">시연 샘플 6건 불러오기</button>
+                <button type="button" data-sample="clear">시연 샘플 6건 비우기</button>
               </div>
             </div>
             <button type="button" class="btn primary" id="new-article">＋ 새 기사</button>
@@ -496,6 +513,16 @@
             <button type="button" class="btn tiny" id="set-main-server-use-lan">이 서버 주소로 채우기</button>
           </div>
           <p id="set-main-server-result" class="hint tiny"></p>
+        </div>
+
+        <div class="panel" id="panel-demo-samples">
+          <h2 class="h2">시연 샘플 6건 (가상 울산 뉴스)</h2>
+          <p class="hint">시연용 — 제목·앵커 멘트·리포트 본문·자막·클립 ID·키워드가 채워진 가상의 울산 지역 뉴스 6건(톱 리포트·단신·날씨·속보·기획·엔딩)입니다. 오늘 큐시트와 CG 의뢰 보드에도 함께 들어가며, 기존 기사·큐시트는 지우거나 덮어쓰지 않습니다.</p>
+          <div class="row wrap">
+            <button type="button" class="btn tiny primary" data-sample="seed"><svg class="ic"><use href="#i-sparkle"/></svg>시연 샘플 불러오기</button>
+            <button type="button" class="btn tiny ghost" data-sample="clear">시연 샘플 비우기</button>
+            <span id="sample-count" class="hint tiny"></span>
+          </div>
         </div>
 
         <div class="panel" id="panel-demo-articles">
@@ -832,15 +859,18 @@
 <!-- ───────────── 기사 편집 (전체 화면 시트) -->
 <div id="editor" class="sheet hidden">
   <header class="sheet-head">
-    <button type="button" class="btn tiny ghost" id="ed-close">‹ 닫기</button>
+    <button type="button" class="btn tiny ghost" id="ed-close" title="닫기 (Esc)"><svg class="ic"><use href="#i-close"/></svg><span>닫기</span></button>
     <div class="sheet-title"><span id="ed-mode">새 기사</span><span id="ed-status" class="chip"></span></div>
-    <div class="sheet-actions">
-      <button type="button" class="btn tiny soft" id="ed-cg-request" title="현재 기사로 CG실 작업 의뢰"><svg class="ic"><use href="#i-cg"/></svg>CG 작업 의뢰</button>
-      <button type="button" class="btn tiny ghost js-ed-copy" id="ed-copy-top" title="제목·앵커·본문·자막·키워드를 텍스트로 복사">기사 복사</button>
-      <button type="button" class="btn tiny ghost" id="ed-history-btn">원고 이력</button>
-      <button type="button" class="btn tiny ghost" id="ed-delete">삭제</button>
-      <button type="button" class="btn tiny" id="ed-save" title="작성 상태 그대로 저장만 합니다">임시 저장</button>
-      <button type="button" class="btn tiny primary" id="ed-submit" title="저장하고 데스크 승인 요청으로 보냅니다">송고 (승인 요청)</button>
+    <div class="sheet-actions" role="toolbar" aria-label="기사 작성 핵심 동작">
+      <button type="button" class="btn tiny ed-act ed-act-att" id="ed-att-top" title="현장 사진 첨부 (JPG·PNG, 최대 20장)"><svg class="ic"><use href="#i-image"/></svg><span>사진</span><i class="ed-act-n" id="ed-att-top-count"></i></button>
+      <button type="button" class="btn tiny soft ed-act ed-act-cg" id="ed-cg-request" title="현재 기사로 CG실 작업 의뢰"><svg class="ic"><use href="#i-cg"/></svg><span>CG 의뢰</span></button>
+      <button type="button" class="btn tiny ghost js-ed-copy ed-act" id="ed-copy-top" title="제목·앵커·본문·자막·키워드를 텍스트로 복사"><svg class="ic"><use href="#i-copy"/></svg><span>복사</span></button>
+      <button type="button" class="btn tiny ghost ed-act ed-act-pv" id="ed-pv-toggle" title="미리보기 숨기기 (Alt+P)" aria-pressed="true"><svg class="ic"><use href="#i-eye"/></svg><span>미리보기</span></button>
+      <button type="button" class="btn tiny ghost ed-act" id="ed-history-btn" title="원고 수정 이력"><svg class="ic"><use href="#i-clock"/></svg><span>이력</span></button>
+      <button type="button" class="btn tiny ghost ed-act ed-act-del" id="ed-delete" title="기사 삭제"><svg class="ic"><use href="#i-trash"/></svg><span>삭제</span></button>
+      <span class="ed-act-sep" aria-hidden="true"></span>
+      <button type="button" class="btn tiny ed-act ed-act-save" id="ed-save" title="작성 상태 그대로 저장 (Ctrl+S)"><svg class="ic"><use href="#i-save"/></svg><span>저장</span></button>
+      <button type="button" class="btn tiny primary ed-act ed-act-send" id="ed-submit" title="저장하고 데스크 승인 요청으로 보냅니다 (Ctrl+Enter)"><svg class="ic"><use href="#i-send"/></svg><span>승인 요청</span></button>
     </div>
   </header>
   <div class="sheet-body">
@@ -852,52 +882,57 @@
       <button type="button" data-etab="web">홈페이지</button>
       <button type="button" data-etab="sns">SNS</button>
       <button type="button" data-etab="history">원고 이력</button>
+      <div class="ed-viewseg" id="ed-viewseg" role="group" aria-label="작성·미리보기 전환 (태블릿)">
+        <button type="button" data-vtab="edit" id="ed-vtab-edit" class="on"><svg class="ic"><use href="#i-edit"/></svg>작성</button>
+        <button type="button" data-vtab="preview" id="ed-vtab-preview"><svg class="ic"><use href="#i-eye"/></svg>미리보기</button>
+      </div>
     </div>
     <div class="ed-pane" data-epane="tv">
-    <div class="ed-tv-wrap">
-    <div class="ed-grid">
-      <label class="field wide"><span>제목 *</span><input id="ed-title" placeholder="기사 제목"></label>
-      <label class="field"><span>구분</span>
-        <select id="ed-type">
-          <option>리포트</option><option>단신</option><option>스트레이트</option><option>전화</option><option>중계</option><option>자막</option><option>대담</option>
-          <option>스팟</option><option>인터뷰</option><option>영상</option><option>기타</option>
-        </select>
-      </label>
-      <label class="field"><span>방송 날짜</span><input id="ed-date" type="date"></label>
-      <label class="field"><span>기자 이름</span><input id="ed-author" readonly tabindex="-1" title="작성한 기자"></label>
-      <label class="field"><span>보도유예(엠바고)</span><input id="ed-embargo" type="datetime-local" title="이 시각 전에는 내보내지 않습니다"></label>
-      <label class="field"><span>클립 / 영상 파일명 · ID</span><input id="ed-clip" placeholder="예: 1210_3R_01.mp4"></label>
-      <label class="field"><span>키워드 (쉼표)</span><input id="ed-keywords" placeholder="예: 부산, 교통, 파업"></label>
-      <label class="field wide"><span>앵커 멘트</span>
-        <textarea id="ed-anchor" rows="3" placeholder="앵커가 읽는 멘트"></textarea></label>
-      <label class="field wide"><span>리포트 본문</span>
-        <textarea id="ed-body" rows="14" placeholder="리포트 본문"></textarea>
-        <span class="hint tiny" id="ed-body-limit">본문은 길어도 잘리지 않습니다 · 전체 내용은 오른쪽 미리보기에서 확인</span></label>
-      <label class="field wide"><span>자막 / 수퍼 (한 줄에 하나)</span>
-        <textarea id="ed-subtitles" rows="3" placeholder="예: 부산시 시내버스 노선 개편&#10;다음 달 1일부터 적용"></textarea>
-        <span class="hint tiny" id="ed-subcount">0줄 · 큐시트·인쇄·소니 XML의 sscount에 들어갑니다</span></label>
-      <div class="field wide ed-attach-field" id="ed-attach-field">
-        <span>현장 사진 · 자료 첨부 <i class="hint tiny" id="ed-att-count">0/20</i></span>
-        <div class="att-drop" id="ed-att-drop">
-          <input type="file" id="ed-att-input" accept="image/jpeg,image/png,image/webp,image/gif" multiple hidden>
-          <button type="button" class="btn tiny" id="ed-att-pick"><svg class="ic"><use href="#i-plus"/></svg>사진 선택</button>
-          <span class="hint tiny">JPG · PNG · WEBP · GIF · 한 장 15MB 이하 · 최대 20장 · 여기로 끌어다 놓아도 됩니다</span>
-          <span id="ed-att-state" class="hint tiny"></span>
+    <div class="ed-tv-wrap" id="ed-tv-wrap">
+    <div class="ed-grid ed-grid-v2">
+      <!-- 1행: 제목(전체 폭, 크게) + 예상 소요시간 슬림 박스 -->
+      <div class="ed-row-top">
+        <label class="field ed-f-title"><span class="ed-lbl ed-lbl-top"><svg class="ic"><use href="#i-doc"/></svg>제목 *</span><input id="ed-title" placeholder="기사 제목"></label>
+        <div class="meter ed-meter" id="ed-meter" role="group" aria-label="예상 소요시간">
+          <div class="ed-meter-clock">
+            <span class="ed-meter-lbl"><svg class="ic"><use href="#i-clock"/></svg>예상 소요시간</span>
+            <strong id="ed-duration">00:00</strong>
+          </div>
+          <button type="button" class="btn tiny ed-meter-apply" id="ed-apply-time" title="글자 수로 계산한 예상시간을 소요시간으로 적용"><svg class="ic"><use href="#i-check"/></svg>예상시간 적용</button>
+          <div class="ed-meter-stats">
+            <span id="ed-chars">0자</span>
+            <span id="ed-cps">5.0자/초</span>
+            <span id="ed-chars-space">공백 포함 0자</span>
+            <span id="ed-speed">분당 300자</span>
+          </div>
+          <div class="ed-meter-ctl">
+            <label class="check"><input type="checkbox" id="ed-manual"> 소요시간 직접 입력</label>
+            <input id="ed-duration-input" type="number" min="0" step="1" placeholder="초" disabled aria-label="소요시간(초) 직접 입력">
+            <label class="check ed-breaking"><input type="checkbox" id="ed-breaking"><svg class="ic"><use href="#i-bolt"/></svg>긴급 속보</label>
+          </div>
         </div>
-        <div class="att-grid" id="ed-att-grid"></div>
       </div>
-      <div class="ed-side">
-        <div class="meter">
-          <div class="meter-row"><span>예상 소요시간</span><strong id="ed-duration">00:00</strong></div>
-          <div class="meter-row small"><span id="ed-chars">0자</span><span id="ed-cps">5.0자/초</span></div>
-          <div class="meter-row small"><span id="ed-chars-space">공백 포함 0자</span><span id="ed-speed">분당 300자</span></div>
-          <button type="button" class="btn tiny block" id="ed-apply-time"><svg class="ic"><use href="#i-check"/></svg>예상시간 적용</button>
-          <label class="check"><input type="checkbox" id="ed-manual"> 소요시간 직접 입력</label>
-          <input id="ed-duration-input" type="number" min="0" step="1" placeholder="초" disabled>
-        </div>
+      <!-- 2행: 구분 · 방송 날짜 · 기자 이름 · 보도유예 (4열, 좁으면 2열) -->
+      <div class="ed-meta ed-meta-4">
+        <label class="field"><span class="ed-lbl"><svg class="ic"><use href="#i-flag"/></svg>구분</span>
+          <select id="ed-type">
+            <option>리포트</option><option>단신</option><option>스트레이트</option><option>전화</option><option>중계</option><option>자막</option><option>대담</option>
+            <option>스팟</option><option>인터뷰</option><option>영상</option><option>기타</option>
+          </select>
+        </label>
+        <label class="field"><span class="ed-lbl"><svg class="ic"><use href="#i-calendar"/></svg>방송 날짜</span><input id="ed-date" type="date"></label>
+        <label class="field"><span class="ed-lbl"><svg class="ic"><use href="#i-user"/></svg>기자 이름</span><input id="ed-author" readonly tabindex="-1" title="작성한 기자"></label>
+        <label class="field"><span class="ed-lbl"><svg class="ic"><use href="#i-clock"/></svg>보도유예(엠바고)</span><input id="ed-embargo" type="datetime-local" title="이 시각 전에는 내보내지 않습니다"></label>
+      </div>
+      <!-- 3행: 클립 · 키워드 · 기획 메모 (3열) -->
+      <div class="ed-meta ed-meta-3">
+        <label class="field"><span class="ed-lbl"><svg class="ic"><use href="#i-clip"/></svg>클립 / 영상 파일명 · ID</span><input id="ed-clip" placeholder="예: 1210_3R_01.mp4"></label>
+        <label class="field"><span class="ed-lbl"><svg class="ic"><use href="#i-key"/></svg>키워드 (쉼표)</span><input id="ed-keywords" placeholder="예: 부산, 교통, 파업"></label>
+        <label class="field"><span class="ed-lbl"><svg class="ic"><use href="#i-note"/></svg>기획 메모</span><input id="ed-memo" placeholder="취재 메모 (선택)" maxlength="500"></label>
+      </div>
+      <!-- 잠금·데스크 의견 (있을 때만 보임) -->
+      <div class="ed-alerts">
         <div id="ed-lock" class="lockcard hidden"></div>
-        <label class="check"><input type="checkbox" id="ed-breaking"> 긴급 속보로 표시</label>
-        <label class="field"><span>기획 메모</span><input id="ed-memo" placeholder="취재 메모 (선택)" maxlength="500"></label>
         <div id="ed-review" class="reviewbox hidden"></div>
         <div id="ed-review-actions" class="review-actions hidden">
           <input id="ed-review-note" placeholder="데스크 의견 · 반려 사유">
@@ -906,15 +941,35 @@
             <button type="button" class="btn tiny danger" data-review="reject"><svg class="ic"><use href="#i-close"/></svg>반려</button>
           </div>
         </div>
-        <p class="hint tiny" id="ed-meta"></p>
       </div>
+      <!-- 핵심 작성: 앵커 멘트 → 리포트 본문 (첫 화면에 넓고 크게) -->
+      <label class="field wide ed-main ed-f-anchor"><span class="ed-lbl ed-lbl-main"><svg class="ic"><use href="#i-mic"/></svg>앵커 멘트</span>
+        <textarea id="ed-anchor" rows="4" placeholder="앵커가 읽는 멘트"></textarea></label>
+      <label class="field wide ed-main ed-f-body"><span class="ed-lbl ed-lbl-main"><svg class="ic"><use href="#i-doc"/></svg>리포트 본문</span>
+        <textarea id="ed-body" rows="10" placeholder="리포트 본문"></textarea>
+        <span class="hint tiny" id="ed-body-limit">본문은 길어도 잘리지 않습니다 · 아래 모서리를 끌어 크기를 조절할 수 있습니다 · 전체 내용은 오른쪽 미리보기에서 확인</span></label>
+      <label class="field wide ed-f-subs"><span class="ed-lbl"><svg class="ic"><use href="#i-cc"/></svg>자막 / 수퍼 (한 줄에 하나)</span>
+        <textarea id="ed-subtitles" rows="3" placeholder="예: 부산시 시내버스 노선 개편&#10;다음 달 1일부터 적용"></textarea>
+        <span class="hint tiny" id="ed-subcount">0줄 · 큐시트·인쇄·소니 XML의 sscount에 들어갑니다</span></label>
+      <div class="field wide ed-attach-field" id="ed-attach-field">
+        <span class="ed-lbl"><svg class="ic"><use href="#i-image"/></svg>현장 사진 · 자료 첨부 <i class="hint tiny" id="ed-att-count">0/20</i></span>
+        <div class="att-drop" id="ed-att-drop">
+          <input type="file" id="ed-att-input" accept="image/jpeg,image/png,image/webp,image/gif" multiple hidden>
+          <button type="button" class="btn tiny" id="ed-att-pick"><svg class="ic"><use href="#i-plus"/></svg>사진 선택</button>
+          <span class="hint tiny">JPG · PNG · WEBP · GIF · 한 장 15MB 이하 · 최대 20장 · 여기로 끌어다 놓아도 됩니다</span>
+          <span id="ed-att-state" class="hint tiny"></span>
+        </div>
+        <div class="att-grid" id="ed-att-grid"></div>
+      </div>
+      <p class="hint tiny ed-meta-line" id="ed-meta"></p>
     </div>
     <aside class="ed-preview" id="ed-preview" aria-label="방송 원고 미리보기">
       <div class="edpv-head">
         <div class="edpv-title-row">
-          <span class="edpv-kicker">방송 원고 미리보기</span>
+          <span class="edpv-kicker"><svg class="ic"><use href="#i-eye"/></svg>방송 원고 미리보기</span>
           <span class="cg-badge hidden" id="ed-cg-badge"></span>
           <span class="edpv-saved" id="edpv-saved">저장됨</span>
+          <button type="button" class="pvt edpv-hide" id="ed-pv-hide" title="미리보기 숨기기 (Alt+P)" aria-label="미리보기 숨기기"><svg class="ic"><use href="#i-eye-off"/></svg></button>
         </div>
         <div class="pv-tools" role="group" aria-label="미리보기 글자 크기와 줄 간격">
           <span class="pv-tools-lbl">글자</span>
@@ -954,7 +1009,7 @@
         <span id="edpv-time" class="edpv-time">00:00</span>
       </div>
       <div class="edpv-foot">
-        <button type="button" class="btn tiny primary js-ed-copy" id="ed-copy">기사 복사</button>
+        <button type="button" class="btn tiny primary js-ed-copy" id="ed-copy"><svg class="ic"><use href="#i-copy"/></svg>기사 복사</button>
         <span class="hint tiny">앵커·본문·자막·키워드를 한 번에 복사</span>
       </div>
     </aside>
@@ -1011,6 +1066,21 @@
       </div>
     </div>
   </div>
+  <footer class="ed-utilbar" id="ed-utilbar" aria-label="편집 요약과 단축키">
+    <div class="ed-ub-stats">
+      <span class="ed-ub-time" title="예상 소요시간"><svg class="ic"><use href="#i-clock"/></svg><b id="edub-time">00:00</b></span>
+      <span id="edub-chars">공백 제외 0자</span>
+      <span id="edub-chars-space">공백 포함 0자</span>
+      <span class="ed-ub-saved" id="edub-saved">저장됨</span>
+    </div>
+    <div class="ed-ub-keys" aria-hidden="true">
+      <span><kbd>Ctrl</kbd>+<kbd>S</kbd> 저장</span>
+      <span><kbd>Ctrl</kbd>+<kbd>Enter</kbd> 승인 요청</span>
+      <span><kbd>Alt</kbd>+<kbd>P</kbd> 미리보기</span>
+      <span><kbd>Alt</kbd>+<kbd>1</kbd>~<kbd>6</kbd> 탭</span>
+      <span><kbd>Esc</kbd> 닫기</span>
+    </div>
+  </footer>
 </div>
 
 <!-- 공지 작성/수정 -->

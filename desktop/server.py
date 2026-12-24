@@ -1354,6 +1354,17 @@ class Handler(BaseHTTPRequestHandler):
         actor = need_admin(ctx)
         return {"ok": True, **ctx["app"].store.clear_demo_articles(actor)}
 
+    # ------------------------------------------------------------ v2.1.1 시연 샘플 6건(가상 울산 뉴스)
+    @route("POST", r"/api/demo/samples/seed")
+    def api_demo_samples_seed(self, ctx):
+        actor = need_admin(ctx)
+        return {"ok": True, **ctx["app"].store.seed_demo_samples(actor)}
+
+    @route("POST", r"/api/demo/samples/clear")
+    def api_demo_samples_clear(self, ctx):
+        actor = need_admin(ctx)
+        return {"ok": True, **ctx["app"].store.clear_demo_samples(actor)}
+
     # ------------------------------------------------------------ v2.0 태블릿 생방송 뷰어
     def _viewer_news(self, q: dict) -> str:
         news = str(q.get("news") or q.get("program") or "").strip()

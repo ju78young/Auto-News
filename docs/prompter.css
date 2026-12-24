@@ -300,3 +300,62 @@ body.light .item .cc span { color: #1f4f8a; border-color: #b8d3f2; background: #
 }
 .item .stchip.err, .item .stchip.st-rejected { color: #fecaca; border-color: #b91c1c; background: rgba(185, 28, 28, .22); }
 .item .stchip.st-submitted { color: #bfdbfe; border-color: #1d4ed8; background: rgba(29, 78, 216, .22); }
+
+/* ═══════════════ v2.1.1 — 큰 아이콘 + 짧은 한글 라벨 컨트롤 (저조도 대비) ═══════════════ */
+.pic { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.pcontrols button, .pright button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; }
+.pcontrols { gap: 8px 12px; }
+.pcontrols button { height: 42px; min-width: 44px; padding: 0 12px; font-size: 13.5px; font-weight: 800; border-radius: 10px; }
+.pcontrols button:hover { background: #223148; border-color: #3a5170; }
+.pcontrols button .plbl { font-size: 13px; font-weight: 800; letter-spacing: -.1px; }
+.pcontrols button.play { min-width: 104px; background: #1f4f8f; border-color: #3b82f6; color: #fff; }
+.pcontrols button.play:hover { background: #245aa3; }
+.pcontrols button.play.on { background: #b91c3c; border-color: #fb7185; color: #fff; }
+.pcontrols button.pstep { min-width: 38px; width: 38px; padding: 0; height: 38px; background: #1b2a3d; }
+.pcontrols button.toggle.on { background: #1d4ed8; border-color: #60a5fa; color: #fff; box-shadow: 0 0 0 2px rgba(59, 130, 246, .25); }
+.pcontrols .lab { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: #b6c4d6; font-weight: 700; }
+.pcontrols .lab .pic { width: 15px; height: 15px; color: #8ab4f8; }
+.pcontrols .val { font-size: 13px; font-weight: 800; color: #fff; width: 32px; }
+.pright button { padding: 6px 10px; font-size: 12.5px; font-weight: 700; gap: 4px; }
+.pright button .pic { width: 15px; height: 15px; }
+.pgroup-tools { gap: 6px; }
+.pvoice .lab { display: inline-flex; align-items: center; gap: 3px; }
+.pvoice .lab .pic { width: 14px; height: 14px; color: #8ab4f8; }
+@media (max-width: 1360px) {
+  .pcontrols { gap: 6px 8px; }
+  .pcontrols button { padding: 0 9px; }
+  .pcontrols input[type="range"] { width: 92px; }
+}
+@media (max-width: 1150px) {
+  .pcontrols button .plbl { font-size: 12px; }
+  .pcontrols .phint { display: none; }
+  .pcontrols { padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px)); }
+  body { padding-bottom: 72px; }
+}
+@media (max-width: 760px) {
+  .pcontrols { gap: 5px; padding-left: 8px; padding-right: 8px; }
+  .pcontrols button { height: 40px; padding: 0 8px; }
+  .pcontrols button .plbl { font-size: 12px; }
+  .pcontrols button.play { min-width: 84px; }
+  .pright button { padding: 6px 8px; }
+  .pright button .plbl { display: none; }
+  .pcontrols .gsize .lab { display: none; }
+  body { padding-bottom: 150px; }
+}
+@media (max-width: 520px) {
+  .pcontrols button .plbl { display: none; }
+  .pcontrols button.play .plbl { display: inline; }
+  .pcontrols { gap: 4px; }
+  .pcontrols input[type="range"] { width: 62px; }
+  .pcontrols .gsize, .pcontrols .gspeed .lab { display: flex; }
+}
+
+/* v2.1.1 — 컨트롤 한 줄 유지: 좁은 데스크톱에서는 단축키 힌트를 접고, 폰에서는 가로 스크롤 한 줄 */
+@media (max-width: 1600px) { .pcontrols .phint { display: none; } }
+@media (max-width: 760px) {
+  .pcontrols { flex-wrap: nowrap; overflow-x: auto; justify-content: flex-start; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  .pcontrols::-webkit-scrollbar { display: none; }
+  .pcontrols .pgroup { flex: none; }
+  body { padding-bottom: 100px; }
+  .toast { bottom: 76px; }
+}

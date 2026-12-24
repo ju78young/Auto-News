@@ -178,6 +178,59 @@
     });
   }
 
+  /* ───────────── v2.1.1 기사 작성기 — 미리보기 숨기기·태블릿 작성/미리보기 전환 ───────────── */
+  const PVH_KEY = 'nd.edpv.hidden';
+  let pvHidden = false;
+  try { pvHidden = localStorage.getItem(PVH_KEY) === '1'; } catch (e) { pvHidden = false; }
+  function isTabletPv() {
+    try { return window.matchMedia('(min-width: 768px) and (max-width: 1023px)').matches; } catch (e) { return false; }
+  }
+  function editorPvShown() {
+    const wrap = $('#ed-tv-wrap');
+    if (!wrap) return true;
+    if (isTabletPv()) return wrap.classList.contains('pv-tab-preview');
+    return !pvHidden;
+  }
+  function applyPreviewVisibility() {
+    const wrap = $('#ed-tv-wrap');
+    if (!wrap) return;
+    wrap.classList.toggle('pv-hidden', !!pvHidden);
+    const shown = editorPvShown();
+    const btn = $('#ed-pv-toggle');
+    if (btn) {
+      btn.setAttribute('aria-pressed', shown ? 'true' : 'false');
+      btn.title = (shown ? '미리보기 숨기기' : '미리보기 보이기') + ' (Alt+P)';
+      const use = btn.querySelector('use');
+      if (use) use.setAttribute('href', shown ? '#i-eye' : '#i-eye-off');
+    }
+    const hide = $('#ed-pv-hide');
+    if (hide) hide.title = (isTabletPv() ? '작성 화면으로' : '미리보기 숨기기') + ' (Alt+P)';
+    const tabPrev = wrap.classList.contains('pv-tab-preview');
+    $$('#ed-viewseg button[data-vtab]').forEach(b => {
+      b.classList.toggle('on', b.dataset.vtab === 'preview' ? tabPrev : !tabPrev);
+    });
+  }
+  function setPreviewShown(show) {
+    const wrap = $('#ed-tv-wrap');
+    if (!wrap) return;
+    if (isTabletPv()) {
+      wrap.classList.toggle('pv-tab-preview', !!show);
+    } else {
+      pvHidden = !show;
+      try { localStorage.setItem(PVH_KEY, pvHidden ? '1' : '0'); } catch (e) { /* 저장 못해도 이번엔 동작 */ }
+    }
+    applyPreviewVisibility();
+  }
+  function togglePreview() { setPreviewShown(!editorPvShown()); }
+  function resetEditorView() {
+    const wrap = $('#ed-tv-wrap');
+    if (wrap) wrap.classList.remove('pv-tab-preview');
+    applyPreviewVisibility();
+  }
+  window.addEventListener('resize', () => {
+    if ($('#editor') && !$('#editor').classList.contains('hidden')) applyPreviewVisibility();
+  });
+
   /* 기사 복사 — 제목·구분·기자·앵커 멘트·본문·자막·키워드를 한 번에 텍스트로 */
   function copyTextToClipboard(text) {
     window.__NDLastCopied = text;
@@ -1062,6 +1115,7 @@
     $('#ed-submit').classList.toggle('hidden', !owner || a.status === 'approved');
     $('#ed-delete').classList.toggle('hidden', !(owner || isDesk()) || S.edNew);
     $('#editor').classList.remove('hidden');
+    resetEditorView();
     document.body.style.overflow = 'hidden';
     setTimeout(() => $('#ed-title').focus(), 50);
     stopLockTimer();
@@ -1123,12 +1177,20 @@
   function resetEditorBaseline() { S.edBaseline = S.editing ? editorSnapshot() : ''; updateSavedIndicators(); }
   function updateSavedIndicators() {
     const el = $('#edpv-saved');
-    if (!el) return;
     const dirty = isEditorDirty();
-    el.classList.remove('dirty', 'ok', 'new');
-    if (dirty) { el.textContent = '저장 안 됨 · 변경 있음'; el.classList.add('dirty'); }
-    else if (S.edNew) { el.textContent = '새 기사 · 아직 저장 전'; el.classList.add('new'); }
-    else { el.textContent = '저장됨'; el.classList.add('ok'); }
+    const label = dirty ? '저장 안 됨 · 변경 있음' : (S.edNew ? '새 기사 · 아직 저장 전' : '저장됨');
+    const cls = dirty ? 'dirty' : (S.edNew ? 'new' : 'ok');
+    if (el) {
+      el.classList.remove('dirty', 'ok', 'new');
+      el.textContent = label;
+      el.classList.add(cls);
+    }
+    const ub = $('#edub-saved');
+    if (ub) {
+      ub.classList.remove('dirty', 'ok', 'new');
+      ub.textContent = label;
+      ub.classList.add(cls);
+    }
   }
   function editorPreviewStats() {
     const anchor = $('#ed-anchor').value || '';
@@ -1194,8 +1256,13 @@
 
   function switchEdTab(tab) {
     S.edTab = tab;
-    $$('#ed-tabs button').forEach(b => b.classList.toggle('on', b.dataset.etab === tab));
+    $$('#ed-tabs button[data-etab]').forEach(b => b.classList.toggle('on', b.dataset.etab === tab));
     $$('#editor .ed-pane').forEach(p => p.classList.toggle('hidden', p.dataset.epane !== tab));
+    const pvBtn = $('#ed-pv-toggle');
+    if (pvBtn) pvBtn.classList.toggle('hidden', tab !== 'tv');
+    const seg = $('#ed-viewseg');
+    if (seg) seg.classList.toggle('hidden', tab !== 'tv');
+    if (tab === 'tv') applyPreviewVisibility();
     if (tab === 'supers') renderSupersView();
     if (tab === 'history' && S.editing && !S.edNew) loadEditorRevisions(S.editing.id);
     if (tab === 'history' && S.edNew) $('#ed-history-list').innerHTML = '<p class="hint tiny">새 기사입니다. 먼저 저장하면 이력이 쌓입니다.</p>';
@@ -1351,6 +1418,10 @@
     if (!d.duration_manual) $('#ed-duration-input').value = sec;
     const n = d.subtitles.split(/\r?\n/).filter(x => x.trim()).length;
     $('#ed-subcount').textContent = n + '줄 · 큐시트·인쇄·소니 XML의 sscount에 들어갑니다';
+    // 하단 고정 유틸리티 바도 같은 숫자로 맞춘다
+    const ubT = $('#edub-time'); if (ubT) ubT.textContent = mmss(sec);
+    const ubC = $('#edub-chars'); if (ubC) ubC.textContent = '공백 제외 ' + chars.toLocaleString() + '자';
+    const ubCS = $('#edub-chars-space'); if (ubCS) ubCS.textContent = '공백 포함 ' + charsSpace.toLocaleString() + '자';
     if (S.edTab === 'supers') renderSupersView();
   }
 
@@ -1420,7 +1491,7 @@
     $('#ed-save').addEventListener('click', () => saveEditor(false));
     $('#ed-submit').addEventListener('click', () => saveEditor(true));
     $('#ed-delete').addEventListener('click', deleteEditor);
-    ['#ed-title', '#ed-type', '#ed-date', '#ed-clip', '#ed-keywords', '#ed-anchor', '#ed-body',
+    ['#ed-title', '#ed-type', '#ed-date', '#ed-clip', '#ed-keywords', '#ed-memo', '#ed-anchor', '#ed-body',
      '#ed-subtitles', '#ed-embargo', '#ed-breaking'].forEach(sel => {
       const el = $(sel);
       if (!el) return;
@@ -1441,7 +1512,14 @@
     if (edTabs) edTabs.addEventListener('click', (e) => {
       const b = e.target.closest('button[data-etab]');
       if (b) switchEdTab(b.dataset.etab);
+      const v = e.target.closest('button[data-vtab]');
+      if (v) setPreviewShown(v.dataset.vtab === 'preview');
     });
+    // v2.1.1 — 미리보기 숨기기/보이기 (상단 핵심 액션 · 미리보기 헤더 · Alt+P)
+    const pvToggle = $('#ed-pv-toggle');
+    if (pvToggle) pvToggle.addEventListener('click', togglePreview);
+    const pvHide = $('#ed-pv-hide');
+    if (pvHide) pvHide.addEventListener('click', togglePreview);
     const histBtn = $('#ed-history-btn');
     if (histBtn) histBtn.addEventListener('click', () => switchEdTab('history'));
     const cgBtn = $('#ed-cg-request');
@@ -1473,7 +1551,27 @@
       if (b) reviewEditor(b.dataset.review);
     });
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && !$('#editor').classList.contains('hidden')) requestCloseEditor();
+      if ($('#editor').classList.contains('hidden')) return;
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && !e.shiftKey && !e.altKey && (e.key === 's' || e.key === 'S')) {
+        e.preventDefault();
+        if (!$('#ed-save').disabled) saveEditor(false);
+        return;
+      }
+      if (mod && !e.altKey && e.key === 'Enter') {
+        e.preventDefault();
+        const sb = $('#ed-submit');
+        if (sb && !sb.classList.contains('hidden') && !sb.disabled) saveEditor(true);
+        return;
+      }
+      if (e.altKey && !mod && (e.key === 'p' || e.key === 'P')) { e.preventDefault(); togglePreview(); return; }
+      if (e.altKey && !mod && /^[1-6]$/.test(e.key)) {
+        e.preventDefault();
+        const b = $$('#ed-tabs button[data-etab]')[Number(e.key) - 1];
+        if (b) switchEdTab(b.dataset.etab);
+        return;
+      }
+      if (e.key === 'Escape') requestCloseEditor();
     });
   }
 
@@ -2370,7 +2468,7 @@
         <span class="badge ${esc(a.badge || '–')}">${esc(a.badge || '–')}</span>
         <span class="ap-t">
           <b>${esc(a.title)}</b>
-          <small>${esc(a.type || '')} · ${esc(a.author || '')} · ${esc(a.air_date || '')} · <span class="ap-st st-${esc(st)}">${esc(a.status_label || STATUS_LABEL[st] || st)}</span>${a.is_demo ? ' · 테스트' : ''}</small>
+          <small>${esc(a.type || '')} · ${esc(a.author || '')} · ${esc(a.air_date || '')} · <span class="ap-st st-${esc(st)}">${esc(a.status_label || STATUS_LABEL[st] || st)}</span>${a.is_sample ? ' · 시연' : (a.is_demo ? ' · 테스트' : '')}</small>
           <em class="ap-ex">${esc(a.excerpt || a.anchor_excerpt || '본문 없음')}</em>
         </span>
         <span class="ap-dur">${esc(a.duration_text || mmss(a.duration_sec || 0))}</span>
@@ -2975,6 +3073,8 @@
     const cnt = $('#ed-att-count');
     const list = S.edAttachments || [];
     if (cnt) cnt.textContent = list.length + '/20';
+    const topCnt = $('#ed-att-top-count');
+    if (topCnt) topCnt.textContent = list.length ? String(list.length) : '';
     if (!grid) return;
     if (!list.length) {
       grid.innerHTML = '<p class="hint tiny">올린 사진이 없습니다. [사진 선택]을 누르거나 여기로 끌어다 놓으세요.</p>';
@@ -3070,6 +3170,8 @@
     const input = $('#ed-att-input');
     const pick = $('#ed-att-pick');
     if (pick && input) pick.addEventListener('click', () => input.click());
+    const topPick = $('#ed-att-top');
+    if (topPick && input) topPick.addEventListener('click', () => input.click());
     if (input) input.addEventListener('change', () => { const files = input.files; uploadEditorFiles(files); input.value = ''; });
     if (field) {
       ['dragenter', 'dragover'].forEach(ev => field.addEventListener(ev, (e) => {
@@ -3919,6 +4021,41 @@ NEWSDESK_GOOGLE_CLIENT_ID / NEWSDESK_GOOGLE_CLIENT_SECRET 환경변수를 설정
       const m = $('#demo-menu'); if (m) m.classList.toggle('hidden');
     });
     document.addEventListener('click', () => { const m = $('#demo-menu'); if (m) m.classList.add('hidden'); });
+    // v2.1.1 — 시연 샘플 6건(가상 울산 뉴스) 불러오기/비우기
+    const runSampleSeed = guard(async (btn) => {
+      $('#demo-menu') && $('#demo-menu').classList.add('hidden');
+      if (btn) btn.disabled = true;
+      try {
+        const r = await API.seedDemoSamples();
+        if (r.added) {
+          toast(`시연 샘플 ${r.added}건을 넣었습니다.` + (r.cue_added ? ` (오늘 큐시트 ${r.cue_added}건 편성` + (r.cg_added ? ` · CG 의뢰 ${r.cg_added}건` : '') + ')' : ''));
+        } else {
+          toast(`시연 샘플 ${r.existing || 0}건이 이미 있습니다.`);
+        }
+        await loadArticles();
+        await refreshStatus();
+        if (S.view === 'cuesheet') await loadCue();
+        if (S.view === 'cgrequests') await loadCgRequests();
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+    document.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-sample]');
+      if (!b) return;
+      if (b.dataset.sample === 'seed') { runSampleSeed(b); return; }
+      guard(async () => {
+        $('#demo-menu') && $('#demo-menu').classList.add('hidden');
+        const ok = await confirmBox('시연 샘플(is_sample)만 지웁니다. 실제 운영 기사와 테스트 기사 50건은 그대로 돕니다. 계속할까요?', '시연 샘플 비우기');
+        if (!ok) return;
+        const r = await API.clearDemoSamples();
+        toast(`시연 샘플 ${r.removed}건을 지웠습니다.` + (r.skipped ? ` (확정 큐시트에 묶인 ${r.skipped}건은 남음)` : ''));
+        await loadArticles();
+        await refreshStatus();
+        if (S.view === 'cuesheet') await loadCue();
+        if (S.view === 'cgrequests') await loadCgRequests();
+      })();
+    });
     $('#pw-change').addEventListener('click', guard(async () => {
       await API.changeAdminPassword($('#pw-current').value, $('#pw-new').value);
       $('#pw-current').value = ''; $('#pw-new').value = '';
