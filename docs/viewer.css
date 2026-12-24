@@ -214,3 +214,13 @@ body.viewer.light .memo b { color: #92400e; }
   #v-chip-live { display: none; }
   .btheader .val { font-size: 25px; }
 }
+
+/* v2.2 — 실시간 속보 반영 배너 */
+.vlive {
+  position: sticky; top: 0; z-index: 60; display: flex; align-items: center; gap: 8px;
+  padding: 12px 20px; font-size: 17px; font-weight: 900; color: #fff;
+  background: #991b1b; border-bottom: 2px solid #fca5a5; box-shadow: 0 6px 18px rgba(0, 0, 0, .35);
+}
+.vlive span { font-weight: 700; color: #fee2e2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vlive.clear { background: #065f46; border-bottom-color: #6ee7b7; }
+body.light .vlive { color: #fff; }

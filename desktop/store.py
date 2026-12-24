@@ -215,7 +215,7 @@ DISPATCH_STATUS = ["예정", "진행", "완료", "취소"]
 STAFF_FIELDS = ("writer", "anchor", "td", "pd")
 STAFF_MAX = 40
 CUE_STATUS = {"draft": "작성중", "confirmed": "확정"}
-DEFAULT_CPS = 5.0  # 초당 글자 수(한국어 뉴스 원고 기준 분당 약 300자)
+DEFAULT_CPS = 5.5  # 초당 글자 수(한국어 뉴스 아나운서 평균 분당 약 330자)
 
 DEFAULT_SETTINGS = {
     "channel_title": "뉴스 데스크",
@@ -798,6 +798,7 @@ class Store:
         self.snapshot_state_path = os.path.join(self.data_dir, "snapshot_auto_state.json")
         self.lock = threading.RLock()
         self.on_change = None          # (key: str) -> None   (드라이브 동기화 예약용)
+        self.on_event = None           # (event: dict) -> None  (SSE 실시간 동기화용)
         self.change_count = 0
         for d in (self.data_dir, self.articles_dir, self.cuesheets_dir, self.notices_dir,
                   self.planning_dir, self.revisions_dir, self.snapshots_dir, self.inbox_dir,
@@ -1638,6 +1639,7 @@ class Store:
             doc = self._normalize_cue(doc)
             _atomic_write(path, _dump(doc))
             self._changed(f"cuesheets/{name}")
+            self._emit_cue_event(doc, {"name": actor_name or "시스템"}, {"action": "cue_update"})
             self.export_after_change(doc.get("date"), doc.get("news_id"))
             changed_cues += 1
         return changed_cues
@@ -2811,6 +2813,8 @@ class Store:
         items = []
         total = 0
         used = 0
+        est_total = 0
+        est_used = 0
         for idx, it in enumerate(doc.get("items") or []):
             it = dict(it)
             it["id"] = it.get("id") or "it_" + secrets.token_hex(4)
@@ -2896,9 +2900,19 @@ class Store:
             it["duration_text"] = mmss(it["duration_sec"])
             it["start_offset"] = total
             it["start_text"] = mmss(total)
+            # v2.2 — 한국어 낭독 속도 기준 실시간 예상 낭독 시간(공백 제외 글자 수 ÷ 분당 속도)
+            try:
+                est = calc_duration_sec(it.get("anchor") or "", it.get("body") or "", self.read_cps)
+            except Exception:
+                est = 0
+            it["est_read_sec"] = est
+            it["est_read_text"] = mmss(est)
+            it["char_count"] = char_count((it.get("anchor") or "") + (it.get("body") or ""))
             total += it["duration_sec"]
             if it["status"] != "SKIP" and not it["float"]:
                 used += it["duration_sec"]
+                est_used += est
+            est_total += est
             items.append(it)
         doc["items"] = items
         doc["total_duration_sec"] = total
@@ -2910,6 +2924,20 @@ class Store:
         doc["article_count"] = sum(1 for it in items if not it["custom"])
         doc["custom_count"] = sum(1 for it in items if it["custom"])
         doc["subtitle_count"] = sum(it["subtitle_count"] for it in items)
+        doc["read_cps"] = self.read_cps
+        doc["read_cpm"] = int(round(self.read_cps * 60))
+        doc["est_read_sec"] = est_total
+        doc["est_read_text"] = mmss(est_total)
+        doc["used_est_read_sec"] = est_used
+        doc["used_est_read_text"] = mmss(est_used)
+        doc["breaking_count"] = sum(1 for it in items if it.get("breaking"))
+        doc["has_breaking"] = doc["breaking_count"] > 0
+        doc["breaking_items"] = [
+            {"id": it["id"], "order": it["order"], "title": it["title"], "article_id": it["article_id"]}
+            for it in items if it.get("breaking")
+        ]
+        if not isinstance(doc.get("breaking_event"), dict):
+            doc["breaking_event"] = {}
         doc["finalized"] = bool(doc.get("finalized"))
         doc["finalized_at"] = str(doc.get("finalized_at") or "")
         doc["finalized_by"] = str(doc.get("finalized_by") or "")
@@ -3023,6 +3051,8 @@ class Store:
             "breaking": bool(raw.get("breaking", base.get("breaking"))),
             "clip_id": str(raw.get("clip_id") or base.get("clip_id") or "")[:80],
             "note": str(raw.get("note") or base.get("note") or "")[:300],
+            "anchor": str(raw.get("anchor") if "anchor" in raw else base.get("anchor") or "")[:20000],
+            "body": str(raw.get("body") if "body" in raw else base.get("body") or "")[:60000],
             "subtitles": [], "embargo_at": "",
             "fmt": str(raw.get("fmt") if "fmt" in raw else base.get("fmt") or ""),
             "placeholder": bool(raw.get("placeholder") if "placeholder" in raw else base.get("placeholder")),
@@ -3066,7 +3096,7 @@ class Store:
                             for k in ("title", "type", "duration_sec", "status", "note",
                                       "breaking", "author", "clip_id", "read", "audio",
                                       "prompter", "slate", "icons", "float", "break", "row_kind",
-                                      "fmt", "placeholder", "mic"):
+                                      "fmt", "placeholder", "mic", "anchor", "body"):
                                 if k in raw:
                                     merged[k] = raw[k]
                             if "mic" not in raw:
@@ -3100,6 +3130,21 @@ class Store:
             if not staff["writer"]:
                 # 새로 만드는 큐시트는 저장한 사람을 작성자로 남긴다(화면에서 고칠 수 있음)
                 staff["writer"] = str(actor.get("name", "") or "")[:STAFF_MAX]
+            old_breaking = {it["id"]: bool(it.get("breaking")) for it in current["items"]}
+            ev_action = "cue_update"
+            ev_title = ""
+            ev_item_id = ""
+            if items_in is not None:
+                for it in items:
+                    if it.get("breaking") and not old_breaking.get(it["id"], False):
+                        ev_action, ev_title, ev_item_id = "breaking_on", it.get("title", ""), it["id"]
+                        break
+                if ev_action == "cue_update":
+                    now_ids = {it["id"] for it in items if it.get("breaking")}
+                    for it in current["items"]:
+                        if old_breaking.get(it["id"]) and it["id"] not in now_ids:
+                            ev_action, ev_title, ev_item_id = "breaking_clear", it.get("title", ""), it["id"]
+                            break
             doc = {
                 **current,
                 "items": items,
@@ -3112,21 +3157,166 @@ class Store:
                 "updated_by": actor.get("name", ""),
                 "rev": int(current.get("rev", 1)) + 1,
             }
+            if ev_action.startswith("breaking"):
+                self._set_breaking_event(doc, actor, ev_action, ev_title, ev_item_id,
+                                         ev_action == "breaking_on")
             doc = self._normalize_cue(doc)
             _atomic_write(self._cue_path(doc["date"], doc["news_id"]), _dump(doc))
             self._changed(f"cuesheets/cue_{doc['date']}_{doc['news_id']}.json")
+            self._emit_cue_event(doc, actor, {"action": ev_action, "title": ev_title,
+                                               "item_id": ev_item_id, "breaking": ev_action != "breaking_clear"})
             self.export_after_change(doc["date"], doc["news_id"])
         return doc
 
-    def _write_cue(self, doc: dict, actor: dict) -> dict:
+    def _emit_event(self, ev: dict) -> None:
+        cb = getattr(self, "on_event", None)
+        if cb:
+            try:
+                cb(ev)
+            except Exception:
+                pass
+
+    def _emit_cue_event(self, doc: dict, actor: dict | None, event: dict | None = None,
+                        action: str | None = None) -> dict:
+        ev = {"type": "cue_change", "date": doc.get("date"), "news": doc.get("news_id"),
+              "rev": doc.get("rev", 1), "at": doc.get("updated_at") or now_iso(),
+              "by": (actor or {}).get("name", ""), "action": action or "cue_update",
+              "title": "", "item_id": "", "breaking": False}
+        if event:
+            ev.update({k: v for k, v in event.items() if v is not None})
+        self._emit_event(ev)
+        return ev
+
+    def _set_breaking_event(self, doc: dict, actor: dict | None, action: str, title: str,
+                            item_id: str, breaking: bool) -> dict:
+        ev = {"action": action, "at": doc.get("updated_at") or now_iso(),
+              "by": (actor or {}).get("name", ""), "title": title or "", "item_id": item_id or "",
+              "rev": doc.get("rev", 1), "breaking": bool(breaking),
+              "seq": f"{doc.get('rev', 1)}-{int(time.time() * 1000)}"}
+        doc["breaking_event"] = ev
+        return ev
+
+    def _write_cue(self, doc: dict, actor: dict, event: dict | None = None) -> dict:
         doc["updated_at"] = now_iso()
         doc["updated_by"] = actor.get("name", "")
         doc["rev"] = int(doc.get("rev", 1)) + 1
+        action = str((event or {}).get("action") or "cue_update")
+        if action.startswith("breaking"):
+            self._set_breaking_event(doc, actor, action, (event or {}).get("title", ""),
+                                     (event or {}).get("item_id", ""), bool((event or {}).get("breaking")))
         doc = self._normalize_cue(doc)
         _atomic_write(self._cue_path(doc["date"], doc["news_id"]), _dump(doc))
         self._changed(f"cuesheets/cue_{doc['date']}_{doc['news_id']}.json")
+        ev = {"action": action, "title": (event or {}).get("title", ""),
+              "item_id": (event or {}).get("item_id", ""),
+              "breaking": bool((event or {}).get("breaking"))}
+        self._emit_cue_event(doc, actor, ev)
         self.export_after_change(doc["date"], doc["news_id"])
         return doc
+
+    def breaking_action(self, date: str, news_id: str | None, payload: dict, actor: dict) -> dict:
+        """v2.2 — 속보 삽입·온에어 긴급 교체·속보 해제. 방송 중 잠긴 큐시트에서도 데스크가 즉시 반영한다."""
+        if not isinstance(payload, dict):
+            raise ValidationError("요청 값이 올바르지 않습니다.")
+        if not has_perm(actor, "cue.edit"):
+            raise PermissionDenied("큐시트 편성은 데스크만 할 수 있습니다.")
+        action = str(payload.get("action") or "insert").strip().lower()
+        with self.lock:
+            doc = self.get_cuesheet(date, news_id, create=True)
+            items = doc["items"]
+            if action in ("clear", "breaking_clear", "release"):
+                item_id = str(payload.get("item_id") or payload.get("replace_item_id") or "").strip()
+                cleared = []
+                if item_id:
+                    it = next((x for x in items if x["id"] == item_id), None)
+                    if not it:
+                        raise NotFound("큐시트 항목을 찾을 수 없습니다.")
+                    if it.get("breaking"):
+                        it["breaking"] = False
+                        cleared.append(it)
+                else:
+                    for it in items:
+                        if it.get("breaking"):
+                            it["breaking"] = False
+                            cleared.append(it)
+                if not cleared:
+                    return doc
+                last = cleared[-1]
+                return self._write_cue(doc, actor, {"action": "breaking_clear", "title": last["title"],
+                                                     "item_id": last["id"], "breaking": False})
+            if action not in ("insert", "replace"):
+                raise ValidationError("속보 동작은 insert(삽입) 또는 replace(긴급 교체)입니다.")
+            article_id = str(payload.get("article_id") or "").strip()
+            title = ""
+            if article_id:
+                art = self.get_article(article_id)
+                base = {}
+                for k in ("read", "audio", "fmt", "mic", "note", "slate", "prompter", "icons"):
+                    if k in payload:
+                        base[k] = payload[k]
+                new_item = self._cue_snapshot_item(art, base)
+                if payload.get("read") in READ_OPTIONS:
+                    new_item["read"] = payload["read"]
+                new_item["breaking"] = True
+                if new_item.get("status") not in ITEM_STATUS:
+                    new_item["status"] = "대기"
+                title = new_item["title"]
+            else:
+                title = str(payload.get("title") or "").strip()[:120]
+                anchor = str(payload.get("anchor") or payload.get("script") or "").strip()[:20000]
+                body = str(payload.get("body") or "").strip()[:60000]
+                if not title:
+                    raise ValidationError("속보 제목을 입력해 주세요.")
+                if not anchor and not body:
+                    raise ValidationError("속보 앵커 멘트를 입력해 주세요.")
+                try:
+                    dur = int(payload.get("duration_sec") or 0)
+                except (TypeError, ValueError):
+                    dur = 0
+                if dur <= 0:
+                    dur = calc_duration_sec(anchor, body, self.read_cps) or 15
+                read = payload.get("read") if payload.get("read") in READ_OPTIONS else "male"
+                raw = {"title": title, "type": "기타", "author": str(payload.get("author") or "속보")[:40],
+                       "duration_sec": dur, "status": "대기", "breaking": True,
+                       "anchor": anchor, "body": body, "fmt": "앵커리드", "read": read, "audio": "a",
+                       "prompter": True, "note": str(payload.get("note") or "속보")[:300]}
+                new_item = self._cue_custom_item(raw)
+                new_item["breaking"] = True
+                title = new_item["title"]
+            if action == "insert":
+                if article_id:
+                    items[:] = [x for x in items if x.get("article_id") != article_id]
+                pos = payload.get("position", 0)
+                try:
+                    pos = int(pos)
+                except (TypeError, ValueError):
+                    pos = 0
+                if payload.get("position") is None and payload.get("mode") == "top":
+                    pos = 0
+                pos = max(0, min(len(items), pos))
+                items.insert(pos, new_item)
+                action_name = "breaking_insert"
+            else:
+                target_id = str(payload.get("replace_item_id") or payload.get("item_id") or "").strip()
+                if not target_id:
+                    raise ValidationError("교체할 기존 행을 선택해 주세요.")
+                target_it = next((x for x in items if x["id"] == target_id), None)
+                if target_it is None:
+                    raise NotFound("교체할 큐시트 항목을 찾을 수 없습니다.")
+                if article_id:
+                    items[:] = [x for x in items if x is target_it or x.get("article_id") != article_id]
+                idx = items.index(target_it)
+                old = items[idx]
+                if old.get("status") in ITEM_STATUS:
+                    new_item["status"] = old["status"]
+                # 긴급 교체 카드가 앵커 종류를 따로 고르지 않았으면 기존 행의 VIDEO 설정을 이어받는다
+                if not article_id and not payload.get("read") and old.get("read") in READ_OPTIONS:
+                    new_item["read"] = old["read"]
+                items[idx] = new_item
+                action_name = "breaking_replace"
+            doc["items"] = items
+            return self._write_cue(doc, actor, {"action": action_name, "title": title,
+                                                "item_id": new_item["id"], "breaking": True})
 
     def add_cue_item(self, date: str, news_id: str | None, article_id: str, actor: dict,
                      position: int | None = None) -> dict:
@@ -3388,13 +3578,18 @@ class Store:
             doc = self.get_cuesheet(date, news_id, create=True)
             self._cue_writable(doc, actor)
             found = False
+            target = None
             for it in doc["items"]:
                 if it["id"] == item_id:
                     it["breaking"] = not it.get("breaking")
+                    target = it
                     found = True
             if not found:
                 raise NotFound("큐시트 항목을 찾을 수 없습니다.")
-            return self._write_cue(doc, actor)
+            on = bool(target.get("breaking"))
+            return self._write_cue(doc, actor, {
+                "action": "breaking_on" if on else "breaking_clear",
+                "title": target.get("title", ""), "item_id": target["id"], "breaking": on})
 
     def _remove_item_from_cue(self, date: str, news_id: str, article_id: str, actor: dict) -> None:
         path = self._cue_path(date, news_id)
@@ -3408,6 +3603,7 @@ class Store:
         doc = self._normalize_cue(doc)
         _atomic_write(path, _dump(doc))
         self._changed(f"cuesheets/cue_{doc['date']}_{doc['news_id']}.json")
+        self._emit_cue_event(doc, actor, {"action": "cue_update"})
 
     def confirm_cuesheet(self, date: str, news_id: str | None, actor: dict) -> dict:
         with self.lock:
@@ -3460,6 +3656,9 @@ class Store:
                 raise Locked("방송 완료로 확정된 큐시트는 삭제할 수 없습니다. 먼저 [확정 취소]하세요.")
             os.remove(self._cue_path(date, news_id))
             self._add_tombstone(f"cuesheets/cue_{parse_date(date)}_{doc['news_id']}.json", actor)
+            self._emit_event({"type": "cue_change", "date": parse_date(date), "news": doc["news_id"],
+                              "rev": int(doc.get("rev", 1)) + 1, "at": now_iso(),
+                              "by": actor.get("name", ""), "action": "cue_delete", "breaking": False})
 
     # ------------------------------------------------------------ 프롬프터/송출
     def cuesheet_script(self, date: str, news_id: str | None = None) -> dict:
@@ -3497,8 +3696,8 @@ class Store:
                 clip = it.get("clip_id", "")
                 subs = [] if (is_custom or missing) else (it.get("subtitles") or [])
                 embargo = "" if missing else str(it.get("embargo_at") or "")
-                anchor = ""
-                body = ""
+                anchor = "" if missing else str(it.get("anchor") or "")
+                body = "" if missing else str(it.get("body") or "")
                 art_status = ""
                 art_rev = 0
                 art_upd = ""
@@ -3533,6 +3732,9 @@ class Store:
                 "article_status_label": ARTICLE_STATUS.get(art_status, art_status) if art_status else "",
                 "article_missing": missing,
                 "article_rev": art_rev, "article_updated_at": art_upd,
+                "est_read_sec": int(it.get("est_read_sec") or 0),
+                "est_read_text": it.get("est_read_text", ""),
+                "char_count": int(it.get("char_count") or 0),
             })
             offset += dur
         prog = self.get_program(cue.get("news_id") or "") or {}
@@ -3557,6 +3759,13 @@ class Store:
             "diff_sec": cue.get("diff_sec"), "diff_text": cue.get("diff_text", ""),
             "diff_state": cue.get("diff_state", "none"),
             "float_count": cue.get("float_count", 0), "break_count": cue.get("break_count", 0),
+            "read_cps": cue.get("read_cps", self.read_cps), "read_cpm": cue.get("read_cpm", int(round(self.read_cps * 60))),
+            "est_read_sec": cue.get("est_read_sec", 0), "est_read_text": cue.get("est_read_text", "00:00"),
+            "used_est_read_sec": cue.get("used_est_read_sec", 0),
+            "used_est_read_text": cue.get("used_est_read_text", "00:00"),
+            "breaking_count": cue.get("breaking_count", 0), "has_breaking": bool(cue.get("has_breaking")),
+            "breaking_items": cue.get("breaking_items") or [],
+            "breaking_event": cue.get("breaking_event") or {},
             "back_timing": cue.get("back_timing") or compute_back_timing(cue, prog),
             "items": items, "updated_at": cue.get("updated_at"), "rev": cue.get("rev", 1),
             "content_sig": cue_content_signature(items),

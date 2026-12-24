@@ -102,7 +102,7 @@ class StoreTest(unittest.TestCase):
         art = self._article()
         self.assertEqual(art["author"], "김기자")
         self.assertEqual(art["status"], "draft")
-        self.assertEqual(art["duration_sec"], store_mod.calc_duration_sec(art["anchor"], art["body"], 5))
+        self.assertEqual(art["duration_sec"], store_mod.calc_duration_sec(art["anchor"], art["body"], store_mod.DEFAULT_CPS))
         with self.assertRaises(store_mod.PermissionDenied):
             self.store.update_article(art["id"], {"title": "남의 글"}, self.park)
         with self.assertRaises(store_mod.PermissionDenied):

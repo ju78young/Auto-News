@@ -13,7 +13,7 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="stylesheet" href="styles.css">
-<link rel="stylesheet" href="styles_v2.css?v=2.1.4">
+<link rel="stylesheet" href="styles_v2.css?v=2.1.4-f2">
 </head>
 <body>
 
@@ -261,6 +261,9 @@
         </div>
         <div class="cue-actions">
           <span id="cue-status" class="chip"></span>
+          <span id="cue-live-chip" class="chip live-chip hidden" title="실시간 동기화 연결됨">● 실시간</span>
+          <button type="button" class="btn tiny breaking-btn" id="cue-breaking-open" title="속보 삽입 · 온에어 긴급 교체 (프롬프터·뷰어·CG 보드에 즉시 전파)">🚨 속보 삽입</button>
+          <button type="button" class="btn tiny" id="cue-tts" title="TTS 미리듣기 — 큐시트 전체를 순차 낭독"><span aria-hidden="true">🔊</span> 미리듣기</button>
           <button type="button" class="btn cue-main-btn add-article" id="cue-add-article" title="기사를 골라 큐시트에 추가합니다 (기사 선택 창)"><svg class="ic"><use href="#i-plus"/></svg>기사 추가</button>
           <div class="menu-wrap">
             <button type="button" class="btn tiny" id="cue-add-custom"><svg class="ic"><use href="#i-plus"/></svg>비기사 항목 ▾</button>
@@ -306,11 +309,13 @@
       <div class="cuehead" id="cue-headline"></div>
       <div class="cuestaff" id="cue-staff-line"></div>
       <div class="cuesummary" id="cue-summary"></div>
+      <div id="cue-breaking-banner" class="breaking-banner hidden" role="status"></div>
       <div class="btbar" id="bt-bar">
         <span class="bt-lbl">BACK-TIMING</span><span class="bt-val">—</span>
         <span class="bt-meta">목표 종료 —</span><span class="spacer"></span>
         <span class="bt-tag">FLOAT 0</span><span class="bt-tag">BREAK 0</span>
       </div>
+      <div id="cue-tts-bar" class="ttsbar cue-ttsbar hidden" aria-label="TTS 오디오 초안 미리듣기"></div>
 
       <div class="docker">
         <aside class="picker" id="cue-pool">
@@ -630,10 +635,10 @@
           <h2 class="h2">원고 기준</h2>
           <div class="row">
             <label class="field inline"><span>채널 이름</span><input id="set-channel"></label>
-            <label class="field inline"><span>읽기 속도(초당 글자)</span><input id="set-cps" type="number" step="0.1" min="1" max="12"></label>
+            <label class="field inline"><span>낭독 속도(분당 글자)</span><input id="set-cps" type="number" step="5" min="60" max="420" style="width:110px"></label>
             <button type="button" class="btn tiny" id="set-save-basic">저장</button>
           </div>
-          <p class="hint tiny">기본 5.0자/초(분당 300자). 소요시간 = (앵커+본문 공백 제외 글자수) ÷ 속도, 올림.</p>
+          <p class="hint tiny">기본 330자/분(5.5자/초 · 한국어 아나운서 평균). 소요시간 = (앵커+본문 공백 제외 글자수) ÷ 낭독 속도, 올림.</p>
         </div>
 
         <div class="panel">
@@ -865,6 +870,7 @@
       <button type="button" class="btn tiny ed-act ed-act-att" id="ed-att-top" title="현장 사진 첨부 (JPG·PNG, 최대 20장)"><svg class="ic"><use href="#i-image"/></svg><span>사진</span><i class="ed-act-n" id="ed-att-top-count"></i></button>
       <button type="button" class="btn tiny soft ed-act ed-act-cg" id="ed-cg-request" title="현재 기사로 CG실 작업 의뢰"><svg class="ic"><use href="#i-cg"/></svg><span>CG 의뢰</span></button>
       <button type="button" class="btn tiny ghost js-ed-copy ed-act" id="ed-copy-top" title="제목·앵커·본문·자막·키워드를 텍스트로 복사"><svg class="ic"><use href="#i-copy"/></svg><span>복사</span></button>
+      <button type="button" class="btn tiny soft ed-act ed-act-tts" id="ed-tts" title="TTS 미리듣기 — 앵커 멘트·리포트 본문 낭독 (Web Speech)"><span aria-hidden="true">🔊</span><span>미리듣기</span></button>
       <button type="button" class="btn tiny ghost ed-act ed-act-pv" id="ed-pv-toggle" title="미리보기 숨기기 (Alt+P)" aria-pressed="true"><svg class="ic"><use href="#i-eye"/></svg><span>미리보기</span></button>
       <button type="button" class="btn tiny ghost ed-act" id="ed-history-btn" title="원고 수정 이력"><svg class="ic"><use href="#i-clock"/></svg><span>이력</span></button>
       <button type="button" class="btn tiny ghost ed-act ed-act-del" id="ed-delete" title="기사 삭제"><svg class="ic"><use href="#i-trash"/></svg><span>삭제</span></button>
@@ -893,17 +899,17 @@
       <!-- 1행: 제목(전체 폭, 크게) + 예상 소요시간 슬림 박스 -->
       <div class="ed-row-top">
         <label class="field ed-f-title"><span class="ed-lbl ed-lbl-top"><svg class="ic"><use href="#i-doc"/></svg>제목 *</span><input id="ed-title" placeholder="기사 제목"></label>
-        <div class="meter ed-meter" id="ed-meter" role="group" aria-label="예상 소요시간">
+        <div class="meter ed-meter" id="ed-meter" role="group" aria-label="예상 낭독 시간">
           <div class="ed-meter-clock">
-            <span class="ed-meter-lbl"><svg class="ic"><use href="#i-clock"/></svg>예상 소요시간</span>
+            <span class="ed-meter-lbl"><svg class="ic"><use href="#i-clock"/></svg>예상 낭독 시간</span>
             <strong id="ed-duration">00:00</strong>
           </div>
           <button type="button" class="btn tiny ed-meter-apply" id="ed-apply-time" title="글자 수로 계산한 예상시간을 소요시간으로 적용"><svg class="ic"><use href="#i-check"/></svg>예상시간 적용</button>
           <div class="ed-meter-stats">
             <span id="ed-chars">0자</span>
-            <span id="ed-cps">5.0자/초</span>
+            <span id="ed-cps">5.5자/초</span>
             <span id="ed-chars-space">공백 포함 0자</span>
-            <span id="ed-speed">분당 300자</span>
+            <span id="ed-speed">분당 330자</span>
           </div>
           <div class="ed-meter-ctl">
             <label class="check"><input type="checkbox" id="ed-manual"> 소요시간 직접 입력</label>
@@ -1081,6 +1087,7 @@
       <span><kbd>Esc</kbd> 닫기</span>
     </div>
   </footer>
+  <div id="ed-tts-bar" class="ttsbar ed-ttsbar hidden" aria-label="기사 TTS 미리듣기"></div>
 </div>
 
 <!-- 공지 작성/수정 -->
@@ -1114,7 +1121,53 @@
   </div>
 </div>
 
+<!-- v2.2 속보 삽입 · 온에어 긴급 교체 -->
+<div id="breaking-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="brk-modal-title">
+  <div class="brk-card">
+    <div class="brk-head">
+      <div><span class="brk-kicker">🚨 BREAKING</span><h2 id="brk-modal-title">속보 삽입 · 온에어 긴급 교체</h2></div>
+      <button type="button" class="btn tiny ghost" id="brk-close">✕ 닫기</button>
+    </div>
+    <div class="brk-modes" role="tablist" aria-label="속보 동작">
+      <button type="button" data-brk-mode="insert" class="on">속보 삽입</button>
+      <button type="button" data-brk-mode="replace">온에어 긴급 교체</button>
+    </div>
+    <div class="brk-sources" role="tablist" aria-label="속보 원고">
+      <button type="button" data-brk-src="instant" class="on">즉석 속보 카드</button>
+      <button type="button" data-brk-src="article">기사로 속보</button>
+    </div>
+    <div id="brk-instant" class="brk-pane">
+      <label class="field"><span>속보 제목 *</span><input id="brk-title-in" placeholder="예: [속보] 울산 앞바다 규모 4.2 지진" maxlength="120"></label>
+      <label class="field"><span>앵커 멘트 *</span><textarea id="brk-anchor" rows="3" placeholder="긴급 속보입니다. 방금 울산 앞바다에서 규모 4.2의 지진이 발생했습니다."></textarea></label>
+      <label class="field"><span>추가 본문 (선택)</span><textarea id="brk-body" rows="2" placeholder="이어지는 내용·후속 정보가 있으면 입력하세요"></textarea></label>
+      <div class="brk-row">
+        <label class="field inline"><span>앵커</span><select id="brk-read"><option value="male">남자 앵커</option><option value="female">여자 앵커</option><option value="both">남+여 투샷</option></select></label>
+        <span class="brk-est" id="brk-est">예상 낭독 00:00</span>
+      </div>
+    </div>
+    <div id="brk-article" class="brk-pane hidden">
+      <div class="brk-search">
+        <input id="brk-q" type="search" placeholder="기사 검색 (제목·기자)" autocomplete="off">
+        <select id="brk-status"><option value="approved">승인 기사</option><option value="submitted">송고 기사</option><option value="">전체 기사</option></select>
+      </div>
+      <div id="brk-article-list" class="brk-articles"></div>
+      <p class="hint tiny" id="brk-article-pick">기사를 선택하면 속보로 큐시트에 반영됩니다.</p>
+    </div>
+    <div class="brk-place">
+      <label class="field inline" id="brk-pos-wrap"><span>삽입 위치</span>
+        <select id="brk-pos"><option value="top">맨 위 (첫 줄)</option><option value="selected">선택한 행 앞</option><option value="end">맨 끝</option></select></label>
+      <label class="field inline hidden" id="brk-target-wrap"><span>교체할 기존 행</span><select id="brk-target"></select></label>
+    </div>
+    <div class="brk-foot">
+      <span class="hint tiny" id="brk-hint">반영하면 프롬프터 · 태블릿 뷰어 · CG 의뢰 보드에 1초 안에 🚨 속보가 전파됩니다.</span>
+      <div class="row end"><button type="button" class="btn tiny ghost" id="brk-cancel">취소</button>
+        <button type="button" class="btn tiny danger" id="brk-submit">🚨 큐시트에 즉시 반영</button></div>
+    </div>
+  </div>
+</div>
+
 <div id="toast" class="toast"></div>
+<div id="live-toast" class="live-toast hidden" role="status" aria-live="polite"></div>
 
 <!-- v2.1 인앱 알림함 -->
 <div id="notif-panel" class="notif-panel hidden" role="dialog" aria-label="알림함">
@@ -1308,8 +1361,9 @@
 <script src="icons_palette.js"></script>
 <script src="demo_samples.js?v=2.1.4"></script>
 <script src="cloud.js"></script>
-<script src="sync.js?v=2.1.4"></script>
-<script src="app.js?v=2.1.4"></script>
+<script src="sync.js?v=2.1.4-f2"></script>
+<script src="tts.js?v=2.1.4-f2"></script>
+<script src="app.js?v=2.1.4-f2"></script>
 <script src="native.js"></script>
 </body>
 </html>

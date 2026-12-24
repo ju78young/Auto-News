@@ -166,6 +166,10 @@
     async toggleCueBreaking(date, news, itemId) {
       return (await this._json(`/api/cuesheets/${date}/${news}/items/${itemId}/breaking`, 'POST', {})).cuesheet;
     },
+    /* v2.2 — 속보 삽입 · 온에어 긴급 교체 · 속보 해제 */
+    async breakingCue(date, news, payload) {
+      return (await this._json(`/api/cuesheets/${date}/${news}/breaking`, 'POST', payload || {})).cuesheet;
+    },
     async setCueRead(date, news, itemId, read) {
       return (await this._json(`/api/cuesheets/${date}/${news}/items/${itemId}/read`, 'POST', { read })).cuesheet;
     },
@@ -353,7 +357,7 @@
           pinned: true, author: '데스크', author_id: 'admin', created_at: nowISO(), updated_at: nowISO(), rev: 1,
         }],
         branding: { logo_data: '', logo_name: '', updated_at: null, rev: 0 },
-        settings: { channel_title: '뉴스 데스크', read_cps: 5, export_dir_set: false, auto_export: true,
+        settings: { channel_title: '뉴스 데스크', read_cps: 5.5, export_dir_set: false, auto_export: true,
                     export_formats: ['json', 'csv', 'xml', 'txt'], admin_configured: true, demo_mode: true,
                     drive: { connected: false, email: '', folder_name: 'NewsDesk_Shared', last_sync: null, auto_sync_min: 5 } },
         session: null,
@@ -369,6 +373,7 @@
     function save(d) {
       storage.save(d);
       if (opts.onSave) { try { opts.onSave(d); } catch (e) { console.warn(e); } }
+      fireLocalEvent({ type: 'change', mode: api.mode, at: Date.now(), nonce: Math.random() });
     }
 
     function cleanSubtitles(raw) {
@@ -390,6 +395,7 @@
 
     function normalizeCue(doc) {
       let total = 0, used = 0;
+      const cps = Number((db().settings && db().settings.read_cps) || 5.5);
       doc.items = (doc.items || []).map((it, i) => {
         const custom = !it.article_id;
         const hasRead = Object.prototype.hasOwnProperty.call(it, 'read') && Object.prototype.hasOwnProperty.call(READ_LABELS, it.read);
@@ -402,17 +408,28 @@
           slate: String(it.slate || '').slice(0, 6),
           subtitles: custom ? [] : cleanSubtitles(it.subtitles),
           embargo_at: it.embargo_at || '', clip_id: it.clip_id || '', note: it.note || '',
+          anchor: it.anchor || '', body: it.body || '', breaking: !!it.breaking,
           duration_sec: Number(it.duration_sec) || 0, start_offset: total };
         o.subtitle_count = o.subtitles.length;
         o.read_label = READ_LABELS[o.read]; o.read_short = READ_SHORT[o.read];
         o.video_anchor = READ_ANCHOR[o.read] || ''; o.video_vcr = /vcr/.test(o.read);
         o.audio_text = AUDIO_TEXT[o.audio] || '';
+        const ch = (o.anchor + o.body).replace(/\s/g, '').length;
+        o.char_count = ch; o.est_read_sec = ch ? Math.max(1, Math.ceil(ch / cps)) : 0;
+        o.est_read_text = mmss(o.est_read_sec);
         o.start_text = mmss(total); o.duration_text = mmss(o.duration_sec); total += o.duration_sec;
-        if (o.status !== 'SKIP') used += o.duration_sec;
+        if (o.status !== 'SKIP' && !o.float) used += o.duration_sec;
         return o;
       });
       doc.total_duration_sec = total; doc.total_duration_text = mmss(total);
       doc.used_duration_sec = used; doc.used_duration_text = mmss(used);
+      doc.est_read_sec = doc.items.reduce((s, i) => s + (i.est_read_sec || 0), 0);
+      doc.est_read_text = mmss(doc.est_read_sec);
+      doc.read_cps = cps; doc.read_cpm = Math.round(cps * 60);
+      doc.breaking_count = doc.items.filter(i => i.breaking).length;
+      doc.has_breaking = doc.breaking_count > 0;
+      doc.breaking_items = doc.items.filter(i => i.breaking).map(i => ({ id: i.id, order: i.order, title: i.title, article_id: i.article_id || '' }));
+      if (!doc.breaking_event || typeof doc.breaking_event !== 'object') doc.breaking_event = {};
       doc.article_count = doc.items.filter(i => !i.custom).length;
       doc.custom_count = doc.items.filter(i => i.custom).length;
       doc.subtitle_count = doc.items.reduce((s, i) => s + (i.subtitle_count || 0), 0);
@@ -423,6 +440,15 @@
         doc.diff_sec = diff; doc.diff_text = (diff > 0 ? '+' : diff < 0 ? '-' : '±') + mmss(Math.abs(diff));
         doc.diff_state = diff < 0 ? 'over' : diff > 0 ? 'under' : 'exact';
       } else { doc.diff_sec = null; doc.diff_text = ''; doc.diff_state = 'none'; }
+      const bdiff = doc.target_sec ? used - doc.target_sec : null;
+      doc.back_timing = {
+        target_sec: doc.target_sec, target_text: mmss(doc.target_sec), used_sec: used, used_text: mmss(used),
+        total_sec: total, total_text: mmss(total), diff_sec: bdiff,
+        diff_text: bdiff === null ? '' : (bdiff > 0 ? '+' : bdiff < 0 ? '-' : '±') + mmss(Math.abs(bdiff)),
+        state: bdiff === null ? 'none' : (Math.abs(bdiff) <= 3 ? 'normal' : bdiff > 0 ? 'over' : 'under'),
+        target_end: '', float_count: doc.items.filter(i => i.float).length,
+        break_count: doc.items.filter(i => i.break).length,
+      };
       return doc;
     }
     function summary(a, lock) {
@@ -441,7 +467,7 @@
     }
     function dur(anchor, body, cps) {
       const n = ((anchor || '') + (body || '')).replace(/\s/g, '').length;
-      return n ? Math.max(1, Math.ceil(n / (cps || 5))) : 0;
+      return n ? Math.max(1, Math.ceil(n / (cps || 5.5))) : 0;
     }
     /* v2.0.2 UX — 프롬프터·뷰어가 원고 내용 변경을 감지하는 서명(서버 cue_content_signature 와 같은 취지) */
     function contentSig(items) {
@@ -582,7 +608,7 @@
       const newsId = (d.programs && d.programs[0] && d.programs[0].id) || 'news1';
       const dateFor = (off) => { const t = new Date(); t.setDate(t.getDate() + Number(off || 0));
         return t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0'); };
-      const cps = Number((d.settings || {}).read_cps) || 5;
+      const cps = Number((d.settings || {}).read_cps) || 5.5;
       me = me || d.session || { id: 'admin', name: '데스크' };
       const oldByTitle = {};
       d.articles.forEach(a => { if (a.is_sample && a.title && !oldByTitle[a.title]) oldByTitle[a.title] = a; });
@@ -1124,10 +1150,13 @@
                          author: raw.author || base.author || '', duration_sec: Number(raw.duration_sec || base.duration_sec || 0),
                          status: ITEM_STATUS.includes(raw.status) ? raw.status : (base.status || '대기'),
                          breaking: raw.breaking !== undefined ? !!raw.breaking : !!base.breaking, note: raw.note || base.note || '',
+                         anchor: raw.anchor !== undefined ? String(raw.anchor || '').slice(0, 20000) : (base.anchor || ''),
+                         body: raw.body !== undefined ? String(raw.body || '').slice(0, 60000) : (base.body || ''),
                          read: READ_LABELS.hasOwnProperty(raw.read) ? raw.read : base.read,
                          audio: AUDIO_TEXT.hasOwnProperty(raw.audio) ? raw.audio : base.audio,
                          prompter: raw.prompter !== undefined ? !!raw.prompter : base.prompter,
-                         slate: raw.slate !== undefined ? String(raw.slate || '').slice(0, 6) : base.slate };
+                         slate: raw.slate !== undefined ? String(raw.slate || '').slice(0, 6) : base.slate,
+                         fmt: raw.fmt !== undefined ? raw.fmt : (base.fmt || ''), placeholder: !!(raw.placeholder !== undefined ? raw.placeholder : base.placeholder) };
               }
               return null;
             }
@@ -1207,6 +1236,66 @@
         const it = c.items.find(x => x.id === itemId); if (it) it.breaking = !it.breaking;
         c.updated_at = nowISO(); c.rev++; save(d); return normalizeCue(c);
       },
+      async breakingCue(date, news, payload) {
+        mustAdmin(); const d = db();
+        let c = d.cuesheets.find(x => x.date === date && x.news_id === news);
+        if (!c) {
+          c = { date, news_id: news, news_name: (d.programs.find(p => p.id === news) || {}).name || news,
+                title: '', status: 'draft', locked: false, target_sec: 0, items: [], created_at: nowISO(), updated_at: nowISO(), rev: 1 };
+          d.cuesheets.push(c);
+        }
+        const p = payload || {}; const action = String(p.action || 'insert').toLowerCase();
+        const items = c.items;
+        if (action === 'clear') {
+          let last = null;
+          if (p.item_id) { const it = items.find(x => x.id === p.item_id); if (it && it.breaking) { it.breaking = false; last = it; } }
+          else items.forEach(it => { if (it.breaking) { it.breaking = false; last = it; } });
+          if (last) { c.updated_at = nowISO(); c.rev++; c.breaking_event = { action: 'breaking_clear', at: c.updated_at, by: d.session.name, title: last.title, item_id: last.id, rev: c.rev, breaking: false, seq: c.rev + '-' + Date.now() }; save(d); }
+          return normalizeCue(c);
+        }
+        const cps = Number((d.settings && d.settings.read_cps) || 5.5);
+        let item = null; let title = ''; const aid = String(p.article_id || '').trim();
+        if (aid) {
+          const a = d.articles.find(x => x.id === aid); if (!a) throw new ApiError('기사를 찾을 수 없습니다.', 404);
+          item = { id: uid('it_'), article_id: a.id, title: a.title, type: a.type, author: a.author,
+                   duration_sec: a.duration_sec, status: '대기', breaking: true, note: p.note || '속보',
+                   subtitles: cleanSubtitles(a.subtitles), embargo_at: a.embargo_at || '', clip_id: a.clip_id || '',
+                   anchor: a.anchor || '', body: a.body || '', article_rev: Number(a.rev) || 0,
+                   article_updated_at: a.updated_at || '', article_breaking: !!a.breaking,
+                   read: READ_LABELS.hasOwnProperty(p.read) ? p.read : (a.read || 'male'), audio: 'a', fmt: '앵커리드', prompter: true };
+          title = item.title;
+        } else {
+          title = String(p.title || '').trim().slice(0, 120);
+          const anchor = String(p.anchor || p.script || '').trim().slice(0, 20000);
+          const body = String(p.body || '').trim().slice(0, 60000);
+          if (!title) throw new ApiError('속보 제목을 입력해 주세요.', 422);
+          if (!anchor && !body) throw new ApiError('속보 앵커 멘트를 입력해 주세요.', 422);
+          const chars = (anchor + body).replace(/\s/g, '').length;
+          const dur = Number(p.duration_sec) > 0 ? Number(p.duration_sec) : (chars ? Math.max(1, Math.ceil(chars / cps)) : 15);
+          item = { id: uid('it_'), article_id: '', title, type: '기타', author: String(p.author || '속보').slice(0, 40),
+                   duration_sec: dur, status: '대기', breaking: true, note: String(p.note || '속보').slice(0, 300),
+                   anchor, body, subtitles: [], embargo_at: '', clip_id: '', read: READ_LABELS.hasOwnProperty(p.read) ? p.read : 'male',
+                   audio: 'a', fmt: '앵커리드', prompter: true };
+        }
+        if (action === 'replace') {
+          const tid = String(p.replace_item_id || p.item_id || '').trim();
+          const target = items.find(x => x.id === tid);
+          if (!target) throw new ApiError('교체할 큐시트 항목을 찾을 수 없습니다.', 404);
+          if (aid) { for (let i = items.length - 1; i >= 0; i--) if (items[i] !== target && items[i].article_id === aid) items.splice(i, 1); }
+          const idx = items.indexOf(target);
+          if (ITEM_STATUS.includes(target.status)) item.status = target.status;
+          items[idx] = item;
+        } else {
+          if (aid) { for (let i = items.length - 1; i >= 0; i--) if (items[i].article_id === aid) items.splice(i, 1); }
+          let pos = Number(p.position); if (!Number.isFinite(pos)) pos = 0;
+          pos = Math.max(0, Math.min(items.length, pos));
+          items.splice(pos, 0, item);
+        }
+        c.updated_at = nowISO(); c.rev++;
+        c.breaking_event = { action: action === 'replace' ? 'breaking_replace' : 'breaking_insert', at: c.updated_at,
+                             by: d.session.name, title, item_id: item.id, rev: c.rev, breaking: true, seq: c.rev + '-' + Date.now() };
+        save(d); return normalizeCue(c);
+      },
       async confirmCue(date, news) {
         mustAdmin(); const d = db(); const c = await this._cue(date, news, true);
         if (!c.items.length) throw new ApiError('빈 큐시트는 확정할 수 없습니다.', 422);
@@ -1247,7 +1336,8 @@
                    author: a ? (art.author || '') : (it.author || ''),
                    duration_sec: dur, duration_text: mmss(dur),
                    clip_id: a ? (art.clip_id || it.clip_id || '') : (missing ? (it.clip_id || '') : (it.clip_id || '')),
-                   anchor: a ? (art.anchor || '') : '', body: a ? (art.body || '') : '',
+                   anchor: a ? (art.anchor || '') : (missing ? '' : (it.anchor || '')),
+                   body: a ? (art.body || '') : (missing ? '' : (it.body || '')),
                    subtitles: subs, subtitle_count: subs.length,
                    embargo_at: a ? (art.embargo_at || '') : (missing ? '' : (it.embargo_at || '')),
                    article_status: a ? (art.status || 'draft') : '',
@@ -1267,7 +1357,11 @@
                  article_count: c.article_count, custom_count: c.custom_count, subtitle_count: c.subtitle_count,
                  finalized: !!c.finalized, finalized_at: c.finalized_at || '', finalized_by: c.finalized_by || '',
                  target_sec: c.target_sec, target_text: c.target_text, diff_sec: c.diff_sec,
-                 diff_text: c.diff_text, diff_state: c.diff_state, items,
+                 diff_text: c.diff_text, diff_state: c.diff_state,
+                 breaking_count: c.breaking_count || 0, has_breaking: !!c.has_breaking,
+                 breaking_items: c.breaking_items || [], breaking_event: c.breaking_event || {},
+                 read_cps: c.read_cps, read_cpm: c.read_cpm, est_read_sec: c.est_read_sec || 0,
+                 est_read_text: c.est_read_text || '00:00', back_timing: c.back_timing || null, items,
                  updated_at: c.updated_at, rev: c.rev || 1, content_sig: contentSig(items) };
       },
       async exportToFolder() { throw new ApiError('데모 모드에서는 다운로드만 됩니다. PC 서버에서 폴더 내보내기를 쓰세요.', 400); },
@@ -1822,8 +1916,69 @@
     return api;
   })();
 
+  /* ─────────────────────────── v2.2 실시간 이벤트 ───────────────────────────
+     서버 모드: SSE(/api/events) 로 1초 내외 즉시 수신.
+     정적·클라우드 폴백: BroadcastChannel + localStorage storage 이벤트로 같은 브라우저 탭끼리 동기화. */
+  const LOCAL_EVENT_KEY = 'nd.events.v1';
+  const eventSubs = [];
+  let eventSource = null, bcChannel = null, localBound = false, cloudHooked = false;
+  try { if (typeof BroadcastChannel !== 'undefined') bcChannel = new BroadcastChannel('nd-events'); } catch (e) { bcChannel = null; }
+  function dispatchEvent(ev) {
+    if (!ev || !ev.type) return;
+    eventSubs.slice().forEach(fn => { try { fn(ev); } catch (err) { console.warn('[events]', err); } });
+  }
+  function fireLocalEvent(ev) {
+    const msg = { ...(ev || {}), at: Date.now(), nonce: Math.random().toString(36).slice(2) };
+    try { if (bcChannel) bcChannel.postMessage(msg); } catch (e) { /* 무시 */ }
+    try { localStorage.setItem(LOCAL_EVENT_KEY, JSON.stringify(msg)); } catch (e) { /* 무시 */ }
+  }
+  function attachEventSource() {
+    if (eventSource || mode !== 'server' || !token) return;
+    try {
+      eventSource = new EventSource('/api/events?token=' + encodeURIComponent(token));
+      eventSource.onmessage = (e) => {
+        try { const d = JSON.parse(e.data); if (d && d.type) dispatchEvent(d); } catch (err) { /* 무시 */ }
+      };
+      eventSource.onerror = () => {
+        if (eventSource && eventSource.readyState === 2) {
+          try { eventSource.close(); } catch (e) { /* 무시 */ }
+          eventSource = null;
+          setTimeout(attachEventSource, 1500);
+        }
+      };
+    } catch (e) { eventSource = null; }
+  }
+  function bindLocalEvents() {
+    if (localBound) return;
+    localBound = true;
+    if (bcChannel) bcChannel.onmessage = (e) => { if (e && e.data && e.data.type) dispatchEvent(e.data); };
+    global.addEventListener('storage', (e) => {
+      if (e.key === LOCAL_EVENT_KEY) {
+        try { const d = JSON.parse(e.newValue || 'null'); if (d && d.type) { dispatchEvent(d); return; } } catch (err) { /* 무시 */ }
+      }
+      if (e.key === DEMO_KEY || e.key === 'nd.cloud.cache' || e.key === LOCAL_EVENT_KEY) {
+        dispatchEvent({ type: 'change', source: 'storage', at: Date.now() });
+      }
+    });
+  }
+
   global.ND = global.ND || {};
   global.ND.readyPromise = ready;
+  global.NDEvents = {
+    subscribe(fn) {
+      if (typeof fn !== 'function') return () => {};
+      eventSubs.push(fn);
+      bindLocalEvents();
+      if (mode === 'server') attachEventSource();
+      if (mode === 'cloud' && !cloudHooked && global.ND && typeof global.ND.onCloudChange === 'function') {
+        cloudHooked = true;
+        global.ND.onCloudChange((changed) => dispatchEvent({ type: 'change', source: 'cloud', changed: changed || null, at: Date.now() }));
+      }
+      return () => { const i = eventSubs.indexOf(fn); if (i >= 0) eventSubs.splice(i, 1); };
+    },
+    publish: fireLocalEvent,
+    isStreaming: () => !!(eventSource && eventSource.readyState === 1),
+  };
   global.ND.makeLocalApi = makeLocalApi;
   global.ND.PlainPin = PlainPin;
   global.ND.PlainAdmin = PlainAdmin;

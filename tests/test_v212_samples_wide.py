@@ -530,7 +530,8 @@ class V212StaticDemoTest(unittest.TestCase):
             txt = re.sub(r"\s+", " ", page.inner_text("#view-cuesheet"))
             self.assertIn("항목 10건", txt)
             self.assertNotIn("비기사 10", txt)
-            self.assertIn("20:33", txt)
+            # v2.2 — 기본 낭독 속도 330자/분(5.5자/초) 기준 예시 10건 합계 18:39
+            self.assertIn("18:39", txt)
             # 설정 맨 아래에서 지우기
             page.click('[data-view="settings"]')
             page.wait_for_timeout(500)

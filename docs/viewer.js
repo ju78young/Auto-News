@@ -35,6 +35,7 @@
     date: '', news: '', state: null, sig: '', checks: {}, items: [], iconsByKey: {},
     programs: [], roles: [], memoItem: null, poll: null, wakeLock: null, wakeTried: false,
     toastTimer: null, lastSync: null, longTimer: null, longFired: false, firstRender: true,
+    lastBreakingSeq: '', evTimer: null, liveTimer: null,
   };
 
   function toast(msg) {
@@ -143,9 +144,53 @@
     $('#v-chip-role').textContent = `${me.name || ''}${role ? ' · ' + role.label : ''} · 읽기 전용`;
     $('#v-chip-role').title = '완료 체크·메모만 저장됩니다. 편성 변경은 데스크만 할 수 있습니다.';
     await fetchState(true);
+    const cue0 = V.state && V.state.cuesheet ? V.state.cuesheet : {};
+    V.lastBreakingSeq = String((cue0.breaking_event && cue0.breaking_event.seq) || '');
     if (V.poll) clearInterval(V.poll);
     V.poll = setInterval(() => { if (!document.hidden) fetchState(false); }, 3000);
+    watchEvents();
     updateWakeChip();
+  }
+
+  /* ───────── v2.2 실시간 동기화 — SSE·BroadcastChannel ───────── */
+  function showLive(action, title) {
+    const el = $('#v-live-banner');
+    if (!el) return;
+    const map = { breaking_insert: ['🚨', '속보 반영됨', 'breaking'], breaking_on: ['🚨', '속보 반영됨', 'breaking'],
+                  breaking_replace: ['⚡', '큐시트 긴급 변경', 'breaking'], breaking_clear: ['✅', '속보 해제됨', 'clear'] };
+    const m = map[action] || ['⚡', '큐시트 긴급 변경', 'breaking'];
+    el.className = 'vlive ' + (m[2] === 'clear' ? 'clear' : '');
+    el.innerHTML = `<b>${m[0]} ${m[1]}</b>${title ? ` · <span>${esc(title)}</span>` : ''}`;
+    el.classList.remove('hidden');
+    clearTimeout(V.liveTimer);
+    V.liveTimer = setTimeout(() => el.classList.add('hidden'), 8000);
+  }
+  async function handleRealtimeCue(ev) {
+    const prev = V.lastBreakingSeq;
+    await fetchState(false);
+    const be = ((V.state || {}).cuesheet || {}).breaking_event || {};
+    const seq = String(be.seq || '');
+    if (seq && seq !== prev) {
+      V.lastBreakingSeq = seq;
+      showLive(be.action || 'cue_update', be.title || '');
+    } else if (ev && ev.type === 'cue_change' && ev.action && String(ev.action).startsWith('breaking')) {
+      showLive(ev.action, ev.title || '');
+    }
+  }
+  function watchEvents() {
+    if (!window.NDEvents) return;
+    NDEvents.subscribe((ev) => {
+      if (!ev || !ev.type) return;
+      if (ev.type === 'cue_change') {
+        if (ev.date && V.date && ev.date !== V.date) return;
+        if (ev.news && V.news && ev.news !== V.news) return;
+        clearTimeout(V.evTimer);
+        V.evTimer = setTimeout(() => handleRealtimeCue(ev), 60);
+      } else if (ev.type === 'change') {
+        clearTimeout(V.evTimer);
+        V.evTimer = setTimeout(() => handleRealtimeCue(ev), 120);
+      }
+    });
   }
 
   async function fetchState(force) {
@@ -159,7 +204,8 @@
       V.items = (r.cuesheet && r.cuesheet.items) || [];
       V.lastSync = new Date();
       const sig = JSON.stringify([r.news_id, r.checks_rev, r.cuesheet && r.cuesheet.rev,
-        V.items.map(i => [i.id, i.status, i.duration_sec, i.icons, i.icon_badges, i.float, i.break, i.updated_at, i.title])]);
+        (r.cuesheet && r.cuesheet.breaking_event && r.cuesheet.breaking_event.seq) || '',
+        V.items.map(i => [i.id, i.status, i.duration_sec, i.icons, i.icon_badges, i.float, i.break, i.breaking, i.updated_at, i.title])]);
       if (force || sig !== V.sig) { V.sig = sig; render(); }
       else updateStatusLine();
     } catch (e) {

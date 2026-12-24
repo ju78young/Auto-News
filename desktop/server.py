@@ -14,6 +14,7 @@ import argparse
 import json
 import os
 import platform
+import queue
 import re
 import secrets
 import socket
@@ -100,6 +101,60 @@ def set_startup(enabled: bool) -> dict:
     return startup_state()
 
 
+# ---------------------------------------------------------------- 실시간 이벤트(SSE)
+class EventHub:
+    """큐시트·CG·알림 변경을 열려 있는 프롬프터·태블릿 뷰어·화면으로 즉시 내보낸다(1초 내외)."""
+
+    def __init__(self, keep: int = 80):
+        self._lock = threading.Lock()
+        self._subs: list[queue.Queue] = []
+        self._seq = 0
+        self._recent: list[dict] = []
+        self._keep = keep
+
+    def subscribe(self) -> queue.Queue:
+        q: queue.Queue = queue.Queue(maxsize=128)
+        with self._lock:
+            self._subs.append(q)
+        return q
+
+    def unsubscribe(self, q: queue.Queue) -> None:
+        with self._lock:
+            try:
+                self._subs.remove(q)
+            except ValueError:
+                pass
+
+    def publish(self, event: dict | None) -> dict:
+        with self._lock:
+            self._seq += 1
+            payload = dict(event or {})
+            payload.setdefault("id", self._seq)
+            payload.setdefault("at", datetime.now(KST).isoformat(timespec="seconds"))
+            subs = list(self._subs)
+            self._recent.append(payload)
+            if len(self._recent) > self._keep:
+                self._recent = self._recent[-self._keep:]
+        for q in subs:
+            try:
+                q.put_nowait(payload)
+            except queue.Full:
+                try:
+                    q.get_nowait()
+                    q.put_nowait(payload)
+                except Exception:
+                    pass
+        return payload
+
+    def recent(self, limit: int = 20) -> list[dict]:
+        with self._lock:
+            return list(self._recent[-limit:])
+
+    def subscriber_count(self) -> int:
+        with self._lock:
+            return len(self._subs)
+
+
 # ---------------------------------------------------------------- 애플리케이션
 class App:
     def __init__(self, data_dir: str, docs_dir: str, host: str, port: int, demo: bool = False):
@@ -109,6 +164,8 @@ class App:
         self.port = port
         self.started_at = datetime.now(KST).isoformat(timespec="seconds")
         self.store = store_mod.Store(self.data_dir)
+        self.events = EventHub()
+        self.store.on_event = self._on_store_event
         # v2.1.3 — 처음 시작(빈 DB) 때 예시 기사 50건(오늘 큐시트 10건·CG 7건 포함)을 자동으로 1회 채운다.
         # 빈 DB 가 필요한 기능 회귀 테스트는 NEWSDESK_NO_SAMPLE_SEED=1 로 끈다.
         if os.environ.get("NEWSDESK_NO_SAMPLE_SEED", "").strip().lower() not in ("1", "true", "yes"):
@@ -196,8 +253,27 @@ class App:
             return mode
         return "drive" if self.drive.connected else "local"
 
+    def _on_store_event(self, ev: dict) -> None:
+        """Store 가 큐시트 변경 등 상세 이벤트를 내보내면 열려 있는 모든 화면으로 전파한다."""
+        try:
+            self.events.publish(ev)
+        except Exception:
+            pass
+
     def _on_store_change(self, key: str) -> None:
         """파일이 바뀌면 잠시 뒤 클라우드로 올리고, 로컬 SQLite 캐시도 따라 맞춘다."""
+        # v2.2 — 큐시트 외 변경(CG 의뢰·알림·기사)도 실시간으로 알린다(큐시트 상세 이벤트는 store 가 직접 보냄)
+        try:
+            if key.startswith("cg_requests/"):
+                self.events.publish({"type": "cg_change", "key": key})
+            elif key == "notifications.json":
+                self.events.publish({"type": "notify_change", "key": key})
+            elif key.startswith("notices/"):
+                self.events.publish({"type": "notice_change", "key": key})
+            elif key.startswith("articles/"):
+                self.events.publish({"type": "article_change", "key": key})
+        except Exception:
+            pass
         if getattr(self, "local_cache", None) is not None:
             if self._cache_timer:
                 self._cache_timer.cancel()
@@ -522,6 +598,9 @@ class Handler(BaseHTTPRequestHandler):
     def _dispatch(self, method: str) -> None:
         parsed = urllib.parse.urlparse(self.path)
         path = urllib.parse.unquote(parsed.path)
+        # v2.2 — SSE 실시간 이벤트 스트림(프롬프터·태블릿 뷰어·CG 의뢰 보드 즉시 갱신)
+        if method == "GET" and path == "/api/events":
+            return self._events_stream()
         if method == "GET" and not path.startswith("/api/") and not path.startswith("/oauth2callback"):
             return self._serve_static(path)
         if method == "GET" and path == "/oauth2callback":
@@ -594,6 +673,45 @@ class Handler(BaseHTTPRequestHandler):
         ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon",
         ".webmanifest": "application/manifest+json", ".txt": "text/plain; charset=utf-8",
     }
+
+    def _events_stream(self) -> None:
+        """text/event-stream — 로그인한 화면에 큐시트·속보·CG 변경을 즉시 푸시한다."""
+        actor = self._actor()
+        if not actor:
+            return self._json(401, {"error": "unauthorized", "message": "로그인이 필요합니다."})
+        allowed = any(store_mod.has_perm(actor, p)
+                      for p in ("cues.view", "prompter.open", "viewer.open", "cg.view"))
+        if not allowed:
+            return self._json(403, {"error": "forbidden", "message": "실시간 이벤트를 받을 권한이 없습니다."})
+        hub: EventHub = self.app.events
+        q = hub.subscribe()
+        self.close_connection = True
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache, no-transform")
+            self.send_header("Connection", "close")
+            self.send_header("X-Accel-Buffering", "no")
+            self.end_headers()
+            hello = {"type": "hello", "app": APP_NAME, "version": VERSION,
+                     "at": datetime.now(KST).isoformat(timespec="seconds")}
+            self.wfile.write(("retry: 1500\ndata: " + json.dumps(hello, ensure_ascii=False) + "\n\n").encode("utf-8"))
+            self.wfile.flush()
+            while not self.app.shutdown_requested.is_set():
+                try:
+                    ev = q.get(timeout=12)
+                except queue.Empty:
+                    self.wfile.write(b": ping\n\n")
+                    self.wfile.flush()
+                    continue
+                line = "data: " + json.dumps(ev, ensure_ascii=False) + "\n\n"
+                self.wfile.write(line.encode("utf-8"))
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, OSError, ValueError):
+            pass
+        finally:
+            hub.unsubscribe(q)
+        return None
 
     def _serve_static(self, path: str) -> None:
         if path in ("/", ""):
@@ -933,6 +1051,14 @@ class Handler(BaseHTTPRequestHandler):
         return {"cuesheet": ctx["app"].store.set_item_status(
             ctx["params"]["date"], ctx["params"]["news"], ctx["params"]["item"],
             str(ctx["body"].get("status") or ""), actor)}
+
+    @route("POST", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")/breaking")
+    def api_cue_breaking(self, ctx):
+        """v2.2 — 속보 삽입·온에어 긴급 교체·속보 해제(1초 내외 실시간 전파)."""
+        actor = need_desk(ctx)
+        body = ctx["body"] if isinstance(ctx["body"], dict) else {}
+        return {"cuesheet": ctx["app"].store.breaking_action(
+            ctx["params"]["date"], ctx["params"]["news"], body, actor)}
 
     @route("POST", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")/items/(?P<item>[A-Za-z0-9_\-]+)/breaking")
     def api_cue_item_breaking(self, ctx):

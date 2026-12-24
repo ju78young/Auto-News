@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#0b0f14">
 <title>프롬프터 — 뉴스 데스크</title>
 <link rel="icon" href="icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="prompter.css">
+<link rel="stylesheet" href="prompter.css?v=2.1.4-f2">
 </head>
 <body>
 
@@ -44,6 +44,7 @@
   <div class="pright">
     <select id="pnews-sel" title="뉴스 선택" aria-label="뉴스 선택"></select>
     <input type="date" id="pdate" title="날짜" aria-label="날짜">
+    <button type="button" id="ptts" class="pbtn" title="TTS 미리듣기 — 큐시트 전체를 순차 낭독 (Web Speech)"><span aria-hidden="true">🔊</span><span class="plbl">미리듣기</span></button>
     <button type="button" id="prefresh" class="pbtn" title="지금 새로고침"><svg class="pic"><use href="#p-refresh"/></svg><span class="plbl">새로고침</span></button>
     <button type="button" id="pclose" class="pbtn" title="닫기"><svg class="pic"><use href="#p-close"/></svg><span class="plbl">닫기</span></button>
   </div>
@@ -72,6 +73,8 @@
 </header>
 
 <div class="jump" id="jump"></div>
+<div id="plive" class="plive hidden" role="status" aria-live="polite"></div>
+<div id="ptts-bar" class="ttsbar pttsbar hidden" aria-label="TTS 오디오 초안 미리듣기"></div>
 
 <main id="script" class="script">
   <p class="loading">큐시트를 불러오는 중…</p>
@@ -125,7 +128,8 @@
 <div class="toast" id="toast"></div>
 
 <script src="cloud.js"></script>
-<script src="sync.js"></script>
-<script src="prompter.js"></script>
+<script src="sync.js?v=2.1.4-f2"></script>
+<script src="tts.js?v=2.1.4-f2"></script>
+<script src="prompter.js?v=2.1.4-f2"></script>
 </body>
 </html>

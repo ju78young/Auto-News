@@ -2179,3 +2179,108 @@ html[data-theme="dark"] #cue-add-article.cue-main-btn:hover { background: #1d4ed
 /* v2.1.4 — 기사 목록 상단 툴바가 세로로 쌓이지 않고 한 줄에 차도록(넓은 화면 빈 줄 제거) */
 .articles-main > .toolbar.wrap { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
 .articles-main > .toolbar.wrap .search { flex: 1 1 240px; min-width: 0; }
+
+/* ═══════════════ v2.2 — 속보 삽입 · 온에어 긴급 교체 · 실시간 · TTS · 목표 시간 배지 ═══════════════ */
+.breaking-btn { background: #b91c1c; border-color: #991b1b; color: #fff; font-weight: 800; }
+.breaking-btn:hover { background: #991b1b; }
+.breaking-btn:disabled { opacity: .45; }
+.live-chip { background: #ecfdf5; color: #047857; border-color: #6ee7b7; font-weight: 800; }
+.breaking-banner {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  margin: 0 0 6px; padding: 7px 14px; border-radius: 10px;
+  background: #7f1d1d; color: #fff; border: 1px solid #ef4444; font-weight: 800;
+  box-shadow: 0 4px 14px rgba(127, 29, 29, .28);
+}
+.breaking-banner .bb-tag { background: #fff; color: #991b1b; border-radius: 999px; padding: 2px 10px; font-size: 12px; font-weight: 900; }
+.breaking-banner .bb-title { font-size: 15px; letter-spacing: -.2px; }
+.breaking-banner .bb-more { opacity: .85; font-size: 12px; }
+.breaking-banner button { margin-left: auto; background: rgba(255,255,255,.14); border: 1px solid rgba(255,255,255,.55); color: #fff; border-radius: 8px; padding: 3px 10px; font-size: 12px; font-weight: 800; cursor: pointer; }
+.breaking-banner button:hover { background: rgba(255,255,255,.28); }
+.live-toast {
+  position: fixed; left: 50%; top: 14px; transform: translateX(-50%); z-index: 120;
+  padding: 11px 22px; border-radius: 999px; font-size: 15px; font-weight: 900;
+  background: #7f1d1d; color: #fff; border: 2px solid #fca5a5;
+  box-shadow: 0 10px 28px rgba(127, 29, 29, .45); animation: liveToastIn .2s ease-out;
+  max-width: 92vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.live-toast.clear { background: #065f46; border-color: #6ee7b7; }
+.live-toast.general { background: #1e3a8a; border-color: #93c5fd; }
+@keyframes liveToastIn { from { opacity: 0; transform: translate(-50%, -10px); } to { opacity: 1; transform: translate(-50%, 0); } }
+
+/* 목표 방송 시간 배지 — 초과(빨강) · 적정(초록) · 여유(파랑) */
+.btbar .bt-state { display: inline-flex; align-items: center; gap: 4px; padding: 2px 10px; border-radius: 999px; font-size: 12.5px; font-weight: 900; white-space: nowrap; border: 1.5px solid transparent; }
+.btbar .bt-state.over { background: #dc2626; color: #fff; border-color: #991b1b; }
+.btbar .bt-state.normal { background: #059669; color: #fff; border-color: #047857; }
+.btbar .bt-state.under { background: #2563eb; color: #fff; border-color: #1d4ed8; }
+html[data-theme="dark"] .btbar .bt-state.over { background: #dc2626; color: #fff; }
+html[data-theme="dark"] .btbar .bt-state.normal { background: #059669; color: #fff; }
+html[data-theme="dark"] .btbar .bt-state.under { background: #2563eb; color: #fff; }
+
+/* 행 예상 낭독 시간 · TTS 현재 행 강조 */
+.meta-est { display: inline-flex; align-items: center; gap: 3px; padding: 1px 7px; border-radius: 999px; background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; font-size: 11px; font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
+html[data-theme="dark"] .meta-est { background: #12233f; color: #93c5fd; border-color: #1e40af; }
+.ritem.tts-now { outline: 3px solid #0ea5e9; outline-offset: -3px; box-shadow: 0 0 0 4px rgba(14, 165, 233, .18); }
+
+/* TTS 미리듣기 바 (앱 화면 — 밝은 테마 공용) */
+.ttsbar {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 7px 12px; border-radius: 12px; background: #0f172a; color: #e2e8f0;
+  border: 1px solid #3b82f6; box-shadow: 0 8px 22px rgba(15, 23, 42, .28); font-size: 13px;
+}
+.ttsbar button { height: 32px; padding: 0 12px; border-radius: 9px; border: 1px solid #3b82f6; background: #1d4ed8; color: #fff; font-weight: 800; font-size: 12.5px; cursor: pointer; }
+.ttsbar button.tts-stop { background: #334155; border-color: #64748b; }
+.ttsbar .tts-now { min-width: 110px; max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 800; color: #fff; }
+.ttsbar .tts-rate-lbl, .ttsbar .tts-voice-lbl { display: inline-flex; align-items: center; gap: 4px; color: #cbd5e1; font-weight: 700; white-space: nowrap; }
+.ttsbar select { height: 28px; padding: 0 6px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: #f1f5f9; font-size: 12px; font-weight: 700; }
+.ttsbar .tts-status { font-weight: 800; color: #93c5fd; white-space: nowrap; }
+.ttsbar .tts-status.playing { color: #4ade80; }
+.ttsbar .tts-status.paused { color: #fbbf24; }
+.ttsbar .tts-status.err { color: #fca5a5; }
+.cue-ttsbar { margin: 0 0 8px; }
+.ed-ttsbar { position: fixed; left: 50%; bottom: 46px; transform: translateX(-50%); z-index: 95; max-width: 96vw; }
+
+/* 속보 삽입 · 온에어 긴급 교체 모달 */
+.brk-card {
+  width: 100%; max-width: 760px; max-height: 92vh; overflow: auto;
+  background: #fff; color: #111827; border-radius: 16px; padding: 16px 18px 14px;
+  box-shadow: 0 24px 60px rgba(2, 6, 23, .45); border-top: 6px solid #dc2626;
+}
+html[data-theme="dark"] .brk-card { background: #141f31; color: var(--ink); }
+.brk-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 8px; }
+.brk-kicker { display: inline-block; font-size: 11px; font-weight: 900; letter-spacing: 1.4px; color: #b91c1c; }
+.brk-head h2 { margin: 2px 0 0; font-size: 20px; letter-spacing: -.3px; }
+html[data-theme="dark"] .brk-kicker { color: #fca5a5; }
+.brk-modes, .brk-sources { display: flex; gap: 6px; margin-bottom: 8px; flex-wrap: wrap; }
+.brk-modes button, .brk-sources button { padding: 8px 16px; border-radius: 10px; border: 1.5px solid #cbd5e1; background: #f8fafc; color: #334155; font-weight: 800; font-size: 13.5px; cursor: pointer; }
+.brk-modes button.on { background: #b91c1c; border-color: #991b1b; color: #fff; }
+.brk-sources button.on { background: #fee2e2; border-color: #dc2626; color: #991b1b; }
+html[data-theme="dark"] .brk-modes button, html[data-theme="dark"] .brk-sources button { background: #1e293b; border-color: #475569; color: #cbd5e1; }
+html[data-theme="dark"] .brk-modes button.on { background: #b91c1c; color: #fff; }
+html[data-theme="dark"] .brk-sources button.on { background: #4a1218; border-color: #dc2626; color: #fca5a5; }
+.brk-pane { padding: 10px 12px; border: 1px solid #e2e8f0; border-radius: 12px; background: #f8fafc; margin-bottom: 10px; }
+html[data-theme="dark"] .brk-pane { background: #0f172a; border-color: #334155; }
+.brk-pane .field { margin-bottom: 8px; }
+.brk-pane textarea { font-size: 14px; line-height: 1.5; }
+.brk-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.brk-est { display: inline-flex; align-items: center; padding: 5px 12px; border-radius: 999px; background: #dbeafe; color: #1d4ed8; border: 1px solid #93c5fd; font-weight: 900; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.brk-search { display: flex; gap: 8px; margin-bottom: 8px; }
+.brk-search input { flex: 1; min-width: 0; }
+.brk-articles { max-height: 230px; overflow: auto; display: flex; flex-direction: column; gap: 4px; }
+.brk-articles .brk-art { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 9px; border: 1.5px solid #e2e8f0; background: #fff; cursor: pointer; text-align: left; width: 100%; }
+.brk-articles .brk-art:hover { border-color: #f87171; }
+.brk-articles .brk-art.on { border-color: #dc2626; background: #fef2f2; }
+html[data-theme="dark"] .brk-articles .brk-art { background: #141f31; border-color: #334155; color: var(--ink); }
+html[data-theme="dark"] .brk-articles .brk-art.on { border-color: #f87171; background: #4a1218; }
+.brk-articles .brk-art b { font-size: 13.5px; }
+.brk-articles .brk-art span { font-size: 11.5px; color: #64748b; }
+.brk-place { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+.brk-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.brk-foot .row.end { display: flex; gap: 6px; }
+#brk-submit { background: #b91c1c; border-color: #991b1b; color: #fff; font-weight: 900; padding: 7px 16px; font-size: 13.5px; }
+@media (max-width: 640px) { .brk-card { padding: 12px; } .brk-head h2 { font-size: 17px; } }
+
+/* v2.2 모바일 — 편집기 머리 TTS 버튼은 아이콘만 보여 가로 넘침 방지 */
+@media (max-width: 600px) {
+  #ed-tts span:last-child { display: none; }
+  #editor .sheet-actions { min-width: 0; max-width: 100%; }
+}

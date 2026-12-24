@@ -586,7 +586,7 @@
         out.admin = { hash: db.admin.hash, salt: db.admin.salt,
                       updated_at: db.admin.updated_at || metaStamp.admin || nowISO() };
       }
-      out.settings = { channel_title: db.settings.channel_title || '', read_cps: db.settings.read_cps || 5,
+      out.settings = { channel_title: db.settings.channel_title || '', read_cps: db.settings.read_cps || 5.5,
                        updated_at: metaStamp.settings || nowISO() };
       if ((db.locks && Object.keys(db.locks).length) || synced['m:locks']) {
         out.locks = { rev: 1, updated_at: metaStamp.locks || nowISO(), locks: db.locks || {} };

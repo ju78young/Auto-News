@@ -29,6 +29,12 @@
   let pollTimer = null;
   let signature = '';
   let activeIndex = -1;
+  let ttsCtl = null;
+  let ttsIndex = -1;
+  let liveTimer = null;
+  let liveSeq = '';
+  let evTimer = null;
+  let liveUnsub = null;
 
   /* ───────── v2.0.2 — 프롬프터 보강 · 음성 자동 스크롤 3단(꺼짐/볼륨 감지/단어 추적) ───────── */
   const ANCHOR_IMG = {
@@ -197,6 +203,9 @@
     await loadBranding();
     await loadNewsList();
     await loadScript(true);
+    liveSeq = (script && script.breaking_event && script.breaking_event.seq) || '';
+    initTts();
+    watchEvents();
     startPolling();
   }
 
@@ -470,6 +479,7 @@
     const changed = sig !== signature;
     script = data;
     signature = sig;
+    liveSeq = liveSeq || ((data.breaking_event && data.breaking_event.seq) || '');
     $('#pnews').textContent = data.news_name || '';
     const st = data.staff || {};
     const staffParts = [['작성', st.writer], ['아나운서', st.anchor], ['TD', st.td], ['PD', st.pd]]
@@ -486,7 +496,94 @@
       if (resetScroll) window.scrollTo(0, 0);
       if (manual) toast('큐시트를 새로 불러왔습니다.');
       else if (!resetScroll && changed) toast('최신 원고가 반영되었습니다.');
+      applyTtsHighlight();
     }
+  }
+
+  /* ───────── v2.2 실시간 속보 반영 · TTS 오디오 초안 리허설 ───────── */
+  function showLive(action, title) {
+    const el = $('#plive');
+    if (!el) return;
+    const map = { breaking_insert: ['🚨', '속보 반영됨', 'breaking'], breaking_on: ['🚨', '속보 반영됨', 'breaking'],
+                  breaking_replace: ['⚡', '큐시트 긴급 변경', 'breaking'], breaking_clear: ['✅', '속보 해제됨', 'clear'] };
+    const m = map[action] || ['⚡', '큐시트 긴급 변경', 'breaking'];
+    el.className = 'plive ' + m[2];
+    el.innerHTML = `<b>${m[0]} ${m[1]}</b>${title ? ` · <span>${esc(title)}</span>` : ''}`;
+    el.classList.remove('hidden');
+    clearTimeout(liveTimer);
+    liveTimer = setTimeout(() => el.classList.add('hidden'), 8000);
+    toast(m[0] + ' ' + m[1] + (title ? ' · ' + title : ''));
+  }
+
+  async function handleRealtimeCue(ev) {
+    const prevSeq = liveSeq;
+    await loadScript(false);
+    if (!script) return;
+    const be = script.breaking_event || {};
+    const seq = String(be.seq || '');
+    if (seq && seq !== prevSeq) {
+      liveSeq = seq;
+      showLive(be.action || 'cue_update', be.title || '');
+    } else if (ev && ev.type === 'cue_change' && ev.action && String(ev.action).startsWith('breaking')) {
+      showLive(ev.action, ev.title || '');
+    }
+  }
+
+  function watchEvents() {
+    if (!window.NDEvents) return;
+    liveUnsub = NDEvents.subscribe((ev) => {
+      if (!ev || !ev.type) return;
+      if (ev.type === 'cue_change') {
+        if (ev.date && date && ev.date !== date) return;
+        if (ev.news && news && ev.news !== news) return;
+        clearTimeout(evTimer);
+        evTimer = setTimeout(() => handleRealtimeCue(ev), 60);
+      } else if (ev.type === 'change') {
+        clearTimeout(evTimer);
+        evTimer = setTimeout(() => handleRealtimeCue(ev), 120);
+      }
+    });
+  }
+
+  function applyTtsHighlight() {
+    const st = ttsCtl ? ttsCtl.player.getState() : 'idle';
+    const active = ttsIndex >= 0 && (st === 'playing' || st === 'paused');
+    $$('#script .item').forEach((el, i) => el.classList.toggle('tts-now', active && i === ttsIndex));
+    const bar = $('#ptts-bar');
+    if (bar && (st === 'playing' || st === 'paused')) bar.classList.remove('hidden');
+  }
+
+  function initTts() {
+    const bar = $('#ptts-bar');
+    if (!bar || !window.NDTTS) return;
+    ttsCtl = NDTTS.mountBar(bar, {
+      rateKey: 'nd.p.tts.rate', voiceKey: 'nd.p.tts.voice',
+      getSegments: () => shownItems.map(it => ({
+        id: it.item_id || it.id || '',
+        title: (it.breaking ? '🚨 속보 · ' : '') + (it.title || ''),
+        text: [it.anchor || '', it.body || ''].filter(x => String(x).trim()).join('\n'),
+      })),
+      getStartIndex: () => (activeIndex >= 0 ? activeIndex : 0),
+      emptyMessage: '읽을 원고가 없습니다.',
+      onIndex: (i, seg) => {
+        ttsIndex = i;
+        applyTtsHighlight();
+        if (seg && i >= 0) {
+          const el = document.querySelector(`#script .item[data-idx="${i}"]`);
+          if (el) { try { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) {} }
+        }
+      },
+      onState: (st) => { if (st === 'idle' || st === 'ended') ttsIndex = -1; applyTtsHighlight(); },
+      onError: (msg) => toast(msg),
+    });
+    const btn = $('#ptts');
+    if (btn) btn.addEventListener('click', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      bar.classList.remove('hidden');
+      ttsCtl.toggle();
+    });
+    bar.addEventListener('click', (e) => e.stopPropagation());
+    bar.addEventListener('keydown', (e) => e.stopPropagation());
   }
 
   function filterBarHtml(totalCount, shownCount) {

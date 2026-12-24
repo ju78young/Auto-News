@@ -378,7 +378,7 @@ class V211BrowserTest(unittest.TestCase):
             self.assertTrue(page.is_checked("#ed-manual"))
             import math
             chars = int(page.inner_text("#ed-chars").split()[-1].replace("자", "").replace(",", ""))
-            self.assertEqual(int(page.input_value("#ed-duration-input")), max(1, math.ceil(chars / 5)))
+            self.assertEqual(int(page.input_value("#ed-duration-input")), max(1, math.ceil(chars / 5.5)))
 
             # 긴급 속보 · 기획 메모 · 클립 · 키워드
             page.check("#ed-breaking")
