@@ -185,3 +185,17 @@
 - 정적/클라우드/안드로이드(`docs/sync.js`): `autoSeedSamplesOnce()` — `articles.length === 0 && !meta.sample_seeded_once` 일 때만 50건을 자동 1회 채우고 플래그 저장. 정적 데모 기본 시드도 빈 기사로 시작.
 - 실행기(`desktop/launcher.py`): `find_running(port, version=server.VERSION)` — `/api/health` 버전이 다르면 `/api/shutdown` → 포트 해제 대기 → 새 버전 기동. 재설치·업데이트 뒤 옛 서버가 포트를 잡아 `없는 주소입니다 (404)` 가 이어지던 문제를 없앤다.
 - 테스트: `tests/test_v213_auto_samples.py` 9건 (자동 50건·1회성·기존 기사 보존·버튼 제거·버전 불일치 교체 기동). 전체 pytest 통과.
+
+
+## 7. v2.1.4 Auto-News 적용 기록 (참고)
+
+- 사용자 요청: "기사 선택 버튼이 너무 작아서 안 보이고, 드래그로도 되게 해야 되는데 안 된다" + "칸은 넓은데 빈 공간도 많고" + "화면 최적화 기능이 다른 탭에는 작동 안 했나".
+- `docs/index.html` · `docs/styles_v2.css` · `docs/app.js`: 큐시트 화면을 **왼쪽 승인 기사 풀 + 가운데 촘촘한 큐시트 표 + 오른쪽 미리보기** 3단으로 재구성.
+  - `＋ 기사 추가`(파란 primary, 46~58px)·기사 선택 팝업의 `이 기사로 편성`(52~66px) 버튼 확대.
+  - 기사 풀 → 큐시트 행 사이 드래그 & 드롭(`API.addCueItem(pos)` 로 원하는 위치 삽입 · 파란 `#cue-drop-line` 표시선 · `편성됨` 배지 · `＋` 맨 끝 바로 넣기).
+  - 큐시트 행 `⋮⋮` 핸들 드래그로 순서 변경(`persistOrder` → `saveCuesheet`) · ▲/▼ 버튼 유지.
+  - 행 높이 130px대 → 60~80px대(1920 기준 ~60px), 제목 17.5px · 21.5px(2560)로 확대, 상단 머리(뉴스명·작성자·요약·BACK-TIMING) 세로 여백 압축.
+- 전체 탭 넓은 화면 최적화: `main` 1500px 이상 100% 폭, 기사 목록 툴바 한 줄 정리 · CG 의뢰 2열(2560 3열) · 수신함 440/540px 보조열 · 설정 2열 보드 · 1700/2200px에서 글꼴·입력칸 비례 확대.
+- `docs/sync.js`: 정적/클라우드 `addCueItem(date, news, articleId, position)` 위치 삽입 지원. 버전 2.1.4 (Android versionCode 14) · 캐시 버스팅 `?v=2.1.4`.
+- 테스트: `tests/test_v214_cuesheet_dnd.py` — Playwright로 ① 기사 풀→큐시트 드롭 삽입 ② 행↔행 드래그 순서 변경 ③ 새로고침 후 영속성 ④ 큰 기사 추가/편성 버튼 클릭 ⑤ 1440/1920/2560 전 탭 넘침 0·96% 폭 사용 검증. 전체 pytest 통과.
+- 스크린샷: `/workspace/downloads/an_v214_cuesheet_1920.png`, `/workspace/downloads/an_v214_cuesheet_drag.png`.

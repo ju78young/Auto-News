@@ -416,7 +416,7 @@
     const cls = mode === 'drive' ? 'mode-drive' : isCloud ? 'mode-cloud'
       : mode === 'demo' ? 'mode-demo' : 'mode-local';
     [chip, chip2].forEach(el => { if (el) { el.textContent = label; el.className = 'chip ' + cls; } });
-    const ver = (S.status && S.status.version) || '2.1.3';
+    const ver = (S.status && S.status.version) || '2.1.4';
     if ($('#app-ver')) $('#app-ver').textContent = 'v' + ver;
     if ($('#server-chip')) {
       const okServer = API.mode === 'server';
@@ -1992,6 +1992,8 @@
     $('#cue-title').disabled = ro || locked;
     $('#cue-target').disabled = ro || locked;
     $('#cue-add-custom').disabled = ro || locked;
+    const addArtBtn = $('#cue-add-article');
+    if (addArtBtn) addArtBtn.disabled = ro || locked;
     ['#cue-staff-writer', '#cue-staff-anchor', '#cue-staff-td', '#cue-staff-pd']
       .forEach(sel => { const el = $(sel); if (el) el.disabled = ro || locked; });
 
@@ -2073,8 +2075,8 @@
         ? `<span class="rtitle"><span class="slot-title">${esc(it.title)}</span><span class="slot-cta">＋ 기사 선택</span></span>`
         : `<span class="rtitle" title="누르면 기사 선택 팝업">${it.breaking ? '<span class="chip breaking">속보</span> ' : ''}${esc(it.title)}</span>`;
       return `
-      <div class="ritem ${cls}" data-item="${esc(it.id)}" draggable="${locked ? 'false' : 'true'}">
-        <div class="handle" title="끌어서 순서 이동"><svg class="ic"><use href="#i-cuesheet"/></svg></div>
+      <div class="ritem ${cls}" data-item="${esc(it.id)}" data-idx="${i}" draggable="${(locked || ro) ? 'false' : 'true'}">
+        <div class="handle" title="끌어서 순서 이동 (위/아래로 끌어 놓기)">⋮⋮</div>
         <div class="main">
           <div class="line1">
             <span class="num">${String(i + 1).padStart(2, '0')}</span>
@@ -2083,22 +2085,24 @@
             ${it.embargo_at ? `<span class="chip embargo"><svg class="ic"><use href="#i-clock"/></svg>${esc(embargoText(it.embargo_at))}</span>` : ''}
             ${it.subtitle_count ? `<span class="chip cc"><svg class="ic"><use href="#i-cc"/></svg>${it.subtitle_count}</span>` : ''}
           </div>
-          <div class="selectorow">
-            ${anchorChip(it, dis)}
-            ${videoChip(it, dis)}
-            ${audioChip(it, dis)}
-            ${statusChip(it, dis)}
-            ${showFmt ? `<span class="fmtpick chipsel" title="형식(구분)"><span class="chip-k">형식</span><select data-act="format" aria-label="형식(구분)" ${dis ? 'disabled' : ''}>${formatOptions(fmt)}</select></span>` : ''}
-            <select class="rstatus" data-act="status" data-st="${esc(it.status)}" aria-label="진행 상태" ${dis ? 'disabled' : ''}>
-              ${ITEM_STATUS.map(s => `<option ${s === it.status ? 'selected' : ''}>${s}</option>`).join('')}
-            </select>
-          </div>
-          <div class="line2">
-            ${it.custom ? '' : `<span class="typebadge tb-${esc(it.badge || '–')}" title="구분 ${esc(it.badge || '–')}">${esc(it.badge || '–')}</span>`}
-            ${kindBadge(it)}
-            ${it.author ? `<span class="meta-a">${esc(it.author)}</span>` : ''}
-            ${it.clip_id ? `<span class="meta-clip">클립 ${esc(it.clip_id)}</span>` : ''}
-            ${marksLine(it, dis)}
+          <div class="row2">
+            <div class="selectorow">
+              ${anchorChip(it, dis)}
+              ${videoChip(it, dis)}
+              ${audioChip(it, dis)}
+              ${statusChip(it, dis)}
+              ${showFmt ? `<span class="fmtpick chipsel" title="형식(구분)"><span class="chip-k">형식</span><select data-act="format" aria-label="형식(구분)" ${dis ? 'disabled' : ''}>${formatOptions(fmt)}</select></span>` : ''}
+              <select class="rstatus" data-act="status" data-st="${esc(it.status)}" aria-label="진행 상태" ${dis ? 'disabled' : ''}>
+                ${ITEM_STATUS.map(s => `<option ${s === it.status ? 'selected' : ''}>${s}</option>`).join('')}
+              </select>
+            </div>
+            <div class="line2">
+              ${it.custom ? '' : `<span class="typebadge tb-${esc(it.badge || '–')}" title="구분 ${esc(it.badge || '–')}">${esc(it.badge || '–')}</span>`}
+              ${kindBadge(it)}
+              ${it.author ? `<span class="meta-a">${esc(it.author)}</span>` : ''}
+              ${it.clip_id ? `<span class="meta-clip">클립 ${esc(it.clip_id)}</span>` : ''}
+              ${marksLine(it, dis)}
+            </div>
           </div>
         </div>
         <div class="ctl">
@@ -2224,32 +2228,154 @@
     }));
   }
 
-  function bindDrag() {
+  /* ───────────── v2.1.4 — 좌우 2패널 드래그 & 드롭 편성 (NRCS 방식) ───────────── */
+  function cueWritableNow() {
+    if (!isDesk()) return false;
+    const c = S.cue || {};
+    return !(c.locked || c.status === 'confirmed');
+  }
+  function cueDropGeom(clientY) {
+    const list = $('#rundown-list');
     const rows = $$('#rundown-list .ritem');
-    rows.forEach(row => {
-      row.addEventListener('dragstart', (e) => {
-        S.dragId = row.dataset.item;
-        e.dataTransfer.effectAllowed = 'move';
-        try { e.dataTransfer.setData('text/plain', S.dragId); } catch (err) {}
-        row.style.opacity = '.5';
-      });
-      row.addEventListener('dragend', () => { row.style.opacity = ''; S.dragId = null; });
-      row.addEventListener('dragover', (e) => { e.preventDefault(); row.classList.add('drag-over'); });
-      row.addEventListener('dragleave', () => row.classList.remove('drag-over'));
-      row.addEventListener('drop', guard(async (e) => {
-        e.preventDefault(); row.classList.remove('drag-over');
-        const srcId = S.dragId || e.dataTransfer.getData('text/plain');
-        const dstId = row.dataset.item;
-        if (!srcId || srcId === dstId) return;
-        const items = (S.cue.items || []).slice();
-        const from = items.findIndex(x => x.id === srcId);
-        const to = items.findIndex(x => x.id === dstId);
-        if (from < 0 || to < 0) return;
-        const [moved] = items.splice(from, 1);
-        items.splice(to, 0, moved);
-        await persistOrder(items);
-      }));
+    let idx = rows.length;
+    let y = null;
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i].getBoundingClientRect();
+      if (clientY < r.top + r.height / 2) { idx = i; y = r.top; break; }
+    }
+    if (y === null) y = rows.length ? rows[rows.length - 1].getBoundingClientRect().bottom : (list ? list.getBoundingClientRect().top + 6 : 0);
+    return { idx, y };
+  }
+  function showCueDropLine(clientY) {
+    const line = $('#cue-drop-line');
+    const rundown = document.querySelector('.rundown');
+    if (!line || !rundown) return;
+    const g = cueDropGeom(clientY);
+    const rr = rundown.getBoundingClientRect();
+    line.style.top = Math.max(0, Math.round(g.y - rr.top - 2)) + 'px';
+    line.dataset.pos = String(g.idx);
+    line.classList.add('show');
+    const rows = $$('#rundown-list .ritem');
+    rows.forEach((r, i) => {
+      r.classList.toggle('drop-target', i === g.idx);
+      r.classList.remove('drop-before', 'drop-after');
     });
+  }
+  function hideCueDropLine() {
+    const line = $('#cue-drop-line');
+    if (line) { line.classList.remove('show'); delete line.dataset.pos; }
+    $$('#rundown-list .ritem').forEach(r => r.classList.remove('drop-target', 'drop-before', 'drop-after', 'drag-over', 'dragging'));
+    $$('.pickitem.dragging').forEach(x => x.classList.remove('dragging'));
+    document.body.classList.remove('cue-dragging-row', 'cue-dragging-article');
+  }
+  const dropArticleAt = guard(async (articleId, pos) => {
+    if (!cueWritableNow()) return toast('기사 편성은 데스크가 편집 가능한 상태(잠금 해제)에서만 됩니다.');
+    const items = (S.cue || {}).items || [];
+    if (items.some(it => it.article_id === articleId)) return toast('이미 큐시트에 편성된 기사입니다.');
+    const p = Math.max(0, Math.min(items.length, Number(pos) || 0));
+    const prevIds = new Set(items.map(x => x.id));
+    S.cue = await API.addCueItem(S.cueDate, currentNews(), articleId, p);
+    const added = ((S.cue && S.cue.items) || []).find(it => !prevIds.has(it.id)) || ((S.cue && S.cue.items) || [])[p];
+    if (added) S.selItemId = added.id;
+    renderCue();
+    await loadPicker();
+    if (added) toast((p === 0 ? '맨 위' : p + 1 + '번째 줄') + '에 편성했습니다 · ' + added.title);
+  });
+  const dropRowAt = guard(async (srcId, targetIdx) => {
+    if (!cueWritableNow()) return;
+    const items = ((S.cue || {}).items || []).slice();
+    const from = items.findIndex(x => x.id === srcId);
+    if (from < 0) return;
+    let insert = targetIdx > from ? targetIdx - 1 : targetIdx;
+    insert = Math.max(0, Math.min(items.length - 1, insert));
+    if (insert === from) return;
+    const [moved] = items.splice(from, 1);
+    items.splice(insert, 0, moved);
+    S.selItemId = srcId;
+    await persistOrder(items);
+    toast(`순서를 ${insert + 1}번째로 옮겼습니다 · ${moved.title}`);
+  });
+
+  let cueDnDBound = false;
+  function bindDrag() {
+    if (cueDnDBound) return;
+    cueDnDBound = true;
+    const list = $('#rundown-list');
+    const pool = $('#pick-list');
+    if (list) {
+      list.addEventListener('dragstart', (e) => {
+        const row = e.target.closest ? e.target.closest('.ritem') : null;
+        if (!row) return;
+        if (!cueWritableNow()) { e.preventDefault(); return; }
+        S.dragId = row.dataset.item;
+        S.dragArticleId = null;
+        try {
+          e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.setData('text/plain', 'item:' + S.dragId);
+        } catch (err) {}
+        row.classList.add('dragging');
+        document.body.classList.add('cue-dragging-row');
+      });
+      list.addEventListener('dragend', () => {
+        S.dragId = null;
+        hideCueDropLine();
+      });
+      list.addEventListener('dragenter', (e) => {
+        if (!S.dragArticleId && !S.dragId) return;
+        if (!cueWritableNow()) return;
+        e.preventDefault();
+        showCueDropLine(e.clientY);
+      });
+      list.addEventListener('dragover', (e) => {
+        if (!S.dragArticleId && !S.dragId) return;
+        if (!cueWritableNow()) return;
+        e.preventDefault();
+        try { e.dataTransfer.dropEffect = S.dragArticleId ? 'copy' : 'move'; } catch (err) {}
+        showCueDropLine(e.clientY);
+      });
+      list.addEventListener('dragleave', (e) => {
+        // relatedTarget 이 없으면 좌표로 판정 — 목록 밖으로 나갔을 때만 표시선을 숨긴다
+        if (e.relatedTarget && list.contains(e.relatedTarget)) return;
+        const r = list.getBoundingClientRect();
+        if (e.clientX < r.left - 8 || e.clientX > r.right + 8 || e.clientY < r.top - 8 || e.clientY > r.bottom + 8) hideCueDropLine();
+      });
+      list.addEventListener('drop', guard(async (e) => {
+        const kind = S.dragArticleId ? 'article' : (S.dragId ? 'item' : null);
+        const id = S.dragArticleId || S.dragId;
+        if (!kind || !id) return;
+        e.preventDefault();
+        const g = cueDropGeom(e.clientY);
+        hideCueDropLine();
+        if (kind === 'article') await dropArticleAt(id, g.idx);
+        else await dropRowAt(id, g.idx);
+      }));
+    }
+    if (pool) {
+      pool.addEventListener('dragstart', (e) => {
+        const el = e.target.closest ? e.target.closest('.pickitem') : null;
+        if (!el) return;
+        if (el.classList.contains('used') || !cueWritableNow()) { e.preventDefault(); return; }
+        S.dragArticleId = el.dataset.id;
+        S.dragId = null;
+        try {
+          e.dataTransfer.effectAllowed = 'copy';
+          e.dataTransfer.setData('text/plain', 'article:' + S.dragArticleId);
+        } catch (err) {}
+        el.classList.add('dragging');
+        document.body.classList.add('cue-dragging-article');
+      });
+      pool.addEventListener('dragend', () => {
+        S.dragArticleId = null;
+        hideCueDropLine();
+      });
+      pool.addEventListener('click', guard(async (e) => {
+        const b = e.target.closest ? e.target.closest('.pk-add') : null;
+        if (!b) return;
+        e.preventDefault();
+        e.stopPropagation();
+        await dropArticleAt(b.dataset.add, ((S.cue || {}).items || []).length);
+      }));
+    }
   }
 
   const persistOrder = guard(async (items) => {
@@ -2263,31 +2389,48 @@
     if (S.pickStatus) params.status = S.pickStatus;
     let list = [];
     try { list = await API.listArticles(params); } catch (e) { list = []; }
-    const used = new Set(((S.cue || {}).items || []).map(i => i.article_id));
-    S.pickList = list.filter(a => !used.has(a.id));
+    const used = new Set(((S.cue || {}).items || []).map(i => i.article_id).filter(Boolean));
+    const writable = cueWritableNow();
+    // 편성 가능한(아직 안 쓴) 기사를 먼저 보여 주고, 이미 편성된 기사는 '편성됨'으로 아래에 둔다.
+    S.pickList = (list || []).slice().sort((a, b) => Number(used.has(a.id)) - Number(used.has(b.id)));
+    S.pickUsed = used;
     const box = $('#pick-list');
+    const cnt = $('#pick-count');
+    if (cnt) cnt.textContent = `${S.pickList.filter(a => !used.has(a.id)).length}건 가능 · 전체 ${S.pickList.length}건`;
     if (!S.pickList.length) {
       box.innerHTML = `<p class="empty">담을 기사가 없습니다.<br><span class="hint tiny">기사 탭에서 송고하면 여기에 나타납니다.</span></p>`;
       return;
     }
-    // 목록: 제목·기사 구분·기자·방송 날짜·소요시간·승인 상태·본문 미리보기 (누르면 상세 미리보기 → 편성)
-    box.innerHTML = S.pickList.map(a => `
-      <div class="pickitem" data-id="${esc(a.id)}" role="button" tabindex="0" title="눌러서 상세 미리보기">
+    // 기사 풀: 누르면 상세 미리보기, 끌어다 큐시트에 놓으면 원하는 위치에 바로 편성. 이미 편성된 기사는 '편성됨'.
+    box.innerHTML = S.pickList.map(a => {
+      const isUsed = used.has(a.id);
+      return `
+      <div class="pickitem${isUsed ? ' used' : ''}" data-id="${esc(a.id)}" role="button" tabindex="0" draggable="${(!isUsed && writable) ? 'true' : 'false'}" title="${isUsed ? '이미 큐시트에 편성된 기사' : '끌어다 큐시트 원하는 줄에 놓거나, 눌러서 상세 미리보기'}">
         <span class="badge ${esc(a.badge)}">${esc(a.badge)}</span>
         <div class="t">
           <b>${esc(a.title)}</b>
-          <span>${esc(a.type || '')} · ${esc(a.author)} · ${esc(a.air_date || '')} · ${esc(a.duration_text)} · ${esc(a.status_label)}</span>
+          <span>${esc(a.type || '')} · ${esc(a.author)} · ${esc(a.air_date || '')} · ${esc(a.status_label)}</span>
           <em class="pk-ex">${esc(a.excerpt || a.anchor_excerpt || '본문 없음')}</em>
         </div>
-        <span class="plus" title="상세 미리보기">보기 ›</span>
-      </div>`).join('');
+        <div class="pk-side">
+          <span class="pk-dur">${esc(a.duration_text || mmss(a.duration_sec || 0))}</span>
+          ${isUsed ? '<span class="pk-used">편성됨</span>' : `<span class="pk-grip" title="끌어다 큐시트에 놓기">⋮⋮</span>${writable ? `<button type="button" class="pk-add" data-add="${esc(a.id)}" title="큐시트 맨 끝에 바로 넣기">＋</button>` : ''}`}
+        </div>
+      </div>`;
+    }).join('');
     $$('.pickitem', box).forEach(el => {
       const open = () => {
         if (!can('cue.edit')) return toast('큐시트 편성은 데스크만 할 수 있습니다.');
         openArticlePicker(null, 'append', el.dataset.id);
       };
-      el.addEventListener('click', guard(open));
-      el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
+      el.addEventListener('click', guard((e) => {
+        if (e.target.closest('.pk-add')) return;
+        open();
+      }));
+      el.addEventListener('keydown', (e) => {
+        if (e.target.closest('.pk-add')) return;
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); }
+      });
     });
   }
 
@@ -2536,7 +2679,7 @@
         ${keys.length ? `<div class="pv-kw"><span class="muted">키워드</span>${keys.map(k => `<span class="hook-pill">#${esc(k)}</span>`).join('')}</div>` : ''}
       </div>
       <div class="apd-actions">
-        <button type="button" class="btn primary" id="ap-detail-choose" ${used ? 'disabled title="이미 다른 행에 편성된 기사입니다"' : ''}>이 기사로 편성</button>
+        <button type="button" class="btn primary" id="ap-detail-choose" ${used ? 'disabled title="이미 다른 행에 편성된 기사입니다"' : ''}><svg class="ic"><use href="#i-plus"/></svg>이 기사로 편성</button>
         <button type="button" class="btn" id="ap-detail-edit">기사 수정</button>
         <button type="button" class="btn ghost" id="ap-detail-cancel">취소</button>
       </div>`;
@@ -2694,6 +2837,12 @@
     $('#cue-next').addEventListener('click', () => { S.cueDate = addDays(S.cueDate, 1); loadCue(); });
     $('#cue-today').addEventListener('click', () => { S.cueDate = todayStr(); loadCue(); });
 
+    const addArticleBtn = $('#cue-add-article');
+    if (addArticleBtn) addArticleBtn.addEventListener('click', () => {
+      if (!isDesk()) return toast('큐시트 편성은 데스크만 할 수 있습니다.');
+      if (S.cue && (S.cue.locked || S.cue.status === 'confirmed')) return toast('확정된 큐시트입니다. 먼저 잠금을 해제하세요.');
+      openArticlePicker(null, 'append');
+    });
     let pickTimer = null;
     $('#pick-q').addEventListener('input', (e) => {
       clearTimeout(pickTimer);
@@ -3786,8 +3935,8 @@
     if ($('#panel-sync')) $('#panel-sync').classList.toggle('hidden', API.mode === 'cloud');
     if ($('#panel-admin-pw')) $('#panel-admin-pw').classList.toggle('hidden', !builtinAdmin);
     if ($('#panel-my-pin')) $('#panel-my-pin').classList.toggle('hidden', builtinAdmin || !isAdmin());
-    if ($('#app-version')) $('#app-version').textContent = 'v' + ((S.status && S.status.version) || '2.1.3');
-    if ($('#app-ver')) $('#app-ver').textContent = 'v' + ((S.status && S.status.version) || '2.1.3');
+    if ($('#app-version')) $('#app-version').textContent = 'v' + ((S.status && S.status.version) || '2.1.4');
+    if ($('#app-ver')) $('#app-ver').textContent = 'v' + ((S.status && S.status.version) || '2.1.4');
     await refreshStatus();
     if (!isAdmin()) return;
     S.settings = await API.getSettings().catch(() => null);

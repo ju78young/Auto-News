@@ -683,7 +683,7 @@
         const d = db();
         const extra = opts.statusExtra ? (opts.statusExtra(d) || {}) : {};
         return {
-          app: 'NewsDesk', version: opts.version || '2.1.3', mode: api.mode, first_run: false,
+          app: 'NewsDesk', version: opts.version || '2.1.4', mode: api.mode, first_run: false,
           server: { host: '0.0.0.0', port: 0, lan: { local_url: location.href, lan_urls: [], primary_lan_url: null } },
           settings: d.settings, drive: d.settings.drive, sync: { last_sync: null },
           stats: { articles: d.articles.length, cuesheets: d.cuesheets.length, notices: d.notices.length, users: d.users.length,
@@ -1146,16 +1146,22 @@
         c.status = 'draft'; c.locked = false; c.updated_at = nowISO(); c.rev++;
         save(d); return normalizeCue(c);
       },
-      async addCueItem(date, news, articleId) {
+      async addCueItem(date, news, articleId, position) {
         mustAdmin(); const d = db(); const c = await this._cue(date, news, true);
         if (c.locked) throw new ApiError('확정된 큐시트입니다.', 409);
         if (c.items.some(i => i.article_id === articleId)) throw new ApiError('이미 담긴 기사입니다.', 409);
         const a = d.articles.find(x => x.id === articleId);
-        c.items.push({ id: uid('it_'), article_id: a.id, title: a.title, type: a.type, author: a.author,
+        const item = { id: uid('it_'), article_id: a.id, title: a.title, type: a.type, author: a.author,
                        duration_sec: a.duration_sec, status: '대기', breaking: !!a.breaking, note: '',
                        subtitles: cleanSubtitles(a.subtitles), embargo_at: a.embargo_at || '', clip_id: a.clip_id || '',
                        anchor: a.anchor || '', body: a.body || '', article_rev: Number(a.rev) || 0,
-                       article_updated_at: a.updated_at || '', article_breaking: !!a.breaking });
+                       article_updated_at: a.updated_at || '', article_breaking: !!a.breaking };
+        // v2.1.4 — 드래그로 놓은 위치(position)에 끼워 넣는다. 없으면 맨 끝.
+        if (position !== undefined && position !== null && /^\d+$/.test(String(position))) {
+          c.items.splice(Math.max(0, Math.min(c.items.length, Number(position))), 0, item);
+        } else {
+          c.items.push(item);
+        }
         c.updated_at = nowISO(); c.rev++; save(d); return normalizeCue(c);
       },
       async removeCueItem(date, news, itemId) {
@@ -1427,7 +1433,7 @@
       async driveConnect() { throw new ApiError('데모 모드에서는 구글 연결을 쓸 수 없습니다. PC 서버에서 연결하세요.', 400); },
       async driveSync() { throw new ApiError('데모 모드에서는 동기화할 드라이브가 없습니다.', 400); },
       async driveDisconnect() { throw new ApiError('데모 모드입니다.', 400); },
-      async checkUpdate() { return { current: opts.version || '2.1.3', latest: opts.version || '2.1.3', update_available: false, demo: true }; },
+      async checkUpdate() { return { current: opts.version || '2.1.4', latest: opts.version || '2.1.4', update_available: false, demo: true }; },
       async applyUpdate() { throw new ApiError('데모 모드에서는 업데이트할 수 없습니다.', 400); },
       async startupState() { return { supported: false, enabled: false, command: '' }; },
       async setStartup() { throw new ApiError('서버로 실행할 때만 설정할 수 있습니다.', 400); },

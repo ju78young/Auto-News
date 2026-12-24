@@ -291,12 +291,12 @@ class StoreV202Test(unittest.TestCase):
         self.assertIn(".micchip", prcss)
 
     def test_09_version_2_0_2_defaults(self):
-        self.assertEqual(server.VERSION, "2.1.3")
-        self.assertIn('default="2.1.3"', open(os.path.join(DESKTOP, "build_pc.py"), encoding="utf-8").read())
-        self.assertIn('default="2.1.3"', open(os.path.join(DESKTOP, "build_setup.py"), encoding="utf-8").read())
+        self.assertEqual(server.VERSION, "2.1.4")
+        self.assertIn('default="2.1.4"', open(os.path.join(DESKTOP, "build_pc.py"), encoding="utf-8").read())
+        self.assertIn('default="2.1.4"', open(os.path.join(DESKTOP, "build_setup.py"), encoding="utf-8").read())
         apk = open(os.path.join(ROOT, "android", "build_apk.py"), encoding="utf-8").read()
-        self.assertIn('ap.add_argument("--version", default="2.1.3")', apk)
-        self.assertIn('ap.add_argument("--version-code", default="13")', apk)
+        self.assertIn('ap.add_argument("--version", default="2.1.4")', apk)
+        self.assertIn('ap.add_argument("--version-code", default="14")', apk)
 
     # ── v2.0.2 최종 다듬기: 컨텍스트별 팝업 필터링 규칙(정적) ──
     def test_10_context_picker_filter_rules(self):
@@ -484,7 +484,7 @@ class ApiV202Test(unittest.TestCase):
         self.assertEqual(s, 403)
 
     def test_02_cuesheet_v202_api_flow(self):
-        # v2.1.3 — 첫 기동 자동 시드는 예시 기사(50건)로 바뀌었다. 여기서는 테스트 기사 50건을 직접 채워 시험한다.
+        # v2.1.4 — 첫 기동 자동 시드는 예시 기사(50건)로 바뀌었다. 여기서는 테스트 기사 50건을 직접 채워 시험한다.
         s, seeded = self.call("/api/demo/articles/seed", "POST", {}, self.adm)
         self.assertEqual(s, 200, seeded)
         self.assertEqual(seeded["added"], 50)
