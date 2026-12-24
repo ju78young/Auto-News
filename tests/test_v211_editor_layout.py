@@ -72,7 +72,7 @@ class V211ApiTest(unittest.TestCase):
         cls.data = tempfile.mkdtemp(prefix="nd_v211_api_")
         cls.port = free_port()
         cls.base = f"http://127.0.0.1:{cls.port}"
-        env = dict(os.environ, NEWSDESK_QUIET="1", PYTHONIOENCODING="utf-8")
+        env = dict(os.environ, NEWSDESK_QUIET="1", PYTHONIOENCODING="utf-8", NEWSDESK_NO_SAMPLE_SEED="1")
         cls.proc = subprocess.Popen([sys.executable, SERVER, "--port", str(cls.port), "--no-browser",
                                      "--data", cls.data, "--host", "127.0.0.1"],
                                     stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT, env=env)
@@ -206,7 +206,7 @@ class V211BrowserTest(unittest.TestCase):
         cls.data = tempfile.mkdtemp(prefix="nd_v211_ui_")
         cls.port = free_port()
         cls.base = f"http://127.0.0.1:{cls.port}"
-        env = dict(os.environ, NEWSDESK_QUIET="1", PYTHONIOENCODING="utf-8")
+        env = dict(os.environ, NEWSDESK_QUIET="1", PYTHONIOENCODING="utf-8", NEWSDESK_NO_SAMPLE_SEED="1")
         cls.proc = subprocess.Popen([sys.executable, SERVER, "--port", str(cls.port), "--no-browser",
                                      "--data", cls.data, "--host", "127.0.0.1"],
                                     stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT, env=env)

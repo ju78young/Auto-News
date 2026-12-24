@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import socket
 import subprocess
 import sys
 import threading
@@ -123,21 +124,89 @@ def alert(title: str, text: str) -> None:
         pass
 
 
-def server_alive(port: int, timeout: float = 1.2) -> bool:
-    """127.0.0.1:port 에 뉴스 데스크가 이미 떠 있는지."""
+def health_info(port: int, timeout: float = 1.2) -> dict | None:
+    """127.0.0.1:port 의 /api/health 응답(뉴스 데스크 서버일 때만)."""
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=timeout) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-        return data.get("app") == "NewsDesk"
+        if isinstance(data, dict) and data.get("app") == "NewsDesk":
+            return data
+    except Exception:
+        pass
+    return None
+
+
+def server_alive(port: int, timeout: float = 1.2) -> bool:
+    """127.0.0.1:port 에 뉴스 데스크가 이미 떠 있는지."""
+    return health_info(port, timeout=timeout) is not None
+
+
+def server_version(port: int, timeout: float = 1.2) -> str | None:
+    """떠 있는 서버의 /api/health 버전(없으면 None)."""
+    info = health_info(port, timeout=timeout)
+    return str(info.get("version") or "") if info else None
+
+
+def current_server_version() -> str:
+    """이 실행기와 함께 있는 server.py 의 VERSION."""
+    try:
+        if BASE_DIR not in sys.path:
+            sys.path.insert(0, BASE_DIR)
+        import server  # noqa: E402
+        return str(getattr(server, "VERSION", "") or "")
+    except Exception:
+        return ""
+
+
+def find_running(port: int, span: int = 12, version: str | None = None) -> int | None:
+    """떠 있는 뉴스 데스크 서버 포트.
+
+    version 을 주면 /api/health 의 버전이 같은 서버만 찾는다 — 버전이 다르면
+    옛 서버를 내리고 새 버전으로 교체 기동해야 한다.
+    """
+    for candidate in range(port, port + span):
+        info = health_info(candidate)
+        if not info:
+            continue
+        if version is not None and str(info.get("version") or "") != str(version):
+            continue
+        return candidate
+    return None
+
+
+def request_shutdown(port: int, timeout: float = 2.0) -> bool:
+    """옛 버전 서버에 /api/shutdown 을 보낸다(127.0.0.1 에서만 허용)."""
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/api/shutdown", data=b"{}", method="POST")
+    req.add_header("Content-Type", "application/json")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            resp.read()
+        return True
     except Exception:
         return False
 
 
-def find_running(port: int, span: int = 12) -> int | None:
-    for candidate in range(port, port + span):
-        if server_alive(candidate):
-            return candidate
-    return None
+def wait_port_free(port: int, timeout: float = 15.0) -> bool:
+    """옛 서버가 내려가 포트가 비고 다시 bind 할 수 있을 때까지 기다린다."""
+    end = time.time() + timeout
+    while time.time() < end:
+        if not server_alive(port, timeout=0.4):
+            try:
+                with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    s.bind(("127.0.0.1", port))
+                return True
+            except OSError:
+                pass
+        time.sleep(0.2)
+    return False
+
+
+def replace_old_server(port: int, timeout: float = 15.0) -> bool:
+    """버전이 다른 옛 서버를 정상 종료(/api/shutdown)시키고 포트가 비기를 기다린다."""
+    if not request_shutdown(port):
+        return False
+    return wait_port_free(port, timeout=timeout)
 
 
 def find_app_browser() -> str | None:
@@ -277,12 +346,24 @@ def run(args) -> int:
         url = local_url(host, port) + ("status.html" if args.status else "")
         return open_app_window(url, size=STATUS_SIZE if args.status else None)
 
-    port = find_running(args.port)
+    cur_ver = current_server_version()
+    port = find_running(args.port, version=cur_ver) if cur_ver else find_running(args.port)
     if port:
         print(f"[실행기] 이미 실행 중입니다(포트 {port}) — 창만 다시 엽니다.", flush=True)
         if not args.no_window:
             open_window_for("127.0.0.1", port)
         return 0
+    # v2.1.3 — 포트를 잡고 있는 서버가 옛 버전이면 정상 종료시킨 뒤 새 버전을 띄운다.
+    # (재설치·업데이트 후 옛 서버가 남아 '없는 주소입니다 (404)'가 계속되던 문제)
+    stale = find_running(args.port)
+    if stale is not None:
+        cur = cur_ver or "?"
+        old = server_version(stale) or "?"
+        print(f"[실행기] 옛 버전 서버(v{old}, 포트 {stale})를 종료하고 v{cur}로 교체합니다.", flush=True)
+        if replace_old_server(stale):
+            print(f"[실행기] 옛 서버 종료 완료(포트 {stale}) — 새 버전을 시작합니다.", flush=True)
+        else:
+            print(f"[실행기] 옛 서버를 종료하지 못했습니다(포트 {stale}) — 다음 빈 포트에 새 버전을 시작합니다.", flush=True)
 
     app, httpd, thread, port = start_server(args)
     url = local_url(app.host, port) + ("status.html" if args.status else "")

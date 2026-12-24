@@ -416,7 +416,7 @@
     const cls = mode === 'drive' ? 'mode-drive' : isCloud ? 'mode-cloud'
       : mode === 'demo' ? 'mode-demo' : 'mode-local';
     [chip, chip2].forEach(el => { if (el) { el.textContent = label; el.className = 'chip ' + cls; } });
-    const ver = (S.status && S.status.version) || '2.1.2';
+    const ver = (S.status && S.status.version) || '2.1.3';
     if ($('#app-ver')) $('#app-ver').textContent = 'v' + ver;
     if ($('#server-chip')) {
       const okServer = API.mode === 'server';
@@ -3786,8 +3786,8 @@
     if ($('#panel-sync')) $('#panel-sync').classList.toggle('hidden', API.mode === 'cloud');
     if ($('#panel-admin-pw')) $('#panel-admin-pw').classList.toggle('hidden', !builtinAdmin);
     if ($('#panel-my-pin')) $('#panel-my-pin').classList.toggle('hidden', builtinAdmin || !isAdmin());
-    if ($('#app-version')) $('#app-version').textContent = 'v' + ((S.status && S.status.version) || '2.1.2');
-    if ($('#app-ver')) $('#app-ver').textContent = 'v' + ((S.status && S.status.version) || '2.1.2');
+    if ($('#app-version')) $('#app-version').textContent = 'v' + ((S.status && S.status.version) || '2.1.3');
+    if ($('#app-ver')) $('#app-ver').textContent = 'v' + ((S.status && S.status.version) || '2.1.3');
     await refreshStatus();
     if (!isAdmin()) return;
     S.settings = await API.getSettings().catch(() => null);
@@ -4024,7 +4024,8 @@ NEWSDESK_GOOGLE_CLIENT_ID / NEWSDESK_GOOGLE_CLIENT_SECRET 환경변수를 설정
       const m = $('#demo-menu'); if (m) m.classList.toggle('hidden');
     });
     document.addEventListener('click', () => { const m = $('#demo-menu'); if (m) m.classList.add('hidden'); });
-    // v2.1.2 — 예시 기사 50건(가상 울산 뉴스) 넣기/지우기 · 일반 기사처럼 보이고 삭제된다
+    // v2.1.2 — 예시 기사 50건(가상 울산 뉴스) · 일반 기사처럼 보이고 삭제된다
+    // v2.1.3 — 처음 실행할 때 자동으로 50건이 들어가므로 넣기 버튼은 뺐다(설정 맨 아래 지우기만 남김)
     const afterSampleChange = async () => {
       await loadArticles();
       await refreshStatus();
@@ -4032,31 +4033,10 @@ NEWSDESK_GOOGLE_CLIENT_ID / NEWSDESK_GOOGLE_CLIENT_SECRET 환경변수를 설정
       if (S.view === 'cgrequests') await loadCgRequests();
       if (S.view === 'settings') { try { await loadSettings(); } catch (e) {} }
     };
-    const runSampleSeed = guard(async (btn) => {
-      $('#demo-menu') && $('#demo-menu').classList.add('hidden');
-      if (btn && btn.disabled) return;
-      if (btn) btn.disabled = true;
-      try {
-        const r = await API.seedDemoSamples();
-        if (r.added || r.updated) {
-          toast(`예시 기사 ${r.total || (r.added + r.existing)}건을 채웠습니다.`
-            + (r.cue_added ? ` (오늘 큐시트 ${r.cue_added}건 편성` + (r.cg_added ? ` · CG 의뢰 ${r.cg_added}건` : '') + ')' : ''));
-        } else {
-          toast(`예시 기사 ${r.existing || r.total || 0}건이 이미 들어 있습니다.`);
-        }
-        await afterSampleChange();
-      } finally {
-        if (btn) btn.disabled = false;
-      }
-    });
-    const headSampleBtn = $('#demo-sample-seed');
-    if (headSampleBtn) headSampleBtn.addEventListener('click', () => runSampleSeed(headSampleBtn));
     document.addEventListener('click', (e) => {
       const b = e.target.closest('[data-sample]');
       if (!b) return;
-      if (b.dataset.sample === 'seed') { runSampleSeed(b); return; }
       guard(async () => {
-        $('#demo-menu') && $('#demo-menu').classList.add('hidden');
         const ok = await confirmBox('예시 기사만 지웁니다. 실제 운영 기사와 테스트 기사 50건은 그대로 둡니다. 계속할까요?', '예시 기사 지우기');
         if (!ok) return;
         const r = await API.clearDemoSamples();

@@ -336,35 +336,7 @@
     function load() { return storage.load(); }
     function seed() { if (opts.seed) return opts.seed(); return demoSeed(); }
     function demoSeed() {
-      const d = today();
-      const a1 = {
-        id: '20261210090000-aaaaaa', title: '시내버스 노선 개편… 다음 달부터 적용',
-        type: '리포트', author: '김기자', author_id: 'u_demo1', anchor: '다음 달부터 시내버스 노선이 크게 바뀝니다. 주요 내용을 취재했습니다.',
-        body: '부산시가 다음 달 1일부터 시내버스 12개 노선을 조정합니다. 출퇴근 시간대 배차 간격이 평균 3분 줄어들 전망입니다.\n시는 이용객이 많은 구간을 중심으로 노선을 재편했다고 설명했습니다.',
-        keywords: ['버스', '노선', '교통'], clip_id: '1210_1R_02.mp4', air_date: d,
-        duration_sec: 42, duration_manual: false, breaking: false, status: 'approved',
-        review_note: '좋습니다. 그대로 사용.', created_at: nowISO(), updated_at: nowISO(), rev: 3,
-      };
-      const a2 = {
-        id: '20261210091000-bbbbbb', title: '지역 축제 개막… 주말 관광객 몰린다',
-        type: '단신', author: '김기자', author_id: 'u_demo1', anchor: '지역 축제가 오늘 개막했습니다.',
-        body: '축제 첫날부터 관광객 발길이 이어지고 있습니다. 주최 측은 안전 관리 인력을 늘렸습니다.',
-        keywords: ['축제', '관광'], clip_id: '', air_date: d,
-        duration_sec: 21, duration_manual: false, breaking: false, status: 'submitted',
-        review_note: '', created_at: nowISO(), updated_at: nowISO(), rev: 2,
-      };
-      const a3 = {
-        id: '20261210091500-cccccc', title: '긴급) 태풍 영향권… 야외 행사 취소',
-        type: '리포트', author: '박기자', author_id: 'u_demo2', anchor: '태풍 영향으로 오늘 저녁 야외 행사가 모두 취소됐습니다.',
-        body: '시는 안전을 위해 야간 행사도 취소한다고 밝혔습니다. 대체 일정은 추후 공지됩니다.',
-        keywords: ['태풍', '행사'], clip_id: '1210_2R_01.mp4', air_date: d,
-        duration_sec: 35, duration_manual: false, breaking: true, status: 'draft',
-        review_note: '', created_at: nowISO(), updated_at: nowISO(), rev: 1,
-      };
-      const cue = (newsId, name, items, target) => ({
-        date: d, news_id: newsId, news_name: name, title: name, status: 'draft', locked: false,
-        target_sec: target || 0, items, created_at: nowISO(), updated_at: nowISO(), rev: 1,
-      });
+      // v2.1.3 — 정적 데모도 서버처럼 빈 기사에서 시작해 첫 로드 때 예시 기사 50건을 자동으로 채운다.
       return {
         version: 4,
         users: [
@@ -373,15 +345,9 @@
         ],
         admin: { password: '0000' },
         programs: PROGRAMS.slice(),
-        articles: [a3, a2, a1],
-        cuesheets: [
-          cue('news2', '뉴스투데이', [
-            { id: 'it_d1', article_id: a1.id, title: a1.title, type: a1.type, author: a1.author,
-              duration_sec: a1.duration_sec, status: '대기', breaking: false, note: '' },
-            { id: 'it_d2', article_id: a2.id, title: a2.title, type: a2.type, author: a2.author,
-              duration_sec: a2.duration_sec, status: '대기', breaking: false, note: '' },
-          ], 180),
-        ],
+        articles: [],
+        cuesheets: [],
+        meta: { sample_seeded_once: false },
         notices: [{
           id: 'n_demo1', title: '오늘 데스크 브리핑 10:30', body: '오늘 데스크 브리핑은 10시 30분에 진행합니다.\n속보 대비 클립 ID를 미리 확인해 주세요.',
           pinned: true, author: '데스크', author_id: 'admin', created_at: nowISO(), updated_at: nowISO(), rev: 1,
@@ -396,6 +362,8 @@
     function db() {
       let d = load();
       if (!d || d.version !== 4) { d = seed(); save(d); }
+      // v2.1.3 — 기사 0건 && 아직 한 번도 판단하지 않은 DB(첫 실행)이면 예시 50건을 자동 1회 채운다.
+      if (autoSeedSamplesOnce(d)) save(d);
       return d;
     }
     function save(d) {
@@ -602,6 +570,111 @@
       if (u.role === 'admin') return ['*'];
       return Array.isArray(u.perms) ? u.perms.slice() : (ROLE_PERMS_LOCAL[u.role] || []);
     }
+
+    /* v2.1.3 — 예시 기사 50건(가상의 울산 지역 방송 뉴스)을 DB(d)에 채운다.
+       권한 검사·저장(save)은 호출하는 쪽이 맡는다. 기존 기사·큐시트는 건드리지 않는다. */
+    function seedSamplesInto(d, me) {
+      d.articles = d.articles || []; d.cg_requests = d.cg_requests || [];
+      const rows = (global.ND_DEMO_SAMPLES || []);
+      const cgRows = (global.ND_DEMO_CG_SAMPLES || []);
+      if (!Array.isArray(rows) || !rows.length) throw new ApiError('예시 기사 데이터를 불러오지 못했습니다.', 500);
+      const date = today();
+      const newsId = (d.programs && d.programs[0] && d.programs[0].id) || 'news1';
+      const dateFor = (off) => { const t = new Date(); t.setDate(t.getDate() + Number(off || 0));
+        return t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0'); };
+      const cps = Number((d.settings || {}).read_cps) || 5;
+      me = me || d.session || { id: 'admin', name: '데스크' };
+      const oldByTitle = {};
+      d.articles.forEach(a => { if (a.is_sample && a.title && !oldByTitle[a.title]) oldByTitle[a.title] = a; });
+      const had = Object.keys(oldByTitle).length;
+      let added = 0, refreshed = 0;
+      const lead = [];
+      rows.forEach((row, idx) => {
+        const airDate = dateFor(row.day);
+        const ts = nowISO();
+        const common = { title: row.title, type: row.type, anchor: row.anchor, body: row.body,
+          keywords: (row.keywords || []).slice(), air_date: airDate, clip_id: row.clip_id || '', breaking: !!row.breaking,
+          duration_sec: dur(row.anchor, row.body, cps), duration_manual: false,
+          subtitles: cleanSubtitles(row.subtitles), embargo_at: '', memo: row.memo || '', outputs: {},
+          status: ['draft', 'submitted', 'approved'].includes(row.status) ? row.status : 'approved', review_note: '',
+          author: row.author || '기자', author_id: 'sample_author_' + (row.author || 'sample'),
+          is_demo: false, is_sample: true, badge: BADGE[row.type] || '–' };
+        const old = oldByTitle[row.title];
+        let doc;
+        if (old) {
+          const keys = ['type', 'anchor', 'body', 'keywords', 'air_date', 'clip_id', 'breaking', 'subtitles', 'memo', 'status', 'author', 'is_demo', 'is_sample'];
+          if (keys.some(k => JSON.stringify(old[k]) !== JSON.stringify(common[k]))) {
+            Object.assign(old, common); old.updated_at = ts; old.rev = (Number(old.rev) || 1) + 1; refreshed += 1;
+          }
+          doc = old;
+        } else {
+          doc = Object.assign({ id: uid('sample_'), attachments: [], plan_ref: '', copied_from: '',
+            created_at: ts, updated_at: ts, rev: 1 }, common);
+          d.articles.unshift(doc); added += 1;
+        }
+        if (row.cue) lead.push([Number(row.cue), doc]);
+      });
+      // 오늘 기본 뉴스 큐시트 — 대표 기사만, 이미 담긴 기사는 건너뛴다
+      let cueAdded = 0;
+      d.cuesheets = d.cuesheets || [];
+      let cue = d.cuesheets.find(c => c.date === date && c.news_id === newsId);
+      if (!cue) {
+        cue = { date, news_id: newsId, news_name: ((d.programs || []).find(p => p.id === newsId) || {}).name || newsId,
+                title: '', status: 'draft', locked: false, target_sec: 0, items: [],
+                created_at: nowISO(), updated_at: nowISO(), rev: 1 };
+        d.cuesheets.push(cue);
+      }
+      if (!cue.locked && !cue.finalized) {
+        const inCue = new Set((cue.items || []).map(i => i.article_id));
+        lead.sort((a, b) => a[0] - b[0]).forEach(([, doc]) => {
+          if (inCue.has(doc.id)) return;
+          cue.items.push({ id: uid('it_'), article_id: doc.id, title: doc.title, type: doc.type, author: doc.author,
+            duration_sec: doc.duration_sec, status: '대기', breaking: !!doc.breaking, note: '',
+            subtitles: cleanSubtitles(doc.subtitles), embargo_at: '', clip_id: doc.clip_id || '',
+            anchor: doc.anchor || '', body: doc.body || '', article_rev: Number(doc.rev) || 0,
+            article_updated_at: doc.updated_at || '', article_breaking: !!doc.breaking });
+          inCue.add(doc.id); cueAdded += 1;
+        });
+        if (cueAdded) { cue.updated_at = nowISO(); cue.rev = (Number(cue.rev) || 1) + 1; }
+      }
+      // CG 의뢰 보드 예시
+      let cgAdded = 0;
+      const haveCg = new Set(d.cg_requests.map(c => c.title));
+      cgRows.forEach((t) => {
+        const [idx, type_, title, cgBody, status] = t;
+        if (haveCg.has(title) || idx >= rows.length) return;
+        const art = d.articles.find(a => a.is_sample && a.title === rows[idx].title);
+        if (!art) return;
+        const at = nowISO();
+        const cg = { id: nowNotif('cg_'), article_id: art.id, article_title: art.title, title, type: type_,
+          body: cgBody || '', attachments: [], air_date: date, news_id: newsId,
+          news_name: ((d.programs || []).find(p => p.id === newsId) || {}).name || '', deadline: '',
+          requester: me.name || '데스크', requester_id: me.id || 'admin', assignee: '', news_pd: '',
+          status: '요청', result_note: '', result_files: [], created_at: at, updated_at: at, rev: 1,
+          status_history: [{ status: '요청', at, by: me.name || '' }], completed_at: '', completed_by: '' };
+        if (status && status !== '요청') {
+          cg.status = status; cg.status_history.push({ status, at, by: me.name || '' });
+          if (status === '완료') { cg.completed_at = at; cg.completed_by = me.name || ''; }
+        }
+        d.cg_requests.unshift(cg); cgAdded += 1;
+      });
+      return { added, updated: refreshed, existing: had, total: d.articles.filter(a => a.is_sample).length,
+               cue_added: cueAdded, cg_added: cgAdded, date, news_id: newsId };
+    }
+
+    /* v2.1.3 — 첫 로드 때만(기사 0건 && !meta.sample_seeded_once) 예시 50건을 자동으로 1회 채운다.
+       한 번 판단하면 meta.sample_seeded_once=true 를 저장해, 기사를 지우고 다시 열어도 되살리지 않는다. */
+    function autoSeedSamplesOnce(d) {
+      if (!d.meta || typeof d.meta !== 'object') d.meta = {};
+      if (d.meta.sample_seeded_once) return false;
+      d.meta.sample_seeded_once = true;
+      d.meta.sample_seeded_at = nowISO();
+      if ((d.articles || []).length === 0) {
+        try { seedSamplesInto(d, null); } catch (e) { console.warn('[samples] 자동 채우기 실패', e); }
+      }
+      return true;
+    }
+
     const api = {
       mode: opts.mode || 'demo',
       get token() { return this.mode; },
@@ -610,7 +683,7 @@
         const d = db();
         const extra = opts.statusExtra ? (opts.statusExtra(d) || {}) : {};
         return {
-          app: 'NewsDesk', version: opts.version || '2.1.2', mode: api.mode, first_run: false,
+          app: 'NewsDesk', version: opts.version || '2.1.3', mode: api.mode, first_run: false,
           server: { host: '0.0.0.0', port: 0, lan: { local_url: location.href, lan_urls: [], primary_lan_url: null } },
           settings: d.settings, drive: d.settings.drive, sync: { last_sync: null },
           stats: { articles: d.articles.length, cuesheets: d.cuesheets.length, notices: d.notices.length, users: d.users.length,
@@ -1354,7 +1427,7 @@
       async driveConnect() { throw new ApiError('데모 모드에서는 구글 연결을 쓸 수 없습니다. PC 서버에서 연결하세요.', 400); },
       async driveSync() { throw new ApiError('데모 모드에서는 동기화할 드라이브가 없습니다.', 400); },
       async driveDisconnect() { throw new ApiError('데모 모드입니다.', 400); },
-      async checkUpdate() { return { current: opts.version || '2.1.2', latest: opts.version || '2.1.2', update_available: false, demo: true }; },
+      async checkUpdate() { return { current: opts.version || '2.1.3', latest: opts.version || '2.1.3', update_available: false, demo: true }; },
       async applyUpdate() { throw new ApiError('데모 모드에서는 업데이트할 수 없습니다.', 400); },
       async startupState() { return { supported: false, enabled: false, command: '' }; },
       async setStartup() { throw new ApiError('서버로 실행할 때만 설정할 수 있습니다.', 400); },
@@ -1475,94 +1548,9 @@
       async _seedSamplesLocal() {
         mustAdmin();
         const d = db();
-        d.articles = d.articles || []; d.cg_requests = d.cg_requests || [];
-        const rows = (global.ND_DEMO_SAMPLES || []);
-        const cgRows = (global.ND_DEMO_CG_SAMPLES || []);
-        if (!Array.isArray(rows) || !rows.length) throw new ApiError('예시 기사 데이터를 불러오지 못했습니다.', 500);
-        const date = today();
-        const newsId = (d.programs && d.programs[0] && d.programs[0].id) || 'news1';
-        const dateFor = (off) => { const t = new Date(); t.setDate(t.getDate() + Number(off || 0));
-          return t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0'); };
-        const nowMs = Date.now();
-        const cps = Number((d.settings || {}).read_cps) || 5;
-        const me = d.session || { id: 'admin', name: '데스크' };
-        const oldByTitle = {};
-        d.articles.forEach(a => { if (a.is_sample && a.title && !oldByTitle[a.title]) oldByTitle[a.title] = a; });
-        const had = Object.keys(oldByTitle).length;
-        let added = 0, refreshed = 0;
-        const lead = [];
-        rows.forEach((row, idx) => {
-          const airDate = dateFor(row.day);
-          const ts = nowISO();
-          const common = { title: row.title, type: row.type, anchor: row.anchor, body: row.body,
-            keywords: (row.keywords || []).slice(), air_date: airDate, clip_id: row.clip_id || '', breaking: !!row.breaking,
-            duration_sec: dur(row.anchor, row.body, cps), duration_manual: false,
-            subtitles: cleanSubtitles(row.subtitles), embargo_at: '', memo: row.memo || '', outputs: {},
-            status: ['draft', 'submitted', 'approved'].includes(row.status) ? row.status : 'approved', review_note: '',
-            author: row.author || '기자', author_id: 'sample_author_' + (row.author || 'sample'),
-            is_demo: false, is_sample: true, badge: BADGE[row.type] || '–' };
-          const old = oldByTitle[row.title];
-          let doc;
-          if (old) {
-            const keys = ['type', 'anchor', 'body', 'keywords', 'air_date', 'clip_id', 'breaking', 'subtitles', 'memo', 'status', 'author', 'is_demo', 'is_sample'];
-            if (keys.some(k => JSON.stringify(old[k]) !== JSON.stringify(common[k]))) {
-              Object.assign(old, common); old.updated_at = ts; old.rev = (Number(old.rev) || 1) + 1; refreshed += 1;
-            }
-            doc = old;
-          } else {
-            doc = Object.assign({ id: uid('sample_'), attachments: [], plan_ref: '', copied_from: '',
-              created_at: ts, updated_at: ts, rev: 1 }, common);
-            d.articles.unshift(doc); added += 1;
-          }
-          if (row.cue) lead.push([Number(row.cue), doc]);
-        });
-        // 오늘 기본 뉴스 큐시트 — 대표 기사만, 이미 담긴 기사는 건너뛴다
-        let cueAdded = 0;
-        d.cuesheets = d.cuesheets || [];
-        let cue = d.cuesheets.find(c => c.date === date && c.news_id === newsId);
-        if (!cue) {
-          cue = { date, news_id: newsId, news_name: ((d.programs || []).find(p => p.id === newsId) || {}).name || newsId,
-                  title: '', status: 'draft', locked: false, target_sec: 0, items: [],
-                  created_at: nowISO(), updated_at: nowISO(), rev: 1 };
-          d.cuesheets.push(cue);
-        }
-        if (!cue.locked && !cue.finalized) {
-          const inCue = new Set((cue.items || []).map(i => i.article_id));
-          lead.sort((a, b) => a[0] - b[0]).forEach(([, doc]) => {
-            if (inCue.has(doc.id)) return;
-            cue.items.push({ id: uid('it_'), article_id: doc.id, title: doc.title, type: doc.type, author: doc.author,
-              duration_sec: doc.duration_sec, status: '대기', breaking: !!doc.breaking, note: '',
-              subtitles: cleanSubtitles(doc.subtitles), embargo_at: '', clip_id: doc.clip_id || '',
-              anchor: doc.anchor || '', body: doc.body || '', article_rev: Number(doc.rev) || 0,
-              article_updated_at: doc.updated_at || '', article_breaking: !!doc.breaking });
-            inCue.add(doc.id); cueAdded += 1;
-          });
-          if (cueAdded) { cue.updated_at = nowISO(); cue.rev = (Number(cue.rev) || 1) + 1; }
-        }
-        // CG 의뢰 보드 예시
-        let cgAdded = 0;
-        const haveCg = new Set(d.cg_requests.map(c => c.title));
-        cgRows.forEach((t) => {
-          const [idx, type_, title, cgBody, status] = t;
-          if (haveCg.has(title) || idx >= rows.length) return;
-          const art = d.articles.find(a => a.is_sample && a.title === rows[idx].title);
-          if (!art) return;
-          const at = nowISO();
-          const cg = { id: nowNotif('cg_'), article_id: art.id, article_title: art.title, title, type: type_,
-            body: cgBody || '', attachments: [], air_date: date, news_id: newsId,
-            news_name: ((d.programs || []).find(p => p.id === newsId) || {}).name || '', deadline: '',
-            requester: me.name || '데스크', requester_id: me.id || 'admin', assignee: '', news_pd: '',
-            status: '요청', result_note: '', result_files: [], created_at: at, updated_at: at, rev: 1,
-            status_history: [{ status: '요청', at, by: me.name || '' }], completed_at: '', completed_by: '' };
-          if (status && status !== '요청') {
-            cg.status = status; cg.status_history.push({ status, at, by: me.name || '' });
-            if (status === '완료') { cg.completed_at = at; cg.completed_by = me.name || ''; }
-          }
-          d.cg_requests.unshift(cg); cgAdded += 1;
-        });
+        const r = seedSamplesInto(d, d.session);
         save(d);
-        return { ok: true, added, updated: refreshed, existing: had, total: d.articles.filter(a => a.is_sample).length,
-                 cue_added: cueAdded, cg_added: cgAdded, date, news_id: newsId };
+        return Object.assign({ ok: true }, r);
       },
       async seedDemoSamples() { const r = await api._seedSamplesLocal(); return r; },
       async clearDemoSamples() {

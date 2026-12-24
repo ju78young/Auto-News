@@ -39,7 +39,7 @@ import supabase as supabase_mod   # noqa: E402
 import ubc_adapter   # noqa: E402
 import updater       # noqa: E402
 
-VERSION = "2.1.2"
+VERSION = "2.1.3"
 APP_NAME = "NewsDesk"
 KST = timezone(timedelta(hours=9))
 DATE_RX = r"\d{4}-\d{2}-\d{2}"
@@ -109,12 +109,15 @@ class App:
         self.port = port
         self.started_at = datetime.now(KST).isoformat(timespec="seconds")
         self.store = store_mod.Store(self.data_dir)
-        try:
-            seeded = self.store.auto_seed_demo_if_empty()
-            if seeded:
-                log(f"[demo] 테스트 기사 {seeded}건을 빈 DB에 채웠습니다.")
-        except Exception as exc:  # pragma: no cover
-            log(f"[demo] 테스트 기사 시드 실패: {exc!r}")
+        # v2.1.3 — 처음 시작(빈 DB) 때 예시 기사 50건(오늘 큐시트 10건·CG 7건 포함)을 자동으로 1회 채운다.
+        # 빈 DB 가 필요한 기능 회귀 테스트는 NEWSDESK_NO_SAMPLE_SEED=1 로 끈다.
+        if os.environ.get("NEWSDESK_NO_SAMPLE_SEED", "").strip().lower() not in ("1", "true", "yes"):
+            try:
+                seeded = self.store.auto_seed_samples_once()
+                if seeded:
+                    log(f"[sample] 예시 기사 {seeded}건을 빈 DB에 처음으로 채웠습니다.")
+            except Exception as exc:  # pragma: no cover
+                log(f"[sample] 예시 기사 자동 채우기 실패: {exc!r}")
         self.ubc = ubc_adapter.UbcAdapter(self.store)
         self.local_cache = local_cache_mod.LocalCache(self.store)
         self.throttle = auth.LoginThrottle()

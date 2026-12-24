@@ -347,7 +347,7 @@ class ApiSyncUxTest(unittest.TestCase):
             sk.bind(("127.0.0.1", 0))
             cls.port = sk.getsockname()[1]
         cls.base = f"http://127.0.0.1:{cls.port}"
-        env = dict(os.environ, NEWSDESK_QUIET="1")
+        env = dict(os.environ, NEWSDESK_QUIET="1", NEWSDESK_NO_SAMPLE_SEED="1")
         cls.proc = subprocess.Popen(
             [sys.executable, os.path.join(DESKTOP, "server.py"), "--port", str(cls.port),
              "--no-browser", "--data", cls.data, "--host", "127.0.0.1"],

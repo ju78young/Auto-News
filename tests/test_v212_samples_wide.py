@@ -190,6 +190,10 @@ class V212ApiTest(unittest.TestCase):
         stop_server(cls.proc, cls.data)
 
     def test_01_seed_50_cue_cg_prompter_and_clear(self):
+        # v2.1.3 — 첫 기동 때 자동으로 채워진 예시 50건을 비우고(초기화) API 시험을 시작한다
+        st, cl0 = call(self.base, "/api/demo/samples/clear", "POST", {}, self.adm)
+        self.assertEqual(st, 200, cl0)
+        self.assertEqual(cl0["removed"], 50)
         st, b = call(self.base, "/api/articles", "POST", {
             "title": "기존 운영 기사", "type": "리포트", "anchor": "기존 앵커", "body": "기존 본문",
             "air_date": TODAY, "subtitles": [], "clip_id": "KEEP_01.mp4", "keywords": ["기존"],
@@ -238,6 +242,8 @@ class V212ApiTest(unittest.TestCase):
 
     def test_02_topup_from_v211_six_samples(self):
         """v2.1.1에서 이미 6건이 들어 있던 설치본 → 50건으로 이어 채우기(중복 없이)."""
+        # v2.1.3 — 초기 상태에서 시작하도록 남은 예시 기사를 먼저 지운다
+        call(self.base, "/api/demo/samples/clear", "POST", {}, self.adm)
         mod = _load_demo_samples()
         old_titles = [s["title"] for s in mod.DEMO_SAMPLES[:3]]  # v2.1.1 6건 중 일부 제목과 동일
         art_dir = os.path.join(self.data, "articles")
@@ -341,29 +347,30 @@ class V212BrowserTest(_BrowserBase):
     }
     """
 
-    def test_01_header_button_seeds_50_no_badge_and_normal_delete(self):
+    def test_01_no_header_button_auto_50_samples_and_normal_delete(self):
+        """v2.1.3 — 상단 버튼 없이 첫 실행에 50건이 자동으로 들어와 있고, 보통 기사처럼 삭제된다."""
         errors = []
         ctx = self.browser.new_context(viewport={"width": 1440, "height": 900}, locale="ko-KR", timezone_id="Asia/Seoul")
         try:
             page = self._login(ctx)
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.on("console", lambda m: errors.append("console: " + m.text) if m.type == "error" else None)
-            before = page.locator(".acard").count()
-            self.assertTrue(page.is_visible("#demo-sample-seed"))
-            self.assertIn("예시 기사", page.inner_text("#demo-sample-seed"))
-            self.assertNotIn("시연", page.inner_text("#demo-sample-seed"))
-            page.click("#demo-sample-seed")
-            page.wait_for_function("(n) => document.querySelectorAll('.acard').length >= n + 50", arg=before, timeout=15000)
-            self.assertIn("예시 기사 50건을 채웠습니다", page.inner_text("#toast"))
-            self.assertIn("오늘 큐시트 10건", page.inner_text("#toast"))
+            # v2.1.3 — 상단 헤더의 '예시 기사 넣기' 버튼과 드롭다운의 예시 넣기 항목이 없다
+            self.assertEqual(page.locator("#demo-sample-seed").count(), 0, "상단 예시 기사 넣기 버튼 제거")
+            self.assertEqual(page.locator('[data-sample="seed"]').count(), 0, "예시 기사 넣기 버튼 제거")
+            # 빈 DB로 처음 시작하면 예시 기사 50건이 자동으로 들어 있다
+            page.wait_for_function("() => document.querySelectorAll('.acard').length === 50", timeout=15000)
+            self.assertEqual(page.locator(".acard").count(), 50)
             self.assertEqual(page.locator(".acard", has_text="시연").count(), 0, "'시연' 배지 없음")
             self.assertEqual(page.locator(".acard", has_text="테스트").count(), 0, "예시 기사에 '테스트' 배지 없음")
-            # 상단 버튼 다시 누르면 중복 없음
-            page.click("#demo-sample-seed")
-            page.wait_for_timeout(700)
-            self.assertIn("이미", page.inner_text("#toast"))
-            # 큐시트에 편성된 대표 기사도 일반 삭제 버튼으로 바로 지워진다(데스크)
-            page.locator(".acard", has_text="울산시, 겨울철 도로 안전 점검").first.click()
+            # 오늘 모닝와이드 큐시트 10건 · CG 의뢰 7건도 함께 자동으로 채워졌다
+            tok = call(self.base, "/api/auth/login", "POST", {"mode": "admin", "password": "admin1234"})[1]["token"]
+            cue = call(self.base, "/api/cuesheets/" + TODAY + "/news1/script", token=tok)[1]["script"]
+            self.assertEqual(len(cue["items"]), 10)
+            cgs = call(self.base, "/api/cg-requests", token=tok)[1]
+            self.assertEqual(cgs["counts"]["all"], 7)
+            # 큐시트에 편성된 예시 기사도 일반 삭제 버튼으로 바로 지워진다(데스크)
+            page.locator(".acard", has_text="지역 전통시장에 부는 겨울 특수").first.click()
             page.wait_for_selector("#editor:not(.hidden)")
             page.wait_for_timeout(400)
             n_before = page.locator(".acard").count()
@@ -371,11 +378,14 @@ class V212BrowserTest(_BrowserBase):
             page.wait_for_selector("#modal:not(.hidden)")
             page.click("#modal-ok")
             page.wait_for_timeout(900)
-            self.assertLess(page.locator(".acard").count(), n_before, "예시 기사도 일반 기사처럼 삭제된다")
-            # 설정 탭의 현재 건수
+            self.assertEqual(page.locator(".acard").count(), n_before - 1, "예시 기사도 일반 기사처럼 삭제된다")
+            self.assertEqual(page.locator(".acard").count(), 49)
+            # 설정 맨 아래에 지우기만 조용히 있고, 넣기 버튼은 없다 · 현재 건수 표시
             page.click('[data-view="settings"]')
             page.wait_for_timeout(600)
             self.assertIn("49건", page.inner_text("#sample-count"))
+            self.assertEqual(page.locator('#panel-demo-samples [data-sample="seed"]').count(), 0)
+            self.assertEqual(page.locator('#panel-demo-samples [data-sample="clear"]').count(), 1)
             self.assertEqual(errors, [])
         finally:
             ctx.close()
@@ -384,8 +394,7 @@ class V212BrowserTest(_BrowserBase):
         ctx = self.browser.new_context(viewport={"width": 1440, "height": 900}, locale="ko-KR", timezone_id="Asia/Seoul")
         try:
             page = self._login(ctx)
-            page.click("#demo-sample-seed")
-            page.wait_for_function("() => document.querySelectorAll('.acard').length >= 50", timeout=15000)
+            page.wait_for_function("() => document.querySelectorAll('.acard').length >= 49", timeout=15000)
             page.wait_for_timeout(500)
             page.locator(".acard", has_text="울산시, 겨울철 도로 안전 점검").first.click()
             page.wait_for_selector("#editor:not(.hidden)", timeout=10000)
@@ -466,7 +475,7 @@ class V212StaticDemoTest(unittest.TestCase):
             pass
         cls.srv.shutdown()
 
-    def test_01_static_demo_client_side_seed_and_clear(self):
+    def test_01_static_demo_auto_seeds_once_and_clear(self):
         errors = []
         ctx = self.browser.new_context(viewport={"width": 1440, "height": 900}, locale="ko-KR", timezone_id="Asia/Seoul")
         try:
@@ -477,16 +486,26 @@ class V212StaticDemoTest(unittest.TestCase):
             page.wait_for_timeout(500)
             self.assertEqual(page.evaluate("() => window.ND.mode"), "demo")
             self.assertEqual(page.evaluate("() => (window.ND_DEMO_SAMPLES || []).length"), 50)
+            # v2.1.3 — 첫 로드에서 예시 50건이 클라이언트에서 자동으로 1회 채워진다(버튼 없음)
+            st0 = page.evaluate("""() => {
+              const d = JSON.parse(localStorage.getItem('nd.demo.v4'));
+              const arts = (d.articles || []).filter(a => a.is_sample);
+              const cue = (d.cuesheets || []).find(c => c.news_id === 'news1');
+              return { samples: arts.length, cue: cue ? cue.items.length : 0, cg: (d.cg_requests || []).length,
+                       flag: !!(d.meta && d.meta.sample_seeded_once) };
+            }""")
+            self.assertEqual(st0["samples"], 50)
+            self.assertEqual(st0["cue"], 10)
+            self.assertEqual(st0["cg"], 7)
+            self.assertTrue(st0["flag"])
             page.click('#login-mode button[data-mode="admin"]')
             page.fill("#login-pw", "0000")
             page.press("#login-pw", "Enter")
             page.wait_for_selector("#app:not(.hidden)", timeout=15000)
             page.wait_for_timeout(700)
             page.wait_for_selector(".acard")
-            before = page.locator(".acard").count()
-            page.click("#demo-sample-seed")
-            page.wait_for_function("(n) => document.querySelectorAll('.acard').length >= n + 50", arg=before, timeout=15000)
-            self.assertIn("예시 기사 50건을 채웠습니다", page.inner_text("#toast"))
+            self.assertEqual(page.locator("#demo-sample-seed").count(), 0)
+            self.assertEqual(page.locator(".acard").count(), 50)
             self.assertEqual(page.locator(".acard", has_text="시연").count(), 0)
             st = page.evaluate("""async () => {
               const d = JSON.parse(localStorage.getItem('nd.demo.v4'));
@@ -512,10 +531,11 @@ class V212StaticDemoTest(unittest.TestCase):
             self.assertIn("항목 10건", txt)
             self.assertNotIn("비기사 10", txt)
             self.assertIn("20:33", txt)
-            # 설정 탭에서 지우기
+            # 설정 맨 아래에서 지우기
             page.click('[data-view="settings"]')
             page.wait_for_timeout(500)
             self.assertIn("50건", page.inner_text("#sample-count"))
+            self.assertEqual(page.locator('#panel-demo-samples [data-sample="seed"]').count(), 0)
             page.click('#panel-demo-samples [data-sample="clear"]')
             page.wait_for_selector("#modal:not(.hidden)")
             page.click("#modal-ok")
@@ -523,7 +543,15 @@ class V212StaticDemoTest(unittest.TestCase):
             self.assertIn("예시 기사 50건을 지웠습니다", page.inner_text("#toast"))
             page.click('[data-view="articles"]')
             page.wait_for_timeout(500)
-            self.assertEqual(page.locator(".acard").count(), before)
+            self.assertEqual(page.locator(".acard").count(), 0)
+            # v2.1.3 — 다시 열어도(새로고침) 지운 예시 기사가 되살아나지 않는다
+            page.reload(wait_until="load")
+            page.wait_for_function("() => window.ND && window.ND.ready === true", timeout=15000)
+            page.wait_for_timeout(600)
+            st1 = page.evaluate("""() => { const d = JSON.parse(localStorage.getItem('nd.demo.v4'));
+              return { n: (d.articles || []).length, flag: !!(d.meta && d.meta.sample_seeded_once) }; }""")
+            self.assertEqual(st1["n"], 0)
+            self.assertTrue(st1["flag"])
             self.assertEqual(errors, [])
         finally:
             ctx.close()

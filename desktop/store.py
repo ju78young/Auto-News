@@ -229,6 +229,8 @@ DEFAULT_SETTINGS = {
     "port": 8765,
     "admin": None,          # {"hash":..., "salt":..., "updated_at":...}
     "demo_mode": True,      # 구글 연결 전에는 로컬 데모 모드
+    "sample_seeded_once": False,   # v2.1.3 — 예시 기사 50건 자동 채우기를 한 번이라도 판단했는지(1회성)
+    "sample_seeded_at": "",        # v2.1.3 — 자동 채우기 판단 시각
     "main_server": "",      # v2.0.2 메인 서버 IP/주소 (예: 192.168.0.10:8765) — 상단 배지 판정
     "sync_mode": "",       # "drive" | "supabase" | "local"  (빈 값이면 자동 판단)
     "drive": {
@@ -2529,6 +2531,25 @@ class Store:
                 skipped += 1
         return {"removed": removed, "skipped": skipped, "remaining": self.sample_article_count(),
                 "cg_removed": cg_removed}
+
+    def auto_seed_samples_once(self) -> int:
+        """v2.1.3 — 처음 실행(기사 0건)일 때만 예시 기사 50건·큐시트 10건·CG 7건을 자동으로 1회 채운다.
+
+        * 이미 기사가 있는 DB(실제 기사·옛 데이터)는 건드리지 않는다.
+        * 처음 판단한 뒤에는 settings.sample_seeded_once=True 를 저장하므로,
+          사용자가 기사를 일부/전부 지우고 앱을 다시 열어도 다시 생겨나지 않는다.
+        """
+        if self._settings.get("sample_seeded_once"):
+            return 0
+        added = 0
+        with self.lock:
+            if next(iter(self._iter_articles()), None) is None:
+                res = self.seed_demo_samples()
+                added = int(res.get("added") or 0)
+            self._settings["sample_seeded_once"] = True
+            self._settings["sample_seeded_at"] = now_iso()
+            self._save_settings()
+        return added
 
     def auto_seed_demo_if_empty(self) -> int:
         """빈 DB(첫 설치·데모)일 때만 서버 시작 시 테스트 기사 50건을 한 번 채운다."""

@@ -55,7 +55,7 @@ class LauncherTest(unittest.TestCase):
         cls.data = tempfile.mkdtemp(prefix="nd_launch_")
         cls.port = free_port()
         cls.base = f"http://127.0.0.1:{cls.port}"
-        env = dict(os.environ, PYTHONIOENCODING="utf-8")
+        env = dict(os.environ, PYTHONIOENCODING="utf-8", NEWSDESK_NO_SAMPLE_SEED="1")
         cls.proc = subprocess.Popen(
             [sys.executable, LAUNCHER, "--port", str(cls.port), "--data", cls.data,
              "--docs", os.path.join(ROOT, "docs"), "--host", "127.0.0.1",
@@ -94,7 +94,7 @@ class LauncherTest(unittest.TestCase):
         with urllib.request.urlopen(self.base + "/api/health", timeout=5) as r:
             health = json.loads(r.read().decode("utf-8"))
         self.assertEqual(health["app"], "NewsDesk")
-        self.assertEqual(health["version"], "2.1.2")
+        self.assertEqual(health["version"], "2.1.3")
         with urllib.request.urlopen(self.base + "/api/status", timeout=5) as r:
             status = json.loads(r.read().decode("utf-8"))
         self.assertIn("local_url", status["server"]["lan"])
@@ -213,7 +213,7 @@ class LauncherTest(unittest.TestCase):
         args = launcher.build_parser().parse_args(["--port", str(self.port), "--no-status-window"])
         args.no_window = False          # 창은 열도록(열기는 가로챈다)
         orig_find, orig_open = launcher.find_running, launcher.open_app_window
-        launcher.find_running = lambda port, span=12: self.port
+        launcher.find_running = lambda port, span=12, version=None: self.port
         launcher.open_app_window = lambda url, **kw: opened.append(url) or True
         try:
             rc = launcher.run(args)

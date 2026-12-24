@@ -174,3 +174,14 @@
 - 기준 수치(1280×800 · 1440×900): 편집기 63.7% / 미리보기 36.3%, 본문 하단 = 하단 바 위 10px, 미리보기 하단 ≤ 하단 바
 - v2.1.2 큰 화면: 1920×1080 편집기 65.7% / 미리보기 34.3% (미리보기 633px) · 편집기 17px / 제목 22px / 미리보기 제목 23px, 2560×1440 편집기 66.7% / 미리보기 33.3% (814px) · 편집기 20px / 제목 27px / 미리보기 제목 28px. 두 화면 모두 가로 넘침 0, 본문·미리보기 하단 ≤ 하단 바.
 - 예시 기사: `demo_samples.py` 50건(리포트 20·단신 17·스트레이트 7·인터뷰 2·스팟 2·대담 1·영상 1, 작성중 7·데스킹요청 12·승인완료 31) — 오늘 기본 큐시트(news1) 대표 10건 + CG 의뢰 7건. 대표 10건은 앵커 6~8줄(250~350자)·본문 11~18줄(400~600자). 화면에는 `시연` 배지 없이 일반 기사와 똑같이 보이고 통상 삭제 기능으로 지워진다.
+
+---
+
+## 6. v2.1.3 Auto-News 적용 기록 (참고)
+
+- 사용자 요청: 상단 `예시 기사 넣기` 버튼을 빼고, 처음 실행할 때 예시 기사 50건을 알아서 채워 둔다.
+- `docs/index.html`: 상단 `#demo-sample-seed` 버튼과 드롭다운 `[data-sample="seed"]` 제거. 설정 맨 아래(`#panel-demo-samples`)에 `예시 기사 지우기` + 현재 건수만 조용히 유지. `styles_v2.css`·`demo_samples.js`·`sync.js`·`app.js` 에 `?v=2.1.3` 캐시 버스팅.
+- 서버(`desktop/store.py`): `Store.auto_seed_samples_once()` — 빈 DB(기사 0건)이고 `settings.sample_seeded_once` 가 거짓일 때만 1회 `seed_demo_samples()`(예시 50건 + 오늘 모닝와이드 큐시트 10건 + CG 의뢰 7건) 실행 후 플래그 저장. 기사가 있는 DB 는 보존하고, 지운 뒤 다시 열어도 되살아나지 않는다. `desktop/server.py` 앱 초기화에서 호출(테스트용 `NEWSDESK_NO_SAMPLE_SEED=1` 로 끔).
+- 정적/클라우드/안드로이드(`docs/sync.js`): `autoSeedSamplesOnce()` — `articles.length === 0 && !meta.sample_seeded_once` 일 때만 50건을 자동 1회 채우고 플래그 저장. 정적 데모 기본 시드도 빈 기사로 시작.
+- 실행기(`desktop/launcher.py`): `find_running(port, version=server.VERSION)` — `/api/health` 버전이 다르면 `/api/shutdown` → 포트 해제 대기 → 새 버전 기동. 재설치·업데이트 뒤 옛 서버가 포트를 잡아 `없는 주소입니다 (404)` 가 이어지던 문제를 없앤다.
+- 테스트: `tests/test_v213_auto_samples.py` 9건 (자동 50건·1회성·기존 기사 보존·버튼 제거·버전 불일치 교체 기동). 전체 pytest 통과.
