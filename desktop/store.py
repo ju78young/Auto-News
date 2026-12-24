@@ -2395,68 +2395,100 @@ class Store:
                 skipped += 1
         return {"removed": removed, "skipped": skipped, "remaining": self.demo_article_count()}
 
-    # ------------------------------------------------------------ v2.1.1 시연 샘플 6건(가상 울산 뉴스)
+    # ------------------------------------------------------------ v2.1.2 예시 기사 50건(가상 울산 지역 방송 뉴스)
     def sample_article_count(self) -> int:
         return sum(1 for d in self._iter_articles() if d.get("is_sample"))
 
     def seed_demo_samples(self, actor: dict | None = None) -> dict:
-        """시연 샘플 6건 채우기 — 가상의 울산 지역 뉴스.
+        """예시 기사 50건 채우기 — 가상의 울산 지역 방송 뉴스.
 
-        기존 기사·큐시트·CG 의뢰는 지우거나 덮어쓰지 않는다. 이미 샘플이 있으면 아무것도 하지 않는다.
-        기사를 만든 뒤 오늘 큐시트(기본 뉴스)에 편성하고, CG 의뢰 보드용 샘플도 3건 넣는다.
+        기존 기사·큐시트·CG 의뢰는 지우거나 덮어쓰지 않는다.
+        같은 제목의 예시 기사가 이미 있으면 내용만 새 판으로 맞추고(중복 생성 없음),
+        새로 만든 기사 중 cue>0 대표 기사는 오늘 기본 뉴스 큐시트에 편성한다.
+        CG 의뢰 보드용 예시도 7건(요청·제작중·완료·보류) 넣는다.
         """
         if actor is not None:
             self._require_admin(actor)
         admin_actor = actor if (actor and has_perm(actor, "article.edit_all")) else \
             {"id": "admin", "name": "관리자", "role": "admin"}
-        with self.lock:
-            existing = self.sample_article_count()
-            if existing:
-                return {"added": 0, "existing": existing, "total": existing,
-                        "cue_added": 0, "cg_added": 0}
-            base = datetime.now(KST)
-            today = base.strftime("%Y-%m-%d")
-            cps = float(self._settings.get("read_cps") or DEFAULT_CPS)
-            created = []
-            for idx, row in enumerate(demo_samples.DEMO_SAMPLES):
-                aid = "sample_%02d_%s" % (idx + 1, secrets.token_hex(3))
-                ts = (base - timedelta(seconds=idx * 5)).isoformat(timespec="seconds")
-                anchor, body = row["anchor"], row["body"]
-                dur = calc_duration_sec(anchor, body, cps)
-                doc = {
-                    "id": aid, "title": row["title"], "type": row["type"],
-                    "anchor": anchor, "body": body, "keywords": list(row.get("keywords") or []),
-                    "air_date": today, "clip_id": row.get("clip_id") or "",
-                    "breaking": bool(row.get("breaking")),
-                    "duration_sec": int(dur), "duration_manual": False,
-                    "subtitles": list(row.get("subtitles") or []),
-                    "embargo_at": "",
-                    "memo": row.get("memo") or "시연용 샘플 — 가상의 울산 지역 뉴스",
-                    "outputs": _clean_outputs({}), "status": "approved", "review_note": "",
-                    "plan_ref": "", "copied_from": "",
-                    "author": row.get("author") or "시연",
-                    "author_id": "demo_sample_" + str(row.get("author") or "sample"),
-                    "is_demo": True, "is_sample": True,
-                    "created_at": ts, "updated_at": ts, "rev": 1,
-                }
-                _atomic_write(self._article_path(aid), _dump(doc))
-                self._changed(f"articles/art_{aid}.json")
-                created.append(doc)
-        # 큐시트 편성 — 이미 확정·잠긴 큐시트면 건너뛴다(기존 편성은 그대로)
+        base = datetime.now(KST)
+        today = base.strftime("%Y-%m-%d")
         news_id = self.default_program_id()
+        cps = float(self._settings.get("read_cps") or DEFAULT_CPS)
+        added = refreshed = 0
+        docs_by_cue: list[tuple[int, dict]] = []
+        with self.lock:
+            old_by_title = {}
+            for d in self._iter_articles():
+                if d.get("is_sample") and d.get("title"):
+                    old_by_title.setdefault(d["title"], d)
+            had = len(old_by_title)
+            for idx, row in enumerate(demo_samples.DEMO_SAMPLES):
+                anchor, body = row["anchor"], row["body"]
+                air_date = (base + timedelta(days=int(row.get("day") or 0))).strftime("%Y-%m-%d")
+                dur = calc_duration_sec(anchor, body, cps)
+                ts = (base - timedelta(seconds=idx * 9)).isoformat(timespec="seconds")
+                common = {
+                    "title": row["title"], "type": row["type"], "anchor": anchor, "body": body,
+                    "keywords": list(row.get("keywords") or []), "air_date": air_date,
+                    "clip_id": row.get("clip_id") or "", "breaking": bool(row.get("breaking")),
+                    "duration_sec": int(dur), "duration_manual": False,
+                    "subtitles": list(row.get("subtitles") or []), "embargo_at": "",
+                    "memo": row.get("memo") or "", "outputs": _clean_outputs({}),
+                    "status": row.get("status") or "approved", "review_note": "",
+                    "author": row.get("author") or "기자",
+                    "author_id": "sample_author_" + str(row.get("author") or "sample"),
+                    "is_demo": False, "is_sample": True,
+                }
+                old = old_by_title.get(row["title"])
+                if old:
+                    doc = {**old, **common}
+                    keys = ("type", "anchor", "body", "keywords", "air_date", "clip_id", "breaking",
+                            "subtitles", "memo", "status", "author", "is_demo", "is_sample")
+                    if any(old.get(k) != common.get(k) for k in keys):
+                        doc["updated_at"] = ts
+                        doc["rev"] = int(old.get("rev", 1)) + 1
+                        _atomic_write(self._article_path(old["id"]), _dump(doc))
+                        self._changed(f"articles/art_{old['id']}.json")
+                        refreshed += 1
+                    else:
+                        doc = old
+                else:
+                    aid = "sample_%02d_%s" % (idx + 1, secrets.token_hex(3))
+                    doc = {"id": aid, **common, "plan_ref": "", "copied_from": "", "attachments": [],
+                           "created_at": ts, "updated_at": ts, "rev": 1}
+                    _atomic_write(self._article_path(aid), _dump(doc))
+                    self._changed(f"articles/art_{aid}.json")
+                    added += 1
+                if row.get("cue"):
+                    docs_by_cue.append((int(row["cue"]), doc))
+        # 오늘 기본 뉴스 큐시트 — 대표 기사만, 이미 담긴 기사는 건너뛴다(기존 편성 보존)
         cue_added = 0
-        for doc in created:
+        try:
+            cue = self.get_cuesheet(today, news_id, create=False)
+        except Exception:
+            cue = None
+        in_cue = {it.get("article_id") for it in (cue or {}).get("items", [])}
+        for _, doc in sorted(docs_by_cue, key=lambda t: t[0]):
+            if doc["id"] in in_cue:
+                continue
             try:
                 self.add_cue_item(today, news_id, doc["id"], admin_actor)
                 cue_added += 1
             except Exception:
                 pass
-        # CG 의뢰 보드 샘플(요청·제작중·완료 상태를 하나씩)
+        # CG 의뢰 보드 예시(요청·제작중·완료·보류)
         cg_added = 0
+        existing_cg_titles = {str(c.get("title") or "") for c in self._iter_cg()}
+        samples_by_title = {}
+        if docs_by_cue:
+            samples_by_title = {d.get("title"): d for d in self._iter_articles() if d.get("is_sample")}
         for (art_idx, type_, title, cg_body, status) in demo_samples.DEMO_CG_SAMPLES:
-            if art_idx >= len(created):
+            if title in existing_cg_titles or art_idx >= len(demo_samples.DEMO_SAMPLES):
                 continue
-            art = created[art_idx]
+            art = samples_by_title.get(demo_samples.DEMO_SAMPLES[art_idx]["title"])
+            if not art:
+                continue
             try:
                 cg = self.create_cg_request({
                     "article_id": art["id"], "title": title, "type": type_, "body": cg_body,
@@ -2470,11 +2502,11 @@ class Store:
                 cg_added += 1
             except Exception:
                 pass
-        return {"added": len(created), "existing": 0, "total": self.sample_article_count(),
+        return {"added": added, "updated": refreshed, "existing": had, "total": self.sample_article_count(),
                 "cue_added": cue_added, "cg_added": cg_added, "date": today, "news_id": news_id}
 
     def clear_demo_samples(self, actor: dict | None = None) -> dict:
-        """시연 샘플(is_sample)만 지운다 — 실제 운영 기사·테스트 기사 50건은 그대로 둔다."""
+        """예시 기사(is_sample)만 지운다 — 실제 운영 기사·테스트 기사 50건은 그대로 둔다."""
         if actor is not None:
             self._require_admin(actor)
         admin_actor = actor if (actor and has_perm(actor, "article.edit_all")) else \
@@ -4595,6 +4627,8 @@ class Store:
             "notices": len(self._iter_notices()),
             "plans": len([n for n in os.listdir(self.planning_dir) if n.endswith(".json")]) if os.path.isdir(self.planning_dir) else 0,
             "cg_requests": len(self._iter_cg()),
+            "samples": self.sample_article_count(),
+            "demo_articles": self.demo_article_count(),
             "attachments": len([n for n in os.listdir(self.attachments_dir) if n.startswith("att_") and not n.endswith(".tmp")]) if os.path.isdir(self.attachments_dir) else 0,
             "users": len(self.list_users(include_admin=True)),
         }

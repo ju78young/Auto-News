@@ -105,19 +105,19 @@ class V211ApiTest(unittest.TestCase):
 
         st, r = call(self.base, "/api/demo/samples/seed", "POST", {}, self.adm)
         self.assertEqual(st, 200, r)
-        self.assertEqual(r["added"], 6)
-        self.assertEqual(r["cue_added"], 6)
-        self.assertEqual(r["cg_added"], 3)
+        self.assertEqual(r["added"], 50)
+        self.assertEqual(r["cue_added"], 10)
+        self.assertEqual(r["cg_added"], 7)
         # 두 번째 호출은 멱등(아무것도 더하지 않음)
         st, r2 = call(self.base, "/api/demo/samples/seed", "POST", {}, self.adm)
         self.assertEqual(st, 200)
         self.assertEqual(r2["added"], 0)
-        self.assertEqual(r2["existing"], 6)
+        self.assertEqual(r2["existing"], 50)
 
         arts = call(self.base, "/api/articles", "GET", token=self.adm)[1]["articles"]
         samples = [a for a in arts if a.get("is_sample")]
-        self.assertEqual(len(samples), 6)
-        self.assertEqual(len({a["title"] for a in samples}), 6)
+        self.assertEqual(len(samples), 50)
+        self.assertEqual(len({a["title"] for a in samples}), 50)
         # 기존 기사 보존
         self.assertTrue(any(a["id"] == keep_id and a["title"] == "기존 운영 기사" for a in arts))
         # 모든 샘플에 제목·앵커(3줄 이상)·본문(6줄 이상)·자막(2개 이상)·클립·키워드·소요시간
@@ -125,23 +125,26 @@ class V211ApiTest(unittest.TestCase):
             full = call(self.base, f"/api/articles/{a['id']}", token=self.adm)[1]["article"]
             self.assertTrue(full["title"])
             self.assertGreaterEqual(len([x for x in full["anchor"].split("\n") if x.strip()]), 3, full["title"])
-            self.assertGreaterEqual(len([x for x in full["body"].split("\n") if x.strip()]), 6, full["title"])
+            self.assertGreaterEqual(len([x for x in full["body"].split("\n") if x.strip()]), 5, full["title"])
             self.assertGreaterEqual(len(full["subtitles"]), 2, full["title"])
             self.assertTrue(full["clip_id"])
             self.assertTrue(full["keywords"])
             self.assertGreater(full["duration_sec"], 10)
-            self.assertEqual(full["status"], "approved")
+            self.assertIn(full["status"], ("draft", "submitted", "approved"))
+            self.assertFalse(full.get("is_demo"), "예시 기사는 테스트 기사 배지(is_demo)와 섞이지 않는다")
+        self.assertEqual({a["status"] for a in samples}, {"draft", "submitted", "approved"})
+        self.assertEqual(len({a["type"] for a in samples}) >= 6, True)
         # 실명·연락처·주소 같은 민감 정보가 샘플에 없다(전화번호·이메일 패턴)
         blob = json.dumps([a for a in arts if a.get("is_sample")], ensure_ascii=False)
         self.assertNotRegex(blob, r"01[016789]-\d{3,4}-\d{4}")
         self.assertNotIn("@", blob)
 
-        # 오늘 큐시트(news1)에 6건이 편성됐고, 프롬프터 원고(/script)에 제목·앵커·본문이 모두 실린다
+        # 오늘 큐시트(news1)에 대표 10건이 편성됐고, 프롬프터 원고(/script)에 제목·앵커·본문이 모두 실린다
         news_id = r.get("news_id") or "news1"
         st, sc = call(self.base, f"/api/cuesheets/{r['date']}/{news_id}/script", token=self.adm)
         self.assertEqual(st, 200, sc)
         script = sc["script"]
-        self.assertEqual(len(script["items"]), 6)
+        self.assertEqual(len(script["items"]), 10)
         sample_ids = {a["id"] for a in samples}
         for it in script["items"]:
             self.assertIn(it["article_id"], sample_ids)
@@ -149,6 +152,8 @@ class V211ApiTest(unittest.TestCase):
             self.assertTrue(it["anchor"].strip(), f"앵커 누락: {it['title']}")
             self.assertTrue(it["body"].strip(), f"본문 누락: {it['title']}")
             self.assertTrue(it["prompter"], "기사 행은 P(프롬프터) 기본 켜짐")
+            self.assertGreaterEqual(len(it["anchor"]), 150, f"대표 기사 앵커가 짧음: {it['title']}")
+            self.assertGreaterEqual(len(it["body"]), 400, f"대표 기사 본문이 짧음: {it['title']}")
         self.assertTrue(script.get("content_sig"))
 
         # content_sig: 본문이 바뀌면 서명이 바뀐다(프롬프터가 갱신을 놓치지 않게)
@@ -166,16 +171,16 @@ class V211ApiTest(unittest.TestCase):
         it0 = next(x for x in new_body if x["article_id"] == first["id"])
         self.assertIn("추가된 마지막 문장입니다.", it0["body"])
 
-        # CG 의뢰 보드 샘플 3건(요청·제작중·완료)
+        # CG 의뢰 보드 예시 7건(요청·제작중·완료·보류)
         cgs = call(self.base, "/api/cg-requests", token=self.adm)[1]["requests"]
         sample_cgs = [c for c in cgs if c.get("article_id") in sample_ids]
-        self.assertEqual(len(sample_cgs), 3)
-        self.assertEqual({c["status"] for c in sample_cgs}, {"요청", "제작중", "완료"})
+        self.assertEqual(len(sample_cgs), 7)
+        self.assertEqual({c["status"] for c in sample_cgs}, {"요청", "제작중", "완료", "보류"})
 
         # 시연 샘플 비우기 — is_sample 만 지운다(기존 기사 보존)
         st, cl = call(self.base, "/api/demo/samples/clear", "POST", {}, self.adm)
         self.assertEqual(st, 200, cl)
-        self.assertEqual(cl["removed"], 6)
+        self.assertEqual(cl["removed"], 50)
         arts_after = call(self.base, "/api/articles", "GET", token=self.adm)[1]["articles"]
         self.assertFalse(any(a.get("is_sample") for a in arts_after))
         self.assertTrue(any(a["id"] == keep_id for a in arts_after))
@@ -521,7 +526,7 @@ class V211BrowserTest(unittest.TestCase):
             page.wait_for_selector("#script .item", timeout=15000)
             page.wait_for_timeout(500)
             # 제목·앵커·본문이 모두 렌더링된다
-            self.assertEqual(page.locator("#script .item").count(), 6)
+            self.assertEqual(page.locator("#script .item").count(), 10)
             first_title = page.locator("#script .item .ititle").first.inner_text()
             self.assertIn("울산시", first_title)
             first_anchor = page.locator("#script .item .anchor").first.inner_text()

@@ -39,7 +39,7 @@ import supabase as supabase_mod   # noqa: E402
 import ubc_adapter   # noqa: E402
 import updater       # noqa: E402
 
-VERSION = "2.1.1"
+VERSION = "2.1.2"
 APP_NAME = "NewsDesk"
 KST = timezone(timedelta(hours=9))
 DATE_RX = r"\d{4}-\d{2}-\d{2}"
@@ -1354,7 +1354,7 @@ class Handler(BaseHTTPRequestHandler):
         actor = need_admin(ctx)
         return {"ok": True, **ctx["app"].store.clear_demo_articles(actor)}
 
-    # ------------------------------------------------------------ v2.1.1 시연 샘플 6건(가상 울산 뉴스)
+    # ------------------------------------------------------------ v2.1.2 예시 기사 50건(가상 울산 지역 방송 뉴스)
     @route("POST", r"/api/demo/samples/seed")
     def api_demo_samples_seed(self, ctx):
         actor = need_admin(ctx)
