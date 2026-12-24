@@ -484,7 +484,7 @@ class ApiV200Test(unittest.TestCase):
 
         # 상태·역할·아이콘(남/여/투샷 이미지 배지)
         s, st = self.call("/api/status", token=desk)
-        self.assertEqual(st["version"], "2.1.4")
+        self.assertEqual(st["version"], "2.1.5")
         self.assertIn("cache", st)
         self.assertIn("ubc", st)
         s, roles = self.call("/api/roles")

@@ -199,3 +199,13 @@
 - `docs/sync.js`: 정적/클라우드 `addCueItem(date, news, articleId, position)` 위치 삽입 지원. 버전 2.1.4 (Android versionCode 14) · 캐시 버스팅 `?v=2.1.4`.
 - 테스트: `tests/test_v214_cuesheet_dnd.py` — Playwright로 ① 기사 풀→큐시트 드롭 삽입 ② 행↔행 드래그 순서 변경 ③ 새로고침 후 영속성 ④ 큰 기사 추가/편성 버튼 클릭 ⑤ 1440/1920/2560 전 탭 넘침 0·96% 폭 사용 검증. 전체 pytest 통과.
 - 스크린샷: `/workspace/downloads/an_v214_cuesheet_1920.png`, `/workspace/downloads/an_v214_cuesheet_drag.png`.
+
+## 8. v2.1.5 Auto-News 적용 기록 (참고)
+
+- 사용자 요청: 현장에서 쓸 **속보·긴급 교체**, 열린 화면 사이 **실시간 동기화**, 한국어 **낭독 시간 자동 계산**, **TTS 미리듣기**.
+- 속보(`docs/app.js`·`docs/sync.js`·`desktop/store.py`·`desktop/server.py`): 큐시트 툴바 `🚨 속보 삽입` → 즉석 속보 카드 / 기사로 속보, 맨 위·선택 행 앞·맨 끝 삽입, 긴급 교체(자리·ON AIR 상태 유지), 빨간 `속보` 배지 + 상단 배너, 잠금·확정 큐시트에서도 데스크 응급 예외.
+- 실시간: 서버 SSE `/api/events`(토큰 인증, heartbeat, 자동 재연결), 정적 데모 `BroadcastChannel('nd-events')` + `localStorage` storage 이벤트. 프롬프터·태블릿 뷰어에 `🚨 속보 반영됨`·`⚡ 큐시트 긴급 변경` 배너.
+- 낭독 시간: 기본 분당 330자(5.5자/초), 설정에서 조정. 기사 작성기 예상 낭독 시간 배지, 큐시트 행별 `낭독 mm:ss` 칩, 목표 시간 대비 초과/적정/여유 표시.
+- TTS(`docs/tts.js`): Web Speech API, 외부 키·패키지 없음. 기사 작성기·프롬프터 순차 낭독·큐시트 리허설, 재생/일시정지/이어듣기/정지·배속 0.8~1.3×·ko-KR 음성 선택.
+- 버전 2.1.5 (Android versionCode 15) · 캐시 버스팅 `?v=2.1.5` (index·prompter·viewer의 css/js 전부).
+- 테스트: `tests/test_feat2_breaking_tts.py` 신규 — 전체 pytest 통과.
