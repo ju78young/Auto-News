@@ -453,7 +453,7 @@
     const cls = mode === 'drive' ? 'mode-drive' : isCloud ? 'mode-cloud'
       : mode === 'demo' ? 'mode-demo' : 'mode-local';
     [chip, chip2].forEach(el => { if (el) { el.textContent = label; el.className = 'chip ' + cls; } });
-    const ver = (S.status && S.status.version) || '2.1.5';
+    const ver = (S.status && S.status.version) || '2.1.6';
     if ($('#app-ver')) $('#app-ver').textContent = 'v' + ver;
     if ($('#server-chip')) {
       const okServer = API.mode === 'server';
@@ -5052,8 +5052,8 @@
     if ($('#panel-sync')) $('#panel-sync').classList.toggle('hidden', API.mode === 'cloud');
     if ($('#panel-admin-pw')) $('#panel-admin-pw').classList.toggle('hidden', !builtinAdmin);
     if ($('#panel-my-pin')) $('#panel-my-pin').classList.toggle('hidden', builtinAdmin || !isAdmin());
-    if ($('#app-version')) $('#app-version').textContent = 'v' + ((S.status && S.status.version) || '2.1.5');
-    if ($('#app-ver')) $('#app-ver').textContent = 'v' + ((S.status && S.status.version) || '2.1.5');
+    if ($('#app-version')) $('#app-version').textContent = 'v' + ((S.status && S.status.version) || '2.1.6');
+    if ($('#app-ver')) $('#app-ver').textContent = 'v' + ((S.status && S.status.version) || '2.1.6');
     await refreshStatus();
     if (!isAdmin()) return;
     S.settings = await API.getSettings().catch(() => null);

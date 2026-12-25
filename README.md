@@ -6,6 +6,16 @@
 기사·큐시트·공지는 **Supabase 클라우드 DB(메인)** 또는 **구글 드라이브**와 양방향 동기화되고,
 전산실 중계서버에는 **로컬 SQLite 캐시**(기본 12초 주기, 5~300초 설정)를 두어 오프라인에서도 그대로 동작합니다.
 
+> **v2.1.6 새 기능 — B4 인쇄지 편집 모드 · 칸별 방송 기호 25종 · 큰 머리줄·KPI · 프롬프터 즉시 전환**
+> · **큐시트 2모드 토글 (`기본 편집` / `B4 인쇄지 편집`)** — 큐시트 상단에서 화면 모드를 바꿉니다(선택은 `localStorage nd.cue.mode` 에 남고, 기본값은 기존 3단 `기본 편집` 그대로).
+> · **B4 인쇄지 편집(What You See Is What You Print)** — 왼쪽 승인 기사 풀(24%, 접기/펴기·`＋ 추가`) + 오른쪽 실제 B4 인쇄지 시트(`#b4-pages.cs-scope`). 인쇄(`print.js`)와 같은 템플릿(`headHtml`·`rowHtml`·`blankRow`·`pageHtml`)·`print.css`/`print_v2.css` 를 공용합니다.
+>   셀 클릭 인라인 편집(제목·소요·비고·상태·형식·슬레이트·제작진·목표시간), `⋮⋮` 드래그 순서 이동, 기사 풀→행 드래그 삽입, 행 두 번 클릭/`✎` 행 편집·기사 상세 모달(속보·FLOAT·BREAK·프롬프터·MIC 유지).
+> · **칸별 이모티콘·방송 기호 팝오버 25종** — 형식/송출 · CG/그래픽 · 오디오/진행 · 비고/상태 그룹에서 칸마다 기호를 켜고 끄며(`item.symbols` 로 저장), 인쇄에도 그대로 찍힙니다. 편집 도구는 `.no-print` 라 앱 `Ctrl+P` 인쇄는 깨끗한 B4 한 장입니다.
+> · **상단 머리줄·9칸 균일 대형 KPI 바** — 모닝와이드·날짜·제작진 머리줄 확대, 예상 낭독(`자/분` 라벨 인라인) 등 9칸을 같은 높이로 키웠고 선택 기사 미리보기 기본 글씨 16px.
+> · **큰 `▷ 프롬프터` · `▤ 태블릿 뷰어` 버튼** — 아나운서/앵커 역할에서 강조. `▷ 프롬프터` 를 누르면 같은 창에서 현재 큐시트·선택 행으로 즉시 전환(`prompter.html?date&news&autostart=1&item=`)하고, 프롬프터 왼쪽 위 `← 큐시트로` 버튼으로 원래 큐시트에 바로 돌아옵니다.
+> · **`launcher.py` 빠른 기동** — 포트 스캔을 1회 병렬 프로브(닫힌 포트 TCP 0.05초 타임아웃 → 열린 포트만 `/api/health`)로 바꿔 Windows 에서 닫힌 포트를 순차 확인하던 약 28.8초 대기를 없앴습니다.
+> · v2.1.5의 속보·긴급 교체·실시간 동기화·낭독 시간·TTS 미리듣기도 함께 포함됩니다.
+
 > **v2.1.5 새 기능 — 속보·긴급 교체 · 실시간 동기화 · 낭독 시간 자동 계산 · TTS 미리듣기**
 > · **속보 삽입 · 온에어 긴급 교체** — 큐시트 툴바 `🚨 속보 삽입`에서 즉석 속보 카드(제목·앵커 멘트·본문) 또는 승인 기사로 속보를 편성합니다.
 >   맨 위(기본)·선택 행 앞·맨 끝 위치에 넣고, 긴급 교체는 기존 행의 자리·ON AIR 상태를 그대로 유지합니다. 속보 행은 빨간 `속보` 배지와 상단 `🚨 속보 편성 중` 배너로 표시되고, 잠금·확정된 큐시트에서도 데스크가 응급 편성할 수 있습니다.
@@ -472,13 +482,13 @@ Playwright 실행에는 브라우저 라이브러리가 필요합니다(Linux �
 
 ```bash
 # 포터블 ZIP (파이썬 런타임 포함)
-python3 desktop/build_pc.py --version 2.1.5
+python3 desktop/build_pc.py --version 2.1.6
 
 # 개인용(로고 미리 적용) — 공개 배포물에는 절대 포함하지 않음
-python3 desktop/build_pc.py --version 2.1.5 --brand-logo path/to/logo.png --personal
+python3 desktop/build_pc.py --version 2.1.6 --brand-logo path/to/logo.png --personal
 
 # Windows 설치파일 (NSIS 필요)
-python3 desktop/build_setup.py --version 2.1.5
+python3 desktop/build_setup.py --version 2.1.6
 ```
 
 릴리즈 자산 이름 규칙: `NewsDesk_Portable_v<버전>.zip`, `NewsDesk_Setup_v<버전>.exe`

@@ -40,7 +40,7 @@ import supabase as supabase_mod   # noqa: E402
 import ubc_adapter   # noqa: E402
 import updater       # noqa: E402
 
-VERSION = "2.1.5"
+VERSION = "2.1.6"
 APP_NAME = "NewsDesk"
 KST = timezone(timedelta(hours=9))
 DATE_RX = r"\d{4}-\d{2}-\d{2}"

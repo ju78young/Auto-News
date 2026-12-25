@@ -135,7 +135,7 @@ class PortableBuildTest(unittest.TestCase):
         code = ("import sys; sys.path.insert(0, sys.argv[1]); "
                 "import server, ubc_adapter; print(server.VERSION)")
         out = subprocess.check_output([sys.executable, "-c", code, app], text=True).strip()
-        self.assertEqual(out, "2.1.5")
+        self.assertEqual(out, "2.1.6")
 
     def test_patch_pth_adds_app_path_and_is_idempotent(self):
         runtime = os.path.join(self.tmp, "runtime")
@@ -210,12 +210,12 @@ class VersionAndLauncherTest(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def test_version_2_0_1(self):
-        self.assertEqual(server.VERSION, "2.1.5")
+        self.assertEqual(server.VERSION, "2.1.6")
         src = open(os.path.join(ROOT, "android", "build_apk.py"), encoding="utf-8").read()
-        self.assertIn('ap.add_argument("--version", default="2.1.5")', src)
-        self.assertIn('ap.add_argument("--version-code", default="15")', src)
-        self.assertIn('default="2.1.5"', open(os.path.join(DESKTOP, "build_pc.py"), encoding="utf-8").read())
-        self.assertIn('default="2.1.5"', open(os.path.join(DESKTOP, "build_setup.py"), encoding="utf-8").read())
+        self.assertIn('ap.add_argument("--version", default="2.1.6")', src)
+        self.assertIn('ap.add_argument("--version-code", default="16")', src)
+        self.assertIn('default="2.1.6"', open(os.path.join(DESKTOP, "build_pc.py"), encoding="utf-8").read())
+        self.assertIn('default="2.1.6"', open(os.path.join(DESKTOP, "build_setup.py"), encoding="utf-8").read())
 
     def test_launcher_log_and_safe_alert(self):
         launcher.launcher_log(self.tmp, "시작 확인")

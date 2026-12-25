@@ -209,3 +209,16 @@
 - TTS(`docs/tts.js`): Web Speech API, 외부 키·패키지 없음. 기사 작성기·프롬프터 순차 낭독·큐시트 리허설, 재생/일시정지/이어듣기/정지·배속 0.8~1.3×·ko-KR 음성 선택.
 - 버전 2.1.5 (Android versionCode 15) · 캐시 버스팅 `?v=2.1.5` (index·prompter·viewer의 css/js 전부).
 - 테스트: `tests/test_feat2_breaking_tts.py` 신규 — 전체 pytest 통과.
+
+## 9. v2.1.6 Auto-News 적용 기록 (참고)
+
+- 사용자 요청: 큐시트를 **B4 인쇄지 그대로 보면서 편집**, 칸별 **방송 기호**, 큰 머리줄·KPI, **프롬프터 즉시 전환**, Windows 기동 지연 해소.
+- 큐시트 2모드(`docs/app.js`·`docs/index.html`·`docs/styles_v2.css`): 상단 `기본 편집` / `B4 인쇄지 편집` 토글. 선택은 `localStorage nd.cue.mode` 에 저장(기본값 `basic` — 기존 3단 화면 유지).
+- B4 인쇄지 편집: 왼쪽 승인 기사 풀(24%, 접기/펴기 `cuePoolCollapsed`) + 오른쪽 `#b4-pages.cs-scope` 시트. `print.js` 의 `headHtml`·`rowHtml`·`blankRow`·`pageHtml`(`window.NDCueSheet`)과 `print.css`·`print_v2.css` `.cs-scope` 규칙을 인쇄와 공용.
+  - 셀 클릭 인라인 편집, `⋮⋮` 드래그 순서 이동, 기사 풀→행 드래그 삽입(`#b4-drop-line`), 행 두 번 클릭/✎ → `#b4-row-modal`.
+  - 칸별 이모티콘·방송 기호 팝오버(`#b4-sym-pop`) 25종 — 형식/송출 · CG/그래픽 · 오디오/진행 · 비고/상태, `item.symbols` 로 저장·인쇄 표시. 편집 도구는 `.no-print`.
+- 상단 머리줄 확대 + 9칸 균일 대형 KPI 바(예상 낭독 `자/분` 라벨 인라인), 선택 기사 미리보기 기본 16px(`--cue-pv-fs`, `CUE_PV_KEY`).
+- 큰 `▷ 프롬프터`(`#cue-go-prompter`) · `▤ 태블릿 뷰어`(`#cue-go-viewer`) 버튼. 프롬프터는 같은 창에서 `prompter.html?date&news&autostart=1&item=` 로 즉시 전환, `docs/prompter.js`·`prompter.css` 에 `← 큐시트로` 복귀 버튼.
+- `desktop/launcher.py`: 기동 시 포트 스캔을 1회 병렬 프로브(TCP 0.05s timeout 후 열린 포트만 `/api/health`)로 통합 — Windows 닫힌 포트 순차 확인(12×2×1.2s ≈ 28.8s) 제거.
+- 버전 2.1.6 (Android versionCode 16) · 캐시 버스팅 `?v=2.1.6` (index·prompter·viewer·print 전부).
+- 테스트: `tests/test_v216_b4_wysiwyg.py` 신규(정적 + Playwright 6단계), `test_launcher.py` 병렬 스캔 회귀 테스트 추가 — 전체 pytest 통과.
