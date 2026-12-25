@@ -6,6 +6,15 @@
 기사·큐시트·공지는 **Supabase 클라우드 DB(메인)** 또는 **구글 드라이브**와 양방향 동기화되고,
 전산실 중계서버에는 **로컬 SQLite 캐시**(기본 12초 주기, 5~300초 설정)를 두어 오프라인에서도 그대로 동작합니다.
 
+> **v2.1.7 새 기능 — B4 머리말 가운데 정렬 · 제목/VIDEO 역할 분리 · 우측 선택 항목 편집 패널 · 아나운서 1클릭**
+> · **B4 머리말 3열 정렬 + 고딕** — 좌 `UBC 로고` / 가운데 **프로그램명(고딕) + 큐시트 제목 + `MC·TD·PD`** 중앙 정렬 / 우 결재란(`담당·팀장·국장`). Windows 에서 프로그램명이 명조로 떨어지지 않게 고딕 폰트 스택을 명시했습니다.
+> · **`제 목` ↔ `VIDEO` 칸 역할 분리** — `제 목` 칸은 **기사 제목 + `🚨 속보` 배지만**(VCR·앵커·형식 드롭다운·`＋` 버튼 제거 → 제목 가시 폭 대폭 확대). `VIDEO` 칸은 **앵커 아이콘 + 형식 배지**(`리포트·단신·스트레이트·앵커리드`…) + **송출·현장 연결 배지**(`중계차·LTE·VCR·전화·대담`) + CG·자료.
+> · **`AUDIO` 칸 잘림 0** — 글자와 `MIC ON/OFF` 배지를 `.audwrap` flex-wrap 으로 묶어 모자라면 아래 줄로 내려가고, 열 폭 재배분(제목 93mm · VIDEO 27mm · AUDIO 24mm)으로 어떤 조합에서도 오른쪽이 잘리지 않습니다.
+> · **B4 편집 모드 3단 — 기사 풀 | 순수 B4 시트 | 우측 `선택 항목 편집` 패널** — 시트에서 행·칸을 클릭하면 패널이 그 항목을 잡고 해당 그룹을 파랗게 강조합니다. **아나운서(남 앵커 / 여 앵커 / 남녀 2인 / 없음 + `VCR 完 함께 표시`)를 1클릭**, 상태(`대기·준비·ON AIR·완료·SKIP` + `🚨 속보`), 형식, 방송 아이콘 4그룹(중계차 `ob`·LTE `lte` 추가)을 즉시 서버 저장·시트 반영합니다. 왼쪽 편집 열은 `⋮⋮` 끌기 · `✎` · **상태 배지(클릭 전환)**.
+> · **28줄/장 유지** — VIDEO 2줄 제한·행 높이·머리말 여백을 재조정해 최악의 28줄 조합도 B4 한 장. `@media print` 에서는 기사 풀·편집 열·우측 패널·선택 강조가 모두 빠진 깨끗한 종이 10열입니다.
+> · **저장 버그 수정** — `store.py` 가 큐시트 저장 시 사용자가 고른 형식(`리포트`·`단신` 등)을 기사 종류로 되돌리던 문제를 고쳤습니다.
+> · v2.1.6의 B4 인쇄지 편집 모드·방송 기호 25종·큰 머리줄·KPI·프롬프터 즉시 전환도 함께 포함됩니다.
+
 > **v2.1.6 새 기능 — B4 인쇄지 편집 모드 · 칸별 방송 기호 25종 · 큰 머리줄·KPI · 프롬프터 즉시 전환**
 > · **큐시트 2모드 토글 (`기본 편집` / `B4 인쇄지 편집`)** — 큐시트 상단에서 화면 모드를 바꿉니다(선택은 `localStorage nd.cue.mode` 에 남고, 기본값은 기존 3단 `기본 편집` 그대로).
 > · **B4 인쇄지 편집(What You See Is What You Print)** — 왼쪽 승인 기사 풀(24%, 접기/펴기·`＋ 추가`) + 오른쪽 실제 B4 인쇄지 시트(`#b4-pages.cs-scope`). 인쇄(`print.js`)와 같은 템플릿(`headHtml`·`rowHtml`·`blankRow`·`pageHtml`)·`print.css`/`print_v2.css` 를 공용합니다.
@@ -482,13 +491,13 @@ Playwright 실행에는 브라우저 라이브러리가 필요합니다(Linux �
 
 ```bash
 # 포터블 ZIP (파이썬 런타임 포함)
-python3 desktop/build_pc.py --version 2.1.6
+python3 desktop/build_pc.py --version 2.1.7
 
 # 개인용(로고 미리 적용) — 공개 배포물에는 절대 포함하지 않음
-python3 desktop/build_pc.py --version 2.1.6 --brand-logo path/to/logo.png --personal
+python3 desktop/build_pc.py --version 2.1.7 --brand-logo path/to/logo.png --personal
 
 # Windows 설치파일 (NSIS 필요)
-python3 desktop/build_setup.py --version 2.1.6
+python3 desktop/build_setup.py --version 2.1.7
 ```
 
 릴리즈 자산 이름 규칙: `NewsDesk_Portable_v<버전>.zip`, `NewsDesk_Setup_v<버전>.exe`

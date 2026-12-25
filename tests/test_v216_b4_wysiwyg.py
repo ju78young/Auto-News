@@ -83,7 +83,7 @@ class StaticV216Test(unittest.TestCase):
                        'id="b4-docker"', 'id="b4-pages"', 'id="b4-pool-toggle"', 'id="b4-drop-line"',
                        'id="b4-side"', 'id="b4-side-body"', 'id="b4-side-toggle"', 'id="b4-row-modal"', 'id="b4-row-save"',
                        'id="cue-go-prompter"', 'id="cue-go-viewer"',
-                       'print.css?v=2.1.6', 'print_v2.css?v=2.1.6', 'print.js?v=2.1.6'):
+                       'print.css?v=2.1.7', 'print_v2.css?v=2.1.7', 'print.js?v=2.1.7'):
             self.assertIn(needle, idx, needle)
         # 기존 id/클래스 약속 유지(기존 테스트가 의존)
         self.assertNotIn('id="cue-prompter"', idx)

@@ -222,3 +222,16 @@
 - `desktop/launcher.py`: 기동 시 포트 스캔을 1회 병렬 프로브(TCP 0.05s timeout 후 열린 포트만 `/api/health`)로 통합 — Windows 닫힌 포트 순차 확인(12×2×1.2s ≈ 28.8s) 제거.
 - 버전 2.1.6 (Android versionCode 16) · 캐시 버스팅 `?v=2.1.6` (index·prompter·viewer·print 전부).
 - 테스트: `tests/test_v216_b4_wysiwyg.py` 신규(정적 + Playwright 6단계), `test_launcher.py` 병렬 스캔 회귀 테스트 추가 — 전체 pytest 통과.
+
+## 10. v2.1.7 Auto-News 적용 기록 (참고)
+
+- 사용자 요청: B4 인쇄지 머리말이 왼쪽으로 치우침 → **가운데 정렬**, `제 목`/`AUDIO`/`VIDEO` 칸 글자 잘림·경계 겹침 정리.
+- 머리말(`docs/print.js headHtml`·`docs/print.css`): `68mm | 1fr | 68mm` 3열 — 좌 UBC 로고, 가운데 프로그램명(gothic 스택 명시: `"Malgun Gothic", "Pretendard", "Noto Sans KR", …`) + 큐시트 제목 + `MC·TD·PD` 중앙 정렬, 우 결재란.
+- `제 목` 칸: 속보 배지 + 기사 제목만. VIDEO/AUDIO/형식/상태 select·`＋` 버튼은 제거 → 열 폭 재배분(no 8 / 소요 12 / 누적 12 / 제목 93 / VIDEO 27 / AUDIO 24 / 기자 17 / 비고 28 / P 7.5 / S 8.5mm + 편집 열 9mm, 합 246.5mm).
+- `VIDEO` 칸: 앵커 캐릭터 이미지 + `VCR 完/VCR` + 형식 배지(`리포트·단신·스트레이트·앵커리드`…) + 송출·현장 연결 배지(`중계차·LTE·VCR·전화·대담`, CG·자료), flex-wrap 2줄 제한.
+- `AUDIO` 칸: `.audwrap` flex-wrap 으로 글자 + `MIC ON/OFF` 배치(오른쪽 잘림 0).
+- B4 편집 모드 3단: 기사 풀 | `#b4-pages.cs-scope` 시트 | 우측 `선택 항목 편집` 패널(`#b4-side`). 패널 = 아나운서 2×2(`남 앵커`/`여 앵커`/`남녀 2인`/`없음` + `VCR 完 함께 표시`) · 상태(`대기·준비·ON AIR·완료·SKIP`) · 형식 · 방송 아이콘 4그룹(중계차 `ob`·LTE `lte` 추가) · `행 편집…`/`선택 해제`. 왼쪽 편집 열 `.b4-gut` 에 `⋮⋮`·`✎`·상태 배지(`data-b4-act="status-cycle"`). 팝오버(`#b4-sym-pop`)는 제거.
+- 28줄/장 유지(`--rowh 9.85mm`·머리말 여백 조정), `@media print` 에서 편집 요소 전부 숨김.
+- `desktop/store.py _cue_snapshot_item`: 큐시트 저장 시 사용자가 고른 형식(`CUE_FORMATS`)을 기사 종류로 되돌리던 버그 수정.
+- 버전 2.1.7 (Android versionCode 17) · 캐시 버스팅 `?v=2.1.7` (index·prompter·viewer·print 전부).
+- 테스트: `tests/test_v216_b4_wysiwyg.py` 새 패널 UX·레이아웃 회귀(머리말 중심좌표·제목 가시 폭·잘림 0·인쇄 편집요소 0) 갱신 — 전체 pytest 통과.
