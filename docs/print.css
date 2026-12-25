@@ -9,7 +9,7 @@
 
 .cs-scope {
   /* B4 기준 치수. --k 는 글씨·여백 배율(1), --rowh 는 표 한 줄 높이, --gutw 는 편집 손잡이 칸 */
-  --pw: 257mm; --ph: 364mm; --pih: 347mm; --k: 1; --rowh: 10.05mm; --gutw: 9mm;
+  --pw: 257mm; --ph: 364mm; --pih: 347mm; --k: 1; --rowh: 9.85mm; --gutw: 9mm;
   font-family: "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", "Nanum Gothic", system-ui, sans-serif;
   -webkit-print-color-adjust: exact; print-color-adjust: exact;
   color: #000;
@@ -40,23 +40,24 @@ body.paper-a4 { --pw: 210mm; --ph: 297mm; --pih: 280mm; --k: .817; --rowh: 8.1mm
   box-shadow: 0 2px 14px rgba(16, 23, 34, .18); display: flex; flex-direction: column; overflow: hidden;
 }
 
-/* 머리말 — 제목(좌) · 결재란(우) · 방송일/인쇄일/Page(아래 한 줄) */
+/* 머리말 — 좌 UBC 로고 · 가운데 프로그램명 + 큐시트 제목(가운데 정렬) · 우 결재란 · 아래 방송일/인쇄일/Page */
 .cs-scope .cs-head {
-  display: grid; grid-template-columns: minmax(0, 1fr) calc(68mm * var(--k));
-  column-gap: calc(7mm * var(--k)); row-gap: calc(1.8mm * var(--k));
-  padding-bottom: calc(2mm * var(--k)); margin-bottom: calc(2mm * var(--k));
+  display: grid; grid-template-columns: calc(68mm * var(--k)) minmax(0, 1fr) calc(68mm * var(--k));
+  column-gap: calc(3mm * var(--k)); row-gap: calc(1mm * var(--k)); align-items: start;
+  padding-bottom: calc(1.6mm * var(--k)); margin-bottom: calc(1.6mm * var(--k));
 }
-.cs-scope .cs-titlebar { grid-column: 1; grid-row: 1; align-self: end; min-width: 0; }
+.cs-scope .cs-brand { grid-column: 1; grid-row: 1; align-self: start; min-width: 0; }
+.cs-scope .cs-titlebar { grid-column: 2; grid-row: 1; align-self: start; min-width: 0; text-align: center; }
 .cs-scope .cs-title {
-  font-family: "Nanum Myeongjo", "Batang", "바탕", "Noto Serif KR", "Noto Serif CJK KR", serif;
-  font-size: calc(27pt * var(--k)); font-weight: 700; letter-spacing: -.4pt; margin: 0 0 calc(1.7mm * var(--k)); line-height: 1.1;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-family: "Malgun Gothic", "Pretendard", "Noto Sans KR", "Noto Sans CJK KR", "Apple SD Gothic Neo", sans-serif;
+  font-size: calc(26pt * var(--k)); font-weight: 800; letter-spacing: -.6pt; margin: 0 0 calc(.8mm * var(--k)); line-height: 1.1;
+  text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.cs-scope .cs-staff { display: flex; gap: calc(6mm * var(--k)); justify-content: flex-end; font-size: calc(12pt * var(--k)); font-weight: 700; white-space: nowrap; }
+.cs-scope .cs-staff { display: flex; gap: calc(6mm * var(--k)); justify-content: center; font-size: calc(11pt * var(--k)); font-weight: 700; white-space: nowrap; }
 .cs-scope .cs-staff b { font-weight: 700; margin-right: calc(.7mm * var(--k)); }
-.cs-scope .cs-headline { font-size: calc(10.2pt * var(--k)); color: #333; margin-top: calc(.9mm * var(--k)); text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cs-scope .cs-headline { font-size: calc(10.2pt * var(--k)); color: #333; margin-top: calc(.5mm * var(--k)); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-.cs-scope .cs-sign { grid-column: 2; grid-row: 1; align-self: start; width: calc(68mm * var(--k)); }
+.cs-scope .cs-sign { grid-column: 3; grid-row: 1; align-self: start; justify-self: end; width: calc(68mm * var(--k)); }
 .cs-scope .cs-sign table { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .cs-scope .cs-sign th, .cs-scope .cs-sign td { border: .7pt solid #000; text-align: center; font-weight: 700; }
 .cs-scope .cs-sign th { font-size: calc(11.5pt * var(--k)); height: calc(8mm * var(--k)); }
@@ -78,24 +79,24 @@ body.paper-a4 { --pw: 210mm; --ph: 297mm; --pih: 280mm; --k: .817; --rowh: 8.1mm
 .cs-scope .cs-table col.w-no { width: 8mm; }
 .cs-scope .cs-table col.w-dur { width: 12mm; }
 .cs-scope .cs-table col.w-cum { width: 12mm; }
-.cs-scope .cs-table col.w-title { width: 95mm; }
-.cs-scope .cs-table col.w-video { width: 22mm; }
-.cs-scope .cs-table col.w-audio { width: 22mm; }
+.cs-scope .cs-table col.w-title { width: 93mm; }
+.cs-scope .cs-table col.w-video { width: 27mm; }
+.cs-scope .cs-table col.w-audio { width: 24mm; }
 .cs-scope .cs-table col.w-writer { width: 17mm; }
-.cs-scope .cs-table col.w-note { width: 33mm; }
-.cs-scope .cs-table col.w-p { width: 8mm; }
+.cs-scope .cs-table col.w-note { width: 28mm; }
+.cs-scope .cs-table col.w-p { width: 7.5mm; }
 .cs-scope .cs-table col.w-s { width: 8.5mm; }
 /* A4(210mm) 안쪽 폭 192mm 기준 — 합 192mm */
-body.paper-a4 .cs-scope .cs-table col.w-no { width: 7mm; }
-body.paper-a4 .cs-scope .cs-table col.w-dur { width: 11mm; }
-body.paper-a4 .cs-scope .cs-table col.w-cum { width: 11mm; }
-body.paper-a4 .cs-scope .cs-table col.w-title { width: 72mm; }
-body.paper-a4 .cs-scope .cs-table col.w-video { width: 19mm; }
-body.paper-a4 .cs-scope .cs-table col.w-audio { width: 19mm; }
-body.paper-a4 .cs-scope .cs-table col.w-writer { width: 15mm; }
-body.paper-a4 .cs-scope .cs-table col.w-note { width: 24mm; }
+body.paper-a4 .cs-scope .cs-table col.w-no { width: 6.5mm; }
+body.paper-a4 .cs-scope .cs-table col.w-dur { width: 10mm; }
+body.paper-a4 .cs-scope .cs-table col.w-cum { width: 10mm; }
+body.paper-a4 .cs-scope .cs-table col.w-title { width: 74mm; }
+body.paper-a4 .cs-scope .cs-table col.w-video { width: 22mm; }
+body.paper-a4 .cs-scope .cs-table col.w-audio { width: 20mm; }
+body.paper-a4 .cs-scope .cs-table col.w-writer { width: 14mm; }
+body.paper-a4 .cs-scope .cs-table col.w-note { width: 22mm; }
 body.paper-a4 .cs-scope .cs-table col.w-p { width: 6.5mm; }
-body.paper-a4 .cs-scope .cs-table col.w-s { width: 7.5mm; }
+body.paper-a4 .cs-scope .cs-table col.w-s { width: 7mm; }
 
 .cs-scope .cs-table th, .cs-scope .cs-table td { border: .6pt solid #000; }
 .cs-scope .cs-table thead th {
@@ -119,7 +120,7 @@ body.paper-a4 .cs-scope .cs-table col.w-s { width: 7.5mm; }
 }
 .cs-scope .cs-table td.wr { font-size: calc(10.5pt * var(--k)); white-space: nowrap; }
 .cs-scope .cs-table td.p, .cs-scope .cs-table td.s { font-weight: 700; font-size: calc(11.5pt * var(--k)); }
-.cs-scope .cs-table td.vid, .cs-scope .cs-table td.aud { white-space: nowrap; }
+.cs-scope .cs-table td.vid, .cs-scope .cs-table td.aud { white-space: nowrap; line-height: 1; }
 .cs-scope .cs-table tr.blank td { color: #000; }
 .cs-scope .cs-table tr.onair td { background: #f3f3f3; }
 .cs-scope .cs-table tr.skip td { color: #666; }
@@ -133,6 +134,23 @@ body.paper-a4 .cs-scope .cs-table col.w-s { width: 7.5mm; }
   font-size: calc(9pt * var(--k)); font-weight: 800; line-height: 1; padding: calc(.5mm * var(--k)) calc(.7mm * var(--k)); vertical-align: middle;
 }
 .cs-scope .atxt { font-weight: 800; font-size: calc(11.5pt * var(--k)); letter-spacing: .2pt; }
+/* v2.1.7 — VIDEO 배지 묶음(앵커 그림 + 형식·송출 배지) · AUDIO 글자+MIC 묶음: 좁으면 다음 줄로 내려가 잘리지 않는다.
+   B4 한 장 28줄을 지키기 위해 VIDEO 는 최대 2줄(앵커 5.6mm + 배지 2줄)로 높이를 제한한다. */
+.cs-scope .vwrap { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: calc(.12mm * var(--k)) calc(.3mm * var(--k)); max-width: 100%; max-height: calc(8.4mm * var(--k)); overflow: hidden; line-height: 1; vertical-align: middle; }
+.cs-scope .vwrap .panchor, .cs-scope .vwrap .aicon { width: calc(5.6mm * var(--k)); height: calc(5.6mm * var(--k)); margin-right: 0; }
+.cs-scope .vtag {
+  display: inline-block; border: .5pt solid #111; border-radius: calc(.7mm * var(--k));
+  padding: calc(.05mm * var(--k)) calc(.45mm * var(--k));
+  font-family: "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+  font-size: calc(6.4pt * var(--k)); font-weight: 800; line-height: 1.05; letter-spacing: -.25pt;
+  white-space: nowrap; vertical-align: middle; color: #111; background: #fff;
+}
+.cs-scope .vtag.vcr { background: #fff; }
+.cs-scope .vtag.fmt { background: #111; color: #fff; }
+.cs-scope .vtag.src { background: #eef2f7; }
+.cs-scope .audwrap { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: calc(.15mm * var(--k)) calc(.5mm * var(--k)); max-width: 100%; line-height: 1.05; vertical-align: middle; }
+.cs-scope .audwrap .pmic { margin: 0; }
+.cs-scope .audwrap .syms { margin-right: 0; }
 
 /* ── 인쇄 ── */
 @media print {

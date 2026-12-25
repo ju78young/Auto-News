@@ -1,12 +1,12 @@
 /* UBC 통합 보도정보시스템 v2.0 — 큐시트 인쇄(PDF) 헤더 로고·표준 아이콘·FLOAT/BREAK
    기본 용지 B4(257×364mm). body.paper-a4 이면 --k(.817)로 함께 줄어든다.
    v2.1.6 — 규칙은 모두 .cs-scope 안에서만 적용된다(print.html 의 body.cs-scope · 앱의 B4 편집 #b4-pages.cs-scope 공용). */
-.cs-scope .cs-brand { display: flex; align-items: center; gap: calc(1.8mm * var(--k)); margin-bottom: calc(1.5mm * var(--k)); }
-.cs-scope .cs-brand img { width: calc(7.8mm * var(--k)); height: calc(7.8mm * var(--k)); border-radius: 1.5mm; display: block; }
-.cs-scope .cs-brand .cs-ubc { font-size: calc(10.2pt * var(--k)); font-weight: 800; letter-spacing: -.2pt; }
-.cs-scope .cs-brand .cs-sys { font-size: calc(8pt * var(--k)); font-weight: 600; color: #666; }
-.cs-scope .cs-bt { font-size: calc(8.2pt * var(--k)); color: #555; margin-top: calc(.6mm * var(--k)); text-align: right; }
-.cs-scope .cs-title { margin-top: calc(.2mm * var(--k)); }
+.cs-scope .cs-brand { display: flex; align-items: center; gap: calc(1.8mm * var(--k)); margin-bottom: 0; white-space: nowrap; }
+.cs-scope .cs-brand img { width: calc(7.8mm * var(--k)); height: calc(7.8mm * var(--k)); border-radius: 1.5mm; display: block; flex: none; }
+.cs-scope .cs-brand .cs-ubc { font-size: calc(10.2pt * var(--k)); font-weight: 800; letter-spacing: -.2pt; white-space: nowrap; }
+.cs-scope .cs-brand .cs-sys { font-size: calc(8pt * var(--k)); font-weight: 600; color: #666; white-space: nowrap; }
+.cs-scope .cs-bt { font-size: calc(8.2pt * var(--k)); color: #555; margin-top: calc(.6mm * var(--k)); text-align: center; }
+.cs-scope .cs-title { margin-top: 0; }
 
 /* 제목 칸 배지(TITLE·HEAD·LTE/5G·CG·VCR…) — 흑백 인쇄에서도 또렷하게 구분되도록
    배지마다 얇은 테두리·안쪽 여백·margin-right 를 주고, 배지 그룹과 기사 제목 사이에도 넉넉한 간격을 둔다. */
@@ -32,21 +32,26 @@
 .cs-scope b.brk-b { background: #334155 !important; color: #fff !important; padding: 0 calc(.9mm * var(--k)); border-radius: .8mm; }
 /* 남앵커·여앵커·투샷 캐릭터 이미지 (VIDEO 칸 · 아이콘 배지) */
 .cs-scope img.panchor { width: calc(7.6mm * var(--k)); height: calc(7.6mm * var(--k)); object-fit: contain; display: inline-block; vertical-align: middle; margin-right: calc(.9mm * var(--k)); }
-/* v2.0.2 — AUDIO 칸 MIC ON(유지)/MIC OFF 표기 */
+/* v2.0.2 — AUDIO 칸 MIC ON(유지)/MIC OFF 표기.
+   v2.1.7 — 글자와 한 flex-wrap 묶음(.audwrap) 안에서 폭이 모자라면 MIC 가 아래 줄로 내려간다(오른쪽 잘림 0). */
 .cs-scope .cs-table td.aud .pmic {
-  display: block; width: fit-content; margin: calc(.35mm * var(--k)) 0 0 0; padding: 0 calc(.7mm * var(--k));
+  display: inline-block; width: auto; margin: 0; padding: 0 calc(.7mm * var(--k));
   border-radius: calc(.8mm * var(--k)); font-size: calc(5.9pt * var(--k)); font-weight: 800;
   letter-spacing: -.1pt; vertical-align: middle; border: .5pt solid #111; line-height: 1.25; white-space: nowrap;
 }
 .cs-scope .cs-table td.aud .pmic.on { background: #111; color: #fff; }
 .cs-scope .cs-table td.aud .pmic.off { background: #fff; color: #777; border-color: #999; }
+/* v2.1.7 — VIDEO 칸 형식·송출 배지(단신·리포트·스트레이트·앵커리드 / 중계차·LTE·VCR·전화·대담) */
+.cs-scope .vwrap .pbadges { margin-right: 0; gap: calc(.2mm * var(--k)); }
+.cs-scope .vwrap .pb { font-size: calc(6.4pt * var(--k)); padding: calc(.05mm * var(--k)) calc(.45mm * var(--k)); margin-right: calc(.2mm * var(--k)); }
+.cs-scope .vwrap .pbi { width: calc(4.8mm * var(--k)); height: calc(4.8mm * var(--k)); margin-right: calc(.2mm * var(--k)); }
 /* v2.1.6 — 칸별 이모티콘 · 방송 기호 (인쇄에도 작게 찍힌다) */
 .cs-scope .syms { display: inline-flex; align-items: center; gap: calc(.5mm * var(--k)); margin-right: calc(.9mm * var(--k)); vertical-align: middle; white-space: nowrap; }
 .cs-scope .syms .sym { font-size: calc(9.6pt * var(--k)); line-height: 1; }
 .cs-scope td.note .syms { margin-right: calc(.8mm * var(--k)); }
 .cs-scope .cs-table td.title .syms .sym { font-size: calc(9.6pt * var(--k)); }
 @media print {
-  .cs-scope .cs-table td.aud .pmic.on { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .cs-scope .cs-table td.aud .pmic.on, .cs-scope .vtag.fmt, .cs-scope .vtag.src,
   .cs-scope .cs-brand, .cs-scope .cs-bt, .cs-scope .cs-table td.title .pb, .cs-scope .cs-table td.title .pbi, .cs-scope b.brk-b,
   .cs-scope .syms .sym { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }

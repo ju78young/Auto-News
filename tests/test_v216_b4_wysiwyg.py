@@ -81,7 +81,7 @@ class StaticV216Test(unittest.TestCase):
         for needle in ('id="cue-mode-toggle"', 'data-cue-mode="basic"', 'data-cue-mode="b4"',
                        '기본 편집', 'B4 인쇄지 편집',
                        'id="b4-docker"', 'id="b4-pages"', 'id="b4-pool-toggle"', 'id="b4-drop-line"',
-                       'id="b4-sym-pop"', 'id="b4-row-modal"', 'id="b4-row-save"',
+                       'id="b4-side"', 'id="b4-side-body"', 'id="b4-side-toggle"', 'id="b4-row-modal"', 'id="b4-row-save"',
                        'id="cue-go-prompter"', 'id="cue-go-viewer"',
                        'print.css?v=2.1.6', 'print_v2.css?v=2.1.6', 'print.js?v=2.1.6'):
             self.assertIn(needle, idx, needle)
@@ -96,13 +96,17 @@ class StaticV216Test(unittest.TestCase):
     def test_02_app_js_b4_editor_and_prompter_nav(self):
         js = read("app.js")
         for needle in ("CUE_MODE_KEY", "'nd.cue.mode'", "function applyCueMode", "function renderB4Sheet",
-                       "function openB4Pop", "toggleB4Symbol", "saveB4RowModal", "function openB4RowModal",
-                       "function applyPoolCollapsed", "function fitB4Sheet", "function prompterUrl",
+                       "function openB4Panel", "function renderB4Panel", "function applySideCollapsed", "toggleB4Symbol",
+                       "saveB4RowModal", "function openB4RowModal", "function applyPoolCollapsed", "function fitB4Sheet", "function prompterUrl",
                        "autostart: '1'", "window.NDCueSheet", "cue-go-prompter", "role-anchor",
-                       "cuePoolCollapsed", "CUE_PV_KEY", "--cue-pv-fs"):
+                       "cuePoolCollapsed", "CUE_PV_KEY", "--cue-pv-fs", "b4s-anchor", "data-b4s-anchor", "data-b4s-status", "data-b4s-fmt"):
             self.assertIn(needle, js, needle)
-        # B4 모드에서만 보이는 편집 손잡이/팝오버/모달 — 인쇄에 숨길 .no-print
-        self.assertIn('b4-symbtn no-print', read("print.js"))
+        # B4 편집 — 왼쪽 편집 열의 상태 배지·오른쪽 패널은 .no-print (인쇄에는 안 나온다) / 제 목 칸엔 select·＋ 버튼 없음
+        pjs = read("print.js")
+        self.assertIn('class="gut no-print b4-gut"', pjs)
+        self.assertIn('data-b4-act="status-cycle"', pjs)
+        self.assertNotIn('b4-symbtn', pjs)
+        self.assertNotIn('class="b4-status"', pjs)
 
     def test_03_shared_print_template_symbols_and_scope(self):
         pj = read("print.js")
@@ -131,9 +135,19 @@ class StaticV216Test(unittest.TestCase):
         for needle in (".cueseg", "#view-cuesheet .cuesummary", "grid-template-columns: repeat(9, minmax(0, 1fr))",
                        "#view-cuesheet .cuehead strong { font-size: 32px", "body.role-anchor",
                        "cue-main-btn.go-prompter", "cue-main-btn.go-viewer",
-                       "#b4-docker { display: grid", "minmax(240px, 24%)", "#b4-docker.pool-collapsed",
-                       ".b4-sym-pop", ".b4-row-card", "body.cue-b4-mode", "--cue-pv-fs"):
+                       "#b4-docker { --b4-pool:", "minmax(220px, 21%)", "#b4-docker.pool-collapsed", "#b4-docker.side-collapsed",
+                       ".b4-side {", ".b4s-anchor", ".b4s-sym", ".b4s-chip", ".b4-row-card", "body.cue-b4-mode", "--cue-pv-fs"):
             self.assertIn(needle, css, needle)
+        # v2.1.7 — 머리말 가운데 정렬·고딕 프로그램명, VIDEO·AUDIO 배지 flex-wrap
+        pcss = read("print.css")
+        self.assertIn("grid-template-columns: calc(68mm * var(--k)) minmax(0, 1fr) calc(68mm * var(--k))", pcss)
+        self.assertIn('"Malgun Gothic", "Pretendard", "Noto Sans KR"', pcss)
+        self.assertIn("text-align: center", pcss)
+        v2css = read("print_v2.css")
+        self.assertIn(".cs-scope .vwrap", v2css)
+        self.assertIn(".cs-scope .vtag.fmt", v2css)
+        self.assertIn(".cs-scope .audwrap", pcss)
+        self.assertIn(".cs-scope .vtag.fmt", pcss)
         # 인쇄 미디어에서 편집 도구·KPI·기사 풀 숨김
         m = re.search(r"@media print \{.*?body\.cue-b4-mode \.no-print", css, re.S)
         self.assertIsNotNone(m, "앱 @media print 규칙이 없습니다")
@@ -323,9 +337,57 @@ class V216BrowserTest(unittest.TestCase):
                 self.assertEqual(b4["sw"], b4["iw"], "B4 모드 가로 넘침")
                 # 시트는 종이 비율(B4 257×364mm ≈ 0.706) — zoom 반영
                 self.assertAlmostEqual(b4["page"]["w"] / b4["page"]["h"], 257 / 364, delta=0.02)
+
+                # ── 2b) 레이아웃 회귀(v2.1.7) — 머리말 가운데 정렬 · 고딕 프로그램명 · 제목 가시 폭 · VIDEO/AUDIO 잘림 0 ──
+                lay = page.evaluate("""() => {
+                  const pg = document.querySelector('#b4-pages .page'); const pr = pg.getBoundingClientRect();
+                  const t = document.querySelector('#b4-pages .cs-title'); const tr = t.getBoundingClientRect();
+                  const h = document.querySelector('#b4-pages .cs-headline'); const hr = h.getBoundingClientRect();
+                  const st = document.querySelector('#b4-pages .cs-staff').getBoundingClientRect();
+                  const rows = [...document.querySelectorAll('#b4-pages tr.b4-row')].map(row => {
+                    const td = row.querySelector('td.title'); const tdr = td.getBoundingClientRect();
+                    const sp = td.querySelector('.b4-titletext'); const spr = sp.getBoundingClientRect();
+                    const cs = getComputedStyle(td);
+                    const cl = tdr.left + parseFloat(cs.paddingLeft), cr = tdr.right - parseFloat(cs.paddingRight);
+                    const over = spr.width > (cr - cl) + 1;
+                    const visW = over ? Math.max(0, cr - spr.left) : spr.width;
+                    const aud = row.querySelector('td.aud'); const vid = row.querySelector('td.vid');
+                    const ar = aud.getBoundingClientRect(); const vr = vid.getBoundingClientRect();
+                    const acr = ar.right - parseFloat(getComputedStyle(aud).paddingRight);
+                    const vcr = vr.right - parseFloat(getComputedStyle(vid).paddingRight);
+                    return { cellW: tdr.width, visRatio: visW / tdr.width, fits: !over,
+                      aOver: [...aud.querySelectorAll('*')].some(e => e.getBoundingClientRect().right > acr + 1),
+                      vOver: [...vid.querySelectorAll('*')].some(e => e.getBoundingClientRect().right > vcr + 1),
+                      aScroll: aud.scrollWidth > aud.clientWidth + 1, vScroll: vid.scrollWidth > vid.clientWidth + 1,
+                      selects: td.querySelectorAll('select').length, btns: td.querySelectorAll('button').length,
+                      microm: aud.querySelectorAll('.pmic').length, vidTags: vid.querySelectorAll('.vtag').length };
+                  });
+                  return { pageCx: pr.x + pr.width / 2, titleCx: tr.x + tr.width / 2, headCx: hr.x + hr.width / 2,
+                    staffCx: st.x + st.width / 2, pageW: pr.width, titleFont: getComputedStyle(t).fontFamily,
+                    titleAlign: getComputedStyle(t).textAlign, rows };
+                }""")
+                self.assertLess(abs(lay["titleCx"] - lay["pageCx"]), lay["pageW"] * 0.03, "프로그램명이 종이 가운데")
+                self.assertLess(abs(lay["headCx"] - lay["pageCx"]), lay["pageW"] * 0.03, "큐시트 제목이 가운데 정렬")
+                self.assertLess(abs(lay["staffCx"] - lay["pageCx"]), lay["pageW"] * 0.04, "MC·TD·PD 가운데 정렬")
+                self.assertEqual(lay["titleAlign"], "center")
+                self.assertIn("Malgun Gothic", lay["titleFont"])
+                self.assertNotIn("Serif", lay["titleFont"])
+                self.assertGreaterEqual(len(lay["rows"]), 8)
+                for r in lay["rows"]:
+                    # 짧은 제목은 통째로 보이고(fits), 긴 제목은 잘려도 셀 너비의 65% 이상이 보여야 한다
+                    if not r["fits"]:
+                        self.assertGreaterEqual(r["visRatio"], 0.65, f"제목 가시 폭이 너무 좁음: {r['visRatio']:.2f}")
+                    self.assertFalse(r["aOver"], "AUDIO 칸 오른쪽 잘림")
+                    self.assertFalse(r["vOver"], "VIDEO 칸 오른쪽 잘림")
+                    self.assertFalse(r["aScroll"], "AUDIO 칸 넘침")
+                    self.assertFalse(r["vScroll"], "VIDEO 칸 넘침")
+                    self.assertEqual(r["selects"], 0, "제 목 칸에 select 금지")
+                    self.assertEqual(r["btns"], 0, "제 목 칸에 ＋ 버튼 금지")
+                    self.assertGreaterEqual(r["microm"], 1, "AUDIO 칸 MIC 배지")
                 # 인쇄지 머리말(모닝와이드·결재란·방송일)부터 표 첫 줄들이 한눈에 들어오게 캡처
                 page.wait_for_timeout(2800)   # 모드 전환 토스트가 사라진 뒤
                 page.screenshot(path=os.path.join(SHOTS, "an_b4_cuesheet_1920.png"))
+                page.screenshot(path=os.path.join(SHOTS, "an_b4_fix_header_1920.png"))
 
                 # 큰 화면 1440 · 2560 에서도 가로 넘침 없이 시트가 들어온다
                 for w, h in ((1440, 900), (2560, 1440)):
@@ -337,7 +399,7 @@ class V216BrowserTest(unittest.TestCase):
                       zoom: Number(getComputedStyle(document.querySelector('#b4-pages .page')).zoom)})""")
                     self.assertLessEqual(mm["sw"], mm["iw"] + 1, f"{w}: B4 모드 가로 넘침")
                     self.assertLessEqual(mm["pageW"], mm["mainW"], f"{w}: 시트가 영역 밖으로 넘침")
-                    self.assertGreater(mm["zoom"], 0.9)
+                    self.assertGreater(mm["zoom"], 0.7, f"{w}: 시트 축소 과다")
                 page.set_viewport_size({"width": 1920, "height": 1080})
                 page.wait_for_timeout(450)
 
@@ -350,52 +412,92 @@ class V216BrowserTest(unittest.TestCase):
                 self.assertEqual(page.evaluate("() => localStorage.getItem('nd.cue.mode')"), "b4")
                 self.assertIn("on", page.get_attribute('#cue-mode-toggle button[data-cue-mode="b4"]', "class"))
 
-                # ── 3) 셀 클릭 → 이모티콘/방송 기호 팝오버 + 인라인 편집 + 속보 배지 ──
-                # (a) 제목 칸의 🎨 버튼 → CG·그래픽 팔레트
+                # ── 3) 행·칸 클릭 → 우측 '선택 항목 편집' 패널(아나운서·상태·형식·방송 아이콘) + 인라인 편집 ──
+                # (a) 02번 행 VIDEO 칸 클릭 → 패널에 그 항목이 잡히고 아나운서 4버튼이 먼저 보인다
                 row1 = page.locator("#b4-pages tr.b4-row").nth(1)
-                row1.locator('.b4-symbtn[data-group="cg"]').click()
+                row1.locator("td.vid").click()
                 page.wait_for_timeout(350)
-                self.assertTrue(page.locator("#b4-sym-pop").is_visible())
-                cg_items = page.locator("#b4-sym-pop .bsp-item").all_inner_texts()
-                self.assertEqual(len(cg_items), 6)
-                self.assertTrue(any("CG" in t for t in cg_items) and any("도표" in t for t in cg_items))
-                page.locator('#b4-sym-pop [data-bsp-sym="cg"]').click()
-                page.wait_for_timeout(700)
-                self.assertGreaterEqual(page.locator("#b4-pages tr.b4-row").nth(1).locator('.syms-cg .sym').count(), 1)
-                # 다시 누르면 해제(토글)
-                page.locator('#b4-sym-pop [data-bsp-sym="cg"]').click()
-                page.wait_for_timeout(700)
-                self.assertEqual(page.locator("#b4-pages tr.b4-row").nth(1).locator('.syms-cg .sym').count(), 0)
-                page.locator('#b4-sym-pop [data-bsp-sym="chart"]').click()
-                page.wait_for_timeout(700)
-                page.locator('#b4-sym-pop .bsp-btn[data-bsp="close"]').click()
-                page.wait_for_timeout(200)
-                self.assertFalse(page.locator("#b4-sym-pop").is_visible())
+                self.assertTrue(page.locator("#b4-side-body .b4s-item").is_visible())
+                self.assertIn("02", page.locator("#b4-side-body .b4s-no").inner_text())
+                self.assertTrue(page.locator("#b4-side .b4s-sec.active").first.is_visible())
+                anchors = [t.strip().split("\n")[-1].strip() for t in page.locator("#b4-side .b4s-anchor").all_inner_texts()]
+                self.assertEqual(anchors, ["남 앵커", "여 앵커", "남녀 2인", "없음"])
+                # 현재 앵커(선택된 버튼 하나)가 파랗게 강조된다
+                on_before = [b.get_attribute("data-b4s-anchor") for b in page.locator("#b4-side .b4s-anchor.on").all()]
+                self.assertEqual(len(on_before), 1)
+                # 1클릭: 여 앵커 → 즉시 반영 + 강조 이동 + VIDEO 칸 아이콘도 바뀐다
+                page.locator('#b4-side .b4s-anchor[data-b4s-anchor="female"]').click()
+                page.wait_for_timeout(800)
+                self.assertTrue(page.locator('#b4-side .b4s-anchor[data-b4s-anchor="female"]').evaluate("e => e.classList.contains('on')"))
+                self.assertEqual(page.locator("#b4-side .b4s-anchor.on").count(), 1)
+                self.assertEqual(page.locator("#b4-pages tr.b4-row").nth(1).locator("td.vid img.panchor").get_attribute("src").split("/")[-1], "anchor_f.png")
+                # 제 목 칸에는 편집용 select·＋ 버튼·배지 없이 기사 제목(+ 속보 배지)만
+                title_cell = page.locator("#b4-pages tr.b4-row").nth(1).locator("td.title")
+                self.assertEqual(title_cell.locator("select, button, .b4-symbtn, .pbadges, .syms").count(), 0)
 
-                # (b) VIDEO 칸 클릭 → 형식·송출 팔레트 → 🚨 속보(기존 breaking 필드 연동)
-                row2 = page.locator("#b4-pages tr.b4-row").nth(1)   # 아직 속보가 아닌 행
-                row2.locator("td.vid").click()
+                # (b) CG·그래픽·자료 — 제 목 칸을 누르면 이 그룹이 강조된다
+                title_cell.click()
                 page.wait_for_timeout(350)
-                self.assertTrue(page.locator("#b4-sym-pop").is_visible())
-                vid_items = page.locator("#b4-sym-pop .bsp-item").all_inner_texts()
-                self.assertEqual(len(vid_items), 7)
-                self.assertTrue(any("속보" in t for t in vid_items) and any("VCR" in t for t in vid_items))
-                page.locator('#b4-sym-pop [data-bsp-sym="breaking"]').click()
+                self.assertTrue(page.locator('#b4-side .b4s-sec[data-b4s-group="cg"]').evaluate("e => e.classList.contains('active')"))
+                self.assertEqual(len(page.locator('#b4-side .b4s-sec[data-b4s-group="cg"] .b4s-sym').all()), 6)
+                page.locator('#b4-side .b4s-sym[data-b4s-sym="cg"]').click()
+                page.wait_for_timeout(700)
+                self.assertGreaterEqual(page.locator("#b4-pages tr.b4-row").nth(1).locator("td.vid .vtag").filter(has_text="CG").count(), 1)
+                # 다시 누르면 해제
+                page.locator('#b4-side .b4s-sym[data-b4s-sym="cg"]').click()
+                page.wait_for_timeout(700)
+                self.assertEqual(page.locator("#b4-pages tr.b4-row").nth(1).locator("td.vid .vtag").filter(has_text="CG").count(), 0)
+                page.locator('#b4-side .b4s-sym[data-b4s-sym="chart"]').click()
+                page.wait_for_timeout(700)
+                self.assertEqual(page.locator("#b4-pages tr.b4-row").nth(1).locator("td.vid .vtag").filter(has_text="도표").count(), 1)
+                page.locator('#b4-side .b4s-clr[data-group="cg"]').click()
+                page.wait_for_timeout(700)
+                self.assertEqual(page.locator("#b4-pages tr.b4-row").nth(1).locator("td.vid .vtag").filter(has_text="도표").count(), 0)
+
+                # (c) 형식 배지 — 패널에서 단신 클릭 → VIDEO 칸에 배지로 바로 찍힘
+                page.locator('#b4-side .b4s-chip[data-b4s-fmt="단신"]').click()
+                page.wait_for_timeout(800)
+                self.assertEqual(page.locator("#b4-pages tr.b4-row").nth(1).locator("td.vid .vtag.fmt").inner_text().strip(), "단신")
+
+                # (d) VIDEO 현장 연결·소스 — 중계차 / LTE / VCR / 전화 / 대담
+                page.locator("#b4-pages tr.b4-row").nth(1).locator("td.vid").click()
+                page.wait_for_timeout(350)
+                self.assertEqual(len(page.locator('#b4-side .b4s-sec[data-b4s-group="video"] .b4s-sym').all()), 5)
+                v_labels = [t.strip() for t in page.locator('#b4-side .b4s-sec[data-b4s-group="video"] .b4s-sym').all_inner_texts()]
+                for lbl in ("중계차", "LTE", "VCR", "전화", "대담"):
+                    self.assertTrue(any(lbl in t for t in v_labels), lbl)
+                page.locator('#b4-side .b4s-sym[data-b4s-sym="ob"]').click()
+                page.wait_for_timeout(700)
+                page.locator('#b4-side .b4s-sym[data-b4s-sym="lte"]').click()
+                page.wait_for_timeout(700)
+                src_tags = [t.strip() for t in page.locator("#b4-pages tr.b4-row").nth(1).locator("td.vid .vtag.src").all_inner_texts()]
+                self.assertEqual(src_tags, ["중계차", "LTE"])
+
+                # (e) 속보 토글 — 패널 상태 줄의 🚨 속보 → 제목 앞 배지 + 속보 배너
+                page.locator('#b4-side .b4s-chip[data-b4s-toggle="breaking"]').click()
                 page.wait_for_timeout(800)
                 self.assertGreaterEqual(page.locator("#b4-pages tr.b4-row").nth(1).locator(".brk-live").count(), 1)
                 self.assertTrue(page.locator("#cue-breaking-banner").is_visible(), "속보 배너도 함께 반응")
-                # AUDIO 칸 클릭 → 오디오·진행 팔레트(7개) 열어 둔 채 스크린샷
+                # AUDIO 칸 클릭 → 오디오·진행 그룹 강조 · MIC 1클릭 토글
                 page.locator("#b4-pages tr.b4-row").nth(1).locator("td.aud").click()
                 page.wait_for_timeout(400)
-                aud_items = page.locator("#b4-sym-pop .bsp-item").all_inner_texts()
-                self.assertEqual(len(aud_items), 7)
-                self.assertTrue(any("마이크" in t for t in aud_items) and any("브레이크" in t for t in aud_items))
-                # 시트를 살짝 올려 팝오버·속보 배지가 한 화면에 잘 보이게(토스트가 사라진 뒤)
-                page.evaluate("() => { const p = document.querySelector('#b4-pages'); p.scrollTop = 120; }")
+                self.assertTrue(page.locator('#b4-side .b4s-sec[data-b4s-group="audio"]').evaluate("e => e.classList.contains('active')"))
+                self.assertEqual(len(page.locator('#b4-side .b4s-sec[data-b4s-group="audio"] .b4s-sym').all()), 7)
+                mic_before = page.locator("#b4-pages tr.b4-row").nth(1).locator("td.aud .pmic").inner_text().strip()
+                page.locator('#b4-side .b4s-sym[data-b4s-sym="mic"]').click()
+                page.wait_for_timeout(800)
+                mic_after = page.locator("#b4-pages tr.b4-row").nth(1).locator("td.aud .pmic").inner_text().strip()
+                self.assertNotEqual(mic_before, mic_after)
+                # 다크 테마(사용자 실제 환경) — 행 선택 + 우측 패널 캡처
+                page.evaluate("() => { document.documentElement.setAttribute('data-theme','dark'); document.body.setAttribute('data-theme','dark'); }")
                 page.wait_for_timeout(2700)
+                page.screenshot(path=os.path.join(SHOTS, "an_b4_fix_dark_1920.png"))
+                page.evaluate("() => { document.documentElement.setAttribute('data-theme','light'); document.body.setAttribute('data-theme','light'); }")
+                page.wait_for_timeout(300)
+                # 시트를 살짝 올려 패널·속보 배지가 한 화면에 잘 보이게(토스트가 사라진 뒤)
+                page.evaluate("() => { const p = document.querySelector('#b4-pages'); p.scrollTop = 120; }")
+                page.wait_for_timeout(400)
                 page.screenshot(path=os.path.join(SHOTS, "an_b4_cuesheet_inline_edit.png"))
-                page.locator('#b4-sym-pop .bsp-btn[data-bsp="close"]').click()
-                page.wait_for_timeout(200)
 
                 # (c) 인라인 편집 — 소요 시간(분:초)·비고
                 dur_cell = page.locator("#b4-pages tr.b4-row").nth(0).locator('[data-b4-edit="dur"]')
@@ -420,7 +522,10 @@ class V216BrowserTest(unittest.TestCase):
                 self.assertEqual(it0["duration_sec"], 33)
                 self.assertIn("현장 연결 확인", it0["note"])
                 it1 = body["cuesheet"]["items"][1]
-                self.assertIn("chart", it1.get("symbols", []))
+                self.assertEqual(it1["read"], "female")
+                self.assertEqual(it1["fmt"], "단신")
+                for sym in ("ob", "lte"):
+                    self.assertIn(sym, it1.get("symbols", []))
                 it2 = body["cuesheet"]["items"][1]
                 self.assertTrue(it2["breaking"])
 
@@ -479,16 +584,33 @@ class V216BrowserTest(unittest.TestCase):
                 pr = page.evaluate("""() => {
                   const vis = s => { const e = document.querySelector(s); return !!(e && e.offsetParent !== null) || !!(e && e.getClientRects().length); };
                   const pageEl = document.querySelector('#b4-pages .page');
+                  const pr = pageEl.getBoundingClientRect();
+                  const t = document.querySelector('#b4-pages .cs-title').getBoundingClientRect();
+                  const auds = [...document.querySelectorAll('#b4-pages tr.b4-row td.aud')];
+                  const vids = [...document.querySelectorAll('#b4-pages tr.b4-row td.vid')];
+                  const clipped = tds => tds.filter(td => {
+                    const r = td.getBoundingClientRect(); const cs = getComputedStyle(td);
+                    const cr = r.right - parseFloat(cs.paddingRight);
+                    return td.scrollWidth > td.clientWidth + 1 || [...td.querySelectorAll('*')].some(e => e.getBoundingClientRect().right > cr + 1);
+                  }).length;
                   return { pool: vis('#b4-docker .picker'), bar: vis('.toolbar'), kpi: vis('#cue-summary'),
-                    bt: vis('#bt-bar'), gut: vis('#b4-pages td.gut'), symbtn: vis('#b4-pages .b4-symbtn'),
-                    editbtn: vis('#b4-pages .b4-edit-btn'), select: vis('#b4-pages .b4-status'),
-                    pageW: Math.round(pageEl.getBoundingClientRect().width),
-                    pageH: Math.round(pageEl.getBoundingClientRect().height),
+                    bt: vis('#bt-bar'), gut: vis('#b4-pages td.gut'), chip: vis('#b4-pages .b4-stchip'),
+                    editbtn: vis('#b4-pages .b4-edit-btn'), side: vis('#b4-side'), sideBody: vis('#b4-side-body'),
+                    selects: document.querySelectorAll('#b4-pages select').length,
+                    symbtn: document.querySelectorAll('#b4-pages .b4-symbtn').length,
+                    pageW: Math.round(pr.width), pageH: Math.round(pr.height),
+                    titleCx: Math.round(t.x + t.width / 2), pageCx: Math.round(pr.x + pr.width / 2),
+                    audClip: clipped(auds), vidClip: clipped(vids),
                     cols: [...document.querySelectorAll('#b4-pages .page table.cs-table thead th')].filter(t => t.getClientRects().length).length };
                 }""")
-                for k in ("pool", "bar", "kpi", "bt", "gut", "symbtn", "editbtn", "select"):
+                for k in ("pool", "bar", "kpi", "bt", "gut", "chip", "editbtn", "side", "sideBody"):
                     self.assertFalse(pr[k], f"인쇄에서 {k} 가 보이면 안 된다")
+                self.assertEqual(pr["selects"], 0, "인쇄에는 편집용 select 0")
+                self.assertEqual(pr["symbtn"], 0, "인쇄에는 ＋ 버튼 0")
                 self.assertEqual(pr["cols"], 10, "인쇄 표는 NO~S 10칸")
+                self.assertEqual(pr["audClip"], 0, "인쇄 AUDIO 칸 잘림")
+                self.assertEqual(pr["vidClip"], 0, "인쇄 VIDEO 칸 잘림")
+                self.assertLessEqual(abs(pr["titleCx"] - pr["pageCx"]), 4, "인쇄지 프로그램명 가운데 정렬")
                 pdf_path = os.path.join(self.data, "b4_print.pdf")
                 page.pdf(path=pdf_path, width="257mm", height="364mm", print_background=True)
                 try:
@@ -498,10 +620,15 @@ class V216BrowserTest(unittest.TestCase):
                     txt = doc[0].get_text()
                     self.assertIn("모닝와이드", txt)
                     self.assertIn("NO", txt)
+                    self.assertIn("중계차", txt)
+                    self.assertIn("LTE", txt)
+                    self.assertIn("단신", txt)
+                    self.assertNotIn("선택 항목 편집", txt)
                     self.assertNotIn("여기에 놓기", txt)
                     self.assertNotIn("빈 줄 — 클릭", txt)
                     pix = doc[0].get_pixmap(dpi=112)
                     pix.save(os.path.join(SHOTS, "an_b4_cuesheet_print.png"))
+                    pix.save(os.path.join(SHOTS, "an_b4_fix_print.png"))
                     doc.close()
                 except ImportError:
                     page.screenshot(path=os.path.join(SHOTS, "an_b4_cuesheet_print.png"), full_page=True)

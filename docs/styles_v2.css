@@ -2382,8 +2382,13 @@ html[data-theme="dark"] #view-cuesheet .cuesummary .sum.diff.under strong { colo
 .b4-pool-toggle:hover { border-color: #93c5fd; background: #eff6ff; color: #1d4ed8; }
 #view-cuesheet.b4-mode .b4-pool-toggle { display: inline-flex; }
 
-#b4-docker { display: grid; grid-template-columns: minmax(240px, 24%) minmax(0, 1fr); gap: 12px; align-items: start; }
-#b4-docker.pool-collapsed { grid-template-columns: 54px minmax(0, 1fr); }
+#b4-docker { --b4-pool: minmax(220px, 21%); --b4-side: 264px; display: grid; grid-template-columns: var(--b4-pool) minmax(0, 1fr) var(--b4-side); gap: 12px; align-items: start; }
+#b4-docker.pool-collapsed { --b4-pool: 54px; }
+#b4-docker.side-collapsed { --b4-side: 46px; }
+#b4-docker.side-collapsed .b4-side-body, #b4-docker.side-collapsed .b4-side-title { display: none; }
+#b4-docker.side-collapsed .b4-side { align-items: center; }
+#b4-docker.side-collapsed .b4-side-toggle { margin: 6px auto 0; flex-direction: column; height: auto; padding: 8px 4px; }
+#b4-docker.side-collapsed .b4-side-toggle .st-lbl { writing-mode: vertical-rl; letter-spacing: 2px; }
 #b4-docker.pool-collapsed .b4-pool-slot .picker { overflow: visible; }
 #b4-docker.pool-collapsed .b4-pool-slot .picker > *:not(.picker-head) { display: none !important; }
 #b4-docker.pool-collapsed .b4-pool-slot .picker-head { padding: 8px 6px; border-bottom: 0; background: #fff; border-radius: 14px; display: flex; justify-content: center; }
@@ -2446,6 +2451,7 @@ html[data-theme="dark"] .b4-pages { background: #0b1322; border-color: #22304a; 
 .b4-pages .b4-edit-btn:hover { background: #dbeafe; color: #1d4ed8; }
 
 .b4-pages .cs-table td.title, .b4-pages .cs-table td.note, .b4-pages .cs-table td.wr, .b4-pages .cs-table td.s { text-overflow: clip; }
+.b4-pages .cs-table td.title { text-overflow: ellipsis; }
 .b4-pages .cs-table td.b4-cell { cursor: pointer; position: relative; }
 .b4-pages .cs-table td.b4-cell:hover { background: #eff6ff; }
 .b4-pages .cs-table td.title:hover { background: #f8fbff; }
@@ -2461,36 +2467,97 @@ html[data-theme="dark"] .b4-pages { background: #0b1322; border-color: #22304a; 
 .b4-pages .cs-table tr.b4-blank[data-b4-blank]:hover td { background: #f8fbff; }
 .b4-pages .b4-blank-add { font-family: "Malgun Gothic", "Noto Sans KR", sans-serif; font-weight: 700; font-size: 8.6pt; color: #94a3b8; letter-spacing: -.1pt; }
 
-/* 셀 안 편집 도구 — 화면에만 보이고 인쇄에는 없다(.no-print) */
-.b4-pages .celltools { display: inline-flex; align-items: center; gap: 3px; vertical-align: middle; margin-right: 5px; }
-.b4-pages select.b4-status, .b4-pages select.b4-fmt {
-  font-family: "Malgun Gothic", "Noto Sans KR", sans-serif; font-size: 8pt; font-weight: 800; height: 20px; padding: 0 3px;
-  border-radius: 5px; border: 1px solid #cbd5e1; background: #f8fafc; color: #334155; max-width: 74px; vertical-align: middle;
+/* v2.1.7 — 셀 안 편집 컨트롤(상태·형식 select, ＋ 기호 버튼)은 시트에서 걷어내고 우측 '선택 항목 편집' 패널로 옮겼다.
+   시트는 실제 인쇄지처럼 보이고(제 목 = 제목만), 편집은 행 클릭 → 우측 패널이나 왼쪽 편집 열(상태 배지)에서 한다. */
+.b4-side {
+  position: sticky; top: 8px; align-self: start; display: flex; flex-direction: column;
+  max-height: calc(100vh - 210px); background: #fff; border: 1px solid #cbd5e1; border-radius: 14px; overflow: hidden;
 }
-.b4-pages select.b4-status[data-st="ON AIR"] { background: #fee2e2; border-color: #f87171; color: #b91c1c; }
-.b4-pages select.b4-status[data-st="SKIP"] { color: #94a3b8; }
-.b4-pages select.b4-fmt { max-width: 62px; color: #1e3a8a; background: #eff6ff; border-color: #bfdbfe; }
-.b4-pages select.b4-status:hover, .b4-pages select.b4-fmt:hover { border-color: #2563eb; }
-.b4-pages .b4-symbtn {
-  border: 1px dashed #93c5fd; background: #eff6ff; color: #1d4ed8; border-radius: 6px; width: 20px; height: 20px; padding: 0;
-  font-size: 11pt; font-weight: 900; line-height: 1; cursor: pointer; vertical-align: middle; margin-left: 3px; flex: none;
+.b4-side-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 9px 11px 8px; border-bottom: 1px solid #e2e8f0; background: #f8fafc; }
+.b4-side-title { font-size: 13px; font-weight: 900; color: #0f172a; letter-spacing: -.2px; flex: 1; min-width: 0; }
+.b4-side-toggle { border: 1px solid #cbd5e1; background: #fff; color: #334155; border-radius: 8px; padding: 4px 8px; font-size: 11.5px; font-weight: 800; cursor: pointer; white-space: nowrap; }
+.b4-side-toggle:hover { border-color: #93c5fd; background: #eff6ff; color: #1d4ed8; }
+.b4-side-body { overflow-y: auto; padding: 8px 10px 12px; flex: 1; min-height: 0; }
+.b4-side-hint { color: #64748b; font-size: 12px; line-height: 1.55; padding: 10px 2px; }
+.b4s-item { display: flex; align-items: baseline; gap: 6px; padding: 2px 2px 8px; }
+.b4s-no { flex: none; font-size: 11px; font-weight: 900; color: #fff; background: #1d4ed8; border-radius: 999px; padding: 1px 7px; font-variant-numeric: tabular-nums; }
+.b4s-name { font-size: 12.5px; font-weight: 800; color: #0f172a; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.b4s-sec { border: 1px solid #e2e8f0; border-radius: 10px; padding: 7px 8px 8px; margin-bottom: 8px; background: #fff; }
+.b4s-sec.active { border-color: #2563eb; background: #f4f8ff; box-shadow: inset 0 0 0 1px #bfdbfe; }
+.b4s-sec-h { display: flex; align-items: baseline; gap: 5px; margin: 0 0 6px; flex-wrap: wrap; }
+.b4s-sec-h b { font-size: 12px; font-weight: 900; color: #0f172a; white-space: nowrap; }
+.b4s-sec-h span { font-size: 10.5px; color: #64748b; font-weight: 700; flex: 1 1 70px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.b4s-sec.active .b4s-sec-h b { color: #1d4ed8; }
+.b4s-anchors { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+.b4s-anchor {
+  display: flex; align-items: center; gap: 6px; border: 1.5px solid #dbe3ec; background: #f8fafc; color: #334155; border-radius: 10px;
+  padding: 6px 7px; font-family: "Malgun Gothic", "Noto Sans KR", sans-serif; font-size: 12px; font-weight: 800; cursor: pointer; text-align: left; white-space: nowrap;
 }
-.b4-pages .b4-symbtn:hover { background: #dbeafe; border-style: solid; }
-.b4-pages td.vid .b4-symbtn, .b4-pages td.aud .b4-symbtn { display: inline-block; }
-.b4-pages .b4-inline[contenteditable="true"] { cursor: text; border-radius: 3px; }
+.b4s-anchor img { width: 30px; height: 30px; object-fit: contain; flex: none; }
+.b4s-anchor .b4s-an-emo { width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center; font-size: 17px; flex: none; }
+.b4s-anchor:hover { border-color: #93c5fd; background: #eff6ff; }
+.b4s-anchor.on { border-color: #2563eb; background: #dbeafe; color: #1d4ed8; box-shadow: inset 0 0 0 1px #2563eb; }
+.b4s-vcrrow { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+.b4s-vcr {
+  border: 1px solid #cbd5e1; background: #fff; color: #475569; border-radius: 7px; padding: 3px 8px;
+  font-family: "Malgun Gothic", "Noto Sans KR", sans-serif; font-size: 11px; font-weight: 800; cursor: pointer; white-space: nowrap;
+}
+.b4s-vcr.on { background: #111827; border-color: #111827; color: #fff; }
+.b4s-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.b4s-chip {
+  border: 1px solid #dbe3ec; background: #f8fafc; color: #334155; border-radius: 8px; padding: 4px 8px;
+  font-family: "Malgun Gothic", "Noto Sans KR", sans-serif; font-size: 11.5px; font-weight: 800; cursor: pointer; white-space: nowrap;
+}
+.b4s-chip:hover { border-color: #93c5fd; background: #eff6ff; color: #1d4ed8; }
+.b4s-chip.on { background: #1d4ed8; border-color: #1e3a8a; color: #fff; }
+.b4s-chip.st-onair.on { background: #b91c1c; border-color: #991b1b; }
+.b4s-chip.st-done.on { background: #15803d; border-color: #166534; }
+.b4s-syms { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+.b4s-sym {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 46px; padding: 4px 1px 3px;
+  border: 1.5px solid #e2e8f0; border-radius: 9px; background: #fff; color: #334155; cursor: pointer; font-family: inherit;
+}
+.b4s-sym:hover { border-color: #93c5fd; background: #f0f7ff; }
+.b4s-sym.on { border-color: #2563eb; background: #dbeafe; box-shadow: inset 0 0 0 1px #2563eb; color: #1d4ed8; }
+.b4s-sym .emo { font-size: 17px; line-height: 1; }
+.b4s-sym .lbl { font-size: 10px; font-weight: 800; letter-spacing: -.2px; white-space: nowrap; }
+.b4s-clr { margin-left: auto; border: 0; background: transparent; color: #94a3b8; font-size: 10.5px; font-weight: 800; cursor: pointer; padding: 1px 4px; border-radius: 5px; white-space: nowrap; }
+.b4s-clr:hover { background: #fef2f2; color: #b91c1c; }
+.b4s-foot { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 4px; }
+.b4s-btn { border: 1px solid #cbd5e1; background: #f8fafc; color: #334155; border-radius: 8px; font-size: 11.5px; font-weight: 800; padding: 6px 9px; cursor: pointer; white-space: nowrap; }
+.b4s-btn:hover { border-color: #93c5fd; background: #eff6ff; color: #1d4ed8; }
+html[data-theme="dark"] .b4-side { background: #101a2b; border-color: #22304a; }
+html[data-theme="dark"] .b4-side-head { background: #0c1420; border-color: #22304a; }
+html[data-theme="dark"] .b4-side-title { color: #e2e8f0; }
+html[data-theme="dark"] .b4-side-toggle { background: #16233a; border-color: #334155; color: #cbd5e1; }
+html[data-theme="dark"] .b4-side-hint { color: #94a3b8; }
+html[data-theme="dark"] .b4s-name, html[data-theme="dark"] .b4s-sec-h b { color: #e2e8f0; }
+html[data-theme="dark"] .b4s-sec { background: #131f33; border-color: #26364f; }
+html[data-theme="dark"] .b4s-sec.active { background: #16294a; border-color: #3b82f6; }
+html[data-theme="dark"] .b4s-sec.active .b4s-sec-h b { color: #93c5fd; }
+html[data-theme="dark"] .b4s-anchor, html[data-theme="dark"] .b4s-chip, html[data-theme="dark"] .b4s-vcr, html[data-theme="dark"] .b4s-sym, html[data-theme="dark"] .b4s-btn {
+  background: #16233a; border-color: #334155; color: #cbd5e1;
+}
+html[data-theme="dark"] .b4s-anchor:hover, html[data-theme="dark"] .b4s-chip:hover, html[data-theme="dark"] .b4s-sym:hover, html[data-theme="dark"] .b4s-btn:hover { border-color: #60a5fa; background: #1c2f4d; color: #93c5fd; }
+html[data-theme="dark"] .b4s-anchor.on { background: #1e3a8a; border-color: #60a5fa; color: #dbeafe; }
+html[data-theme="dark"] .b4s-chip.on { background: #2563eb; border-color: #60a5fa; color: #fff; }
+html[data-theme="dark"] .b4s-vcr.on { background: #e2e8f0; border-color: #e2e8f0; color: #0f172a; }
+html[data-theme="dark"] .b4s-sym.on { background: #1e3a8a; border-color: #60a5fa; color: #dbeafe; }
+html[data-theme="dark"] .b4s-sym .lbl { color: #cbd5e1; }
+html[data-theme="dark"] .b4s-sym.on .lbl { color: #dbeafe; }
 .b4-pages .b4-inline[contenteditable="true"]:hover { background: #f0f7ff; box-shadow: inset 0 -1px 0 #93c5fd; }
 .b4-pages .b4-inline[contenteditable="true"]:focus { background: #fff; outline: 2px solid #2563eb; outline-offset: 1px; }
 .b4-pages .b4-titletext { white-space: nowrap; }
 .b4-pages .celltools + .brk-live { color: #b91c1c; }
 .b4-pages .brk-live { color: #b91c1c; }
-.b4-pages .b4-slot-cta { font-family: "Malgun Gothic", "Noto Sans KR", sans-serif; font-size: 9pt; font-weight: 800; color: #2563eb; margin-right: 6px; }
+.b4-pages .b4-slot-cta { display: none; }
 .b4-pages .syms { cursor: pointer; }
 .b4-pages .syms .sym { border-radius: 3px; padding: 0 1px; }
 .b4-pages .syms .sym:hover { background: #dbeafe; }
 .b4-pages td.p.b4-toggle { cursor: pointer; }
 .b4-pages td.p .onoff { display: inline-block; min-width: 14px; height: 16px; line-height: 15px; border: 1px dashed #94a3b8; border-radius: 4px; font-size: 7.5pt; color: #94a3b8; font-weight: 800; }
 .b4-pages tr.b4-row:hover td.p .onoff { border-color: #2563eb; color: #2563eb; }
-.b4-pages .cs-headline.b4-titleedit { border-bottom: 1px dashed #93c5fd; min-height: 1.4em; cursor: text; }
+.b4-pages .cs-headline.b4-titleedit { display: inline-block; min-width: calc(46mm * var(--k)); max-width: 100%; border-bottom: 1px dashed #93c5fd; min-height: 1.3em; cursor: text; }
 .b4-pages .cs-headline.b4-titleedit:empty::before { content: attr(data-placeholder); color: #94a3b8; font-weight: 600; }
 .b4-pages .cs-headline.b4-titleedit:hover { background: #f0f7ff; }
 .b4-pages .cs-headline.b4-titleedit:focus { outline: 2px solid #2563eb; outline-offset: 1px; background: #fff; }
@@ -2503,41 +2570,6 @@ html[data-theme="dark"] .b4-pages { background: #0b1322; border-color: #22304a; 
 .b4-drop-line { position: absolute; left: 10px; right: 10px; z-index: 30; height: 4px; background: #2563eb; border-radius: 3px; box-shadow: 0 0 0 3px rgba(37, 99, 235, .22); display: none; pointer-events: none; }
 .b4-drop-line.show { display: block; }
 .b4-drop-line span { position: absolute; left: 10px; top: -24px; background: #1d4ed8; color: #fff; font-size: 11.5px; font-weight: 900; padding: 2px 9px; border-radius: 999px; white-space: nowrap; }
-
-/* ── 칸별 이모티콘 · 방송 기호 팝오버(셀 바로 아래) ── */
-.b4-sym-pop {
-  position: fixed; z-index: 120; width: 336px; max-width: calc(100vw - 16px); background: #fff; color: #0f172a;
-  border: 1px solid #cbd5e1; border-radius: 14px; box-shadow: 0 14px 40px rgba(15, 23, 42, .28); padding: 10px 12px 10px;
-}
-.b4-sym-pop .bsp-head { display: flex; align-items: baseline; gap: 7px; }
-.b4-sym-pop .bsp-head b { font-size: 14.5px; font-weight: 900; letter-spacing: -.2px; }
-.b4-sym-pop .bsp-sub { font-size: 11.5px; color: #64748b; font-weight: 700; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.b4-sym-pop .bsp-x { border: 0; background: transparent; color: #64748b; font-size: 14px; cursor: pointer; padding: 2px 4px; border-radius: 6px; }
-.b4-sym-pop .bsp-x:hover { background: #f1f5f9; color: #0f172a; }
-.b4-sym-pop .bsp-title { font-size: 12px; font-weight: 700; color: #475569; margin: 2px 0 8px; padding: 3px 7px; background: #f8fafc; border-radius: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.b4-sym-pop .bsp-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
-.b4-sym-pop .bsp-item {
-  display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 7px 3px 6px; border-radius: 10px;
-  border: 1.5px solid #e2e8f0; background: #fff; cursor: pointer; font-family: inherit; min-height: 58px;
-}
-.b4-sym-pop .bsp-item:hover { border-color: #93c5fd; background: #f0f7ff; }
-.b4-sym-pop .bsp-item.on { border-color: #2563eb; background: #dbeafe; box-shadow: inset 0 0 0 1px #2563eb; }
-.b4-sym-pop .bsp-emo { font-size: 21px; line-height: 1; }
-.b4-sym-pop .bsp-lbl { font-size: 11px; font-weight: 800; color: #334155; letter-spacing: -.1px; white-space: nowrap; }
-.b4-sym-pop .bsp-item.on .bsp-lbl { color: #1d4ed8; }
-.b4-sym-pop .bsp-hint { font-size: 10.5px; color: #94a3b8; font-weight: 700; margin: 6px 0 0; }
-.b4-sym-pop .bsp-foot { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; margin-top: 8px; padding-top: 8px; border-top: 1px solid #eef2f7; }
-.b4-sym-pop .bsp-foot .spacer { flex: 1; }
-.b4-sym-pop .bsp-btn { border: 1px solid #cbd5e1; background: #f8fafc; color: #334155; border-radius: 8px; font-size: 11.5px; font-weight: 800; padding: 5px 9px; cursor: pointer; white-space: nowrap; }
-.b4-sym-pop .bsp-btn:hover { border-color: #93c5fd; background: #eff6ff; color: #1d4ed8; }
-.b4-sym-pop .bsp-btn.clear { color: #b91c1c; border-color: #fecaca; background: #fef2f2; }
-.b4-sym-pop .bsp-btn.more { color: #1d4ed8; border-color: #bfdbfe; background: #eff6ff; }
-html[data-theme="dark"] .b4-sym-pop { background: #111d31; color: #e2e8f0; border-color: #334155; }
-html[data-theme="dark"] .b4-sym-pop .bsp-item { background: #16233a; border-color: #334155; }
-html[data-theme="dark"] .b4-sym-pop .bsp-item.on { background: #1e3a8a; border-color: #60a5fa; }
-html[data-theme="dark"] .b4-sym-pop .bsp-lbl { color: #cbd5e1; }
-html[data-theme="dark"] .b4-sym-pop .bsp-title { background: #0c1420; color: #9fb0c6; }
-html[data-theme="dark"] .b4-sym-pop .bsp-btn { background: #16233a; border-color: #334155; color: #cbd5e1; }
 
 /* ── 행 편집 · 기사 상세 모달 ── */
 .b4-row-card { width: min(880px, 96vw); max-height: 92vh; display: flex; flex-direction: column; }
@@ -2594,25 +2626,33 @@ html[data-theme="dark"] .b4rf-pv-b, html[data-theme="dark"] .b4rf-pv-t { color: 
   }
   body.cue-b4-mode #b4-pages .page { zoom: 1 !important; margin: 0 !important; box-shadow: none !important; }
   body.cue-b4-mode #b4-pages .page.b4-edit-page { padding: 0 !important; }
-  .b4-sym-pop, #b4-row-modal { display: none !important; }
+  #b4-side, #b4-row-modal { display: none !important; }
 }
 
-/* v2.1.6 보정 — B4 편집 줄 높이를 인쇄(10.05mm)와 같게 유지, 손잡이 칸은 표 칸(table-cell) 그대로 */
+/* v2.1.6 보정 — B4 편집 줄 높이를 인쇄(10.05mm)와 같게 유지, 왼쪽 편집 열에 상태 배지까지 — 인쇄(@media print)에서는 통째로 빠진다 */
 #b4-pages .cs-table td.gut {
   display: table-cell; vertical-align: middle; text-align: center; white-space: nowrap;
   padding: 0 1px; line-height: 1; background: #f8fafc;
 }
-#b4-pages .b4-handle { display: inline-block; font-size: 8pt; letter-spacing: -2px; line-height: 1; padding: 2px 1px; vertical-align: middle; }
-#b4-pages .b4-edit-btn { display: inline-block; vertical-align: middle; font-size: 8pt; padding: 0 1px; }
+#b4-pages .b4-gut-top { display: flex; align-items: center; justify-content: center; line-height: 1; }
+#b4-pages .b4-handle { display: inline-block; font-size: 7.5pt; letter-spacing: -2px; line-height: 1; padding: 1px 1px; vertical-align: middle; }
+#b4-pages .b4-edit-btn { display: inline-block; vertical-align: middle; font-size: 7.5pt; padding: 0 1px; line-height: 1; }
+#b4-pages .b4-stchip {
+  display: block; width: calc(100% - 2px); margin: 1px auto 0; padding: 0 1px; border: .5pt solid #cbd5e1; border-radius: 4px;
+  font-family: "Malgun Gothic", "Noto Sans KR", sans-serif; font-size: 5.6pt; font-weight: 800; line-height: 1.3; letter-spacing: -.2pt;
+  background: #f1f5f9; color: #475569; cursor: pointer; white-space: nowrap; text-align: center;
+}
+#b4-pages .b4-stchip:hover { border-color: #2563eb; color: #1d4ed8; }
+#b4-pages .b4-stchip.st-ready { background: #dbeafe; color: #1d4ed8; border-color: #93c5fd; }
+#b4-pages .b4-stchip.st-onair { background: #fee2e2; color: #b91c1c; border-color: #f87171; }
+#b4-pages .b4-stchip.st-done { background: #dcfce7; color: #166534; border-color: #86efac; }
+#b4-pages .b4-stchip.st-skip { background: #f1f5f9; color: #94a3b8; }
 #b4-pages .cs-table tbody td { line-height: 1.12; padding-top: 0; padding-bottom: 0; }
-#b4-pages .cs-table td.aud .pmic { display: inline-block; margin: 0 0 0 2px; }
+#b4-pages .cs-table td.aud .audwrap { max-width: 100%; }
 #b4-pages .cs-table td.aud .pmic, #b4-pages .cs-table td.aud .atxt, #b4-pages .cs-table td.aud .vcr, #b4-pages .cs-table td.aud .kan { vertical-align: middle; }
-#b4-pages .cs-table td.aud .b4-symbtn, #b4-pages .cs-table td.vid .b4-symbtn { display: inline-block; vertical-align: middle; }
 #b4-pages .cs-table td .pbadges { vertical-align: middle; }
-#b4-pages .cs-table td.title .syms { vertical-align: middle; }
-#b4-pages .celltools { vertical-align: middle; }
-#b4-pages select.b4-status, #b4-pages select.b4-fmt { height: 18px; font-size: 7.6pt; }
-#b4-pages .b4-symbtn { width: 18px; height: 18px; font-size: 10pt; }
+#b4-pages .cs-table td.title .pbadges { margin-right: 0; }
+#b4-pages .cs-table td .pbadges .pb, #b4-pages .cs-table td .pbadges .pbi { margin-right: calc(.3mm * var(--k)); }
 
 /* v2.1.6 — 행 편집 모달 하단 바 정리 */
 .b4-row-card .picker-foot { flex-wrap: wrap; gap: 6px; padding: 10px 14px; }
@@ -2621,15 +2661,25 @@ html[data-theme="dark"] .b4rf-pv-b, html[data-theme="dark"] .b4rf-pv-t { color: 
 .b4-row-card .picker-foot .btn { padding: 8px 13px; font-size: 13px; }
 .b4-row-card .picker-head-row { padding: 10px 14px 8px; }
 
-/* v2.1.6 보정 — 제목 칸 기호 버튼(＋)은 칸 오른쪽 끝에 고정(긴 제목에 밀려 잘리지 않게) */
-#b4-pages .cs-table td.title { position: relative; padding-right: calc(4.6mm); }
-#b4-pages .cs-table td.title > .b4-symbtn { position: absolute; right: 2px; top: 50%; transform: translateY(-50%); margin: 0; }
-#b4-pages .cs-table td.note { position: relative; padding-right: calc(4.6mm); }
-#b4-pages .cs-table td.note > .b4-symbtn { position: absolute; right: 2px; top: 50%; transform: translateY(-50%); margin: 0; }
+/* v2.1.7 — 시트에서 셀 편집 버튼(＋)·select 를 걷어냈으므로 제 목·비고 칸 여백을 인쇄와 같게 돌려 놓는다 */
+#b4-pages .cs-table td.title { padding: 0 calc(1.4mm * var(--k)); }
+#b4-pages .cs-table td.note { padding: 0 calc(1.2mm * var(--k)); }
 #b4-pages .cs-table td.vid, #b4-pages .cs-table td.aud { position: relative; }
+#b4-pages .cs-table td.title .b4-titletext { display: inline; }
 @media print {
-  #b4-pages .cs-table td.title, #b4-pages .cs-table td.note { padding-right: calc(1.4mm * var(--k)); }
-  #b4-pages .cs-table td.note { padding-right: calc(1.2mm * var(--k)); }
+  body.cue-b4-mode #b4-pages .cs-table td.title { padding: 0 calc(1.4mm * var(--k)); }
+  body.cue-b4-mode #b4-pages .cs-table td.note { padding: 0 calc(1.2mm * var(--k)); }
+  body.cue-b4-mode #b4-side, body.cue-b4-mode #b4-pages .gut, body.cue-b4-mode #b4-pages .b4-stchip { display: none !important; }
+  /* 편집 중 선택·호버 표시는 인쇄에 찍히지 않는다(FLOAT/BREAK 행 색은 유지) */
+  body.cue-b4-mode #b4-pages .cs-table tr.b4-row.sel td, body.cue-b4-mode #b4-pages .cs-table tr.b4-row.sel td.no,
+  body.cue-b4-mode #b4-pages .cs-table tr.tts-now td, body.cue-b4-mode #b4-pages .cs-table tr.drop-target td,
+  body.cue-b4-mode #b4-pages .cs-table tr.b4-row:hover td, body.cue-b4-mode #b4-pages .cs-table td.b4-cell:hover,
+  body.cue-b4-mode #b4-pages .cs-table td.title:hover, body.cue-b4-mode #b4-pages .cs-table td.b4-cell {
+    background-color: transparent !important; box-shadow: none !important;
+  }
+  body.cue-b4-mode #b4-pages .cs-table tr.float td { background: #fff5e8 !important; }
+  body.cue-b4-mode #b4-pages .cs-table tr.break td { background: #eef2f7 !important; }
+  body.cue-b4-mode #b4-pages .cs-table tr.onair td { background: #f3f3f3 !important; }
 }
 
 /* v2.1.6 보정 — B4 편집 모드에서 위쪽 장식(요약·BACK-TIMING)을 조금 더 촘촘히 해 시트가 넓게 보이게 */

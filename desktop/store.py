@@ -2976,7 +2976,9 @@ class Store:
     def _cue_snapshot_item(self, art: dict, base: dict | None = None) -> dict:
         base = base or {}
         fmt = str(base.get("fmt") or "").strip()
-        if fmt not in ("스트레이트", "전화", "중계", "자막", "앵커리드"):
+        # v2.1.7 — 리포트·단신 등 CUE_FORMATS 중 고른 형식은 저장할 때마다 기사 종류로 되돌리지 않고 그대로 둔다
+        # (예: B4 편집 패널에서 리포트 기사를 단신으로 바꾼 뒤 비고를 고쳐 저장하면 다시 리포트로 되돌아가던 문제).
+        if not fmt or fmt not in CUE_FORMATS:
             fmt = FORMAT_BY_TYPE.get(str(art.get("type") or ""), "")
         return {
             "id": base.get("id") or "it_" + secrets.token_hex(4),

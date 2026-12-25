@@ -45,8 +45,12 @@
      field:true 인 기호(🚨 속보 · 🎤 마이크 · ⏸️ 브레이크)는 기존 큐시트 필드(breaking/mic/break)를
      그대로 토글해 기본 편집·프롬프터·뷰어와도 바로 연동된다. */
   const SYMBOLS = {
+    /* v2.1.7 — VIDEO 칸은 '앵커 아이콘 + 형식 배지 + 송출·현장 연결 배지'로 구분한다.
+       anchor·report·live 는 예전 큐시트에 저장된 기호를 그대로 보여 주기 위한 호환 항목이다. */
     anchor: { g: 'video', glyph: '🎙️', label: '앵커' },
     report: { g: 'video', glyph: '📺', label: '리포트' },
+    ob: { g: 'video', glyph: '🚐', label: '중계차' },
+    lte: { g: 'video', glyph: '📶', label: 'LTE' },
     vcr: { g: 'video', glyph: '🎬', label: 'VCR' },
     live: { g: 'video', glyph: '📡', label: '중계' },
     tel: { g: 'video', glyph: '☎️', label: '전화' },
@@ -72,8 +76,8 @@
     attach: { g: 'note', glyph: '📎', label: '첨부' }
   };
   const SYMBOL_GROUPS = [
-    { id: 'video', title: '형식 · 송출', sub: 'VIDEO 칸', keys: ['anchor', 'report', 'vcr', 'live', 'tel', 'breaking', 'talk'] },
-    { id: 'cg', title: 'CG · 그래픽 · 자료', sub: '제목 칸', keys: ['cg', 'cc', 'chart', 'photo', 'map', 'full'] },
+    { id: 'video', title: '형식 · 송출', sub: 'VIDEO 칸 — 현장 연결·소스', keys: ['ob', 'lte', 'vcr', 'tel', 'talk'] },
+    { id: 'cg', title: 'CG · 그래픽 · 자료', sub: 'VIDEO 칸 — 자료 표시', keys: ['cg', 'cc', 'chart', 'photo', 'map', 'full'] },
     { id: 'audio', title: '오디오 · 진행', sub: 'AUDIO 칸', keys: ['sound', 'mic', 'bgm', 'mute', 'brk', 'timewarn', 'check'] },
     { id: 'note', title: '비고 · 상태', sub: '비고 칸', keys: ['pin', 'swap', 'done', 'hot', 'attach'] }
   ];
@@ -145,7 +149,8 @@
     return String(key || '').toUpperCase();
   }
 
-  /* 머리말 — 인쇄: headHtml(s, page, pages) / 편집: headHtml(s, page, pages, {edit:true}) */
+  /* 머리말 — 인쇄: headHtml(s, page, pages) / 편집: headHtml(s, page, pages, {edit:true})
+     v2.1.7 — 좌 UBC 로고 · 가운데 프로그램명(고딕)+큐시트 제목(가운데 정렬) · 우 결재란, 아래 방송일/인쇄일/Page */
   function headHtml(s, page, pages, opts) {
     opts = opts || {};
     const edit = !!opts.edit;
@@ -165,11 +170,11 @@
       : (headline && headline !== title ? `<div class="cs-headline">${esc(headline)}</div>` : '');
     return `
       <div class="cs-head">
+        <div class="cs-brand"><img src="assets/ubc_logo.png" alt="UBC"><span class="cs-ubc">UBC 울산방송</span><span class="cs-sys">통합 보도정보시스템</span></div>
         <div class="cs-titlebar">
-          <div class="cs-brand"><img src="assets/ubc_logo.png" alt="UBC"><span class="cs-ubc">UBC 울산방송</span><span class="cs-sys">통합 보도정보시스템</span></div>
           <h1 class="cs-title">${esc(title)}</h1>
-          <div class="cs-staff">${staff}</div>
           ${headlineHtml}
+          <div class="cs-staff">${staff}</div>
           ${btLine}
         </div>
         <div class="cs-sign">
@@ -186,31 +191,64 @@
       </div>`;
   }
 
+  /* v2.1.7 — VIDEO 칸: 앵커 아이콘 + 형식 배지(리포트·단신·스트레이트·앵커리드…) + 송출·현장 연결 배지(중계차·LTE·VCR·전화·대담 + CG·자료)
+     + 예전 표준 아이콘 배지(HEAD·TITLE·CM…)를 한 줄에 flex-wrap 으로 — 인쇄와 B4 편집이 똑같이 쓴다. */
+  function videoSourceTags(it) {
+    const out = [];
+    const seen = new Set();
+    const fmt = String(it.fmt || '').trim();
+    (it.symbols || []).forEach(k => {
+      const d = SYMBOLS[k];
+      if (!d || d.field) return;
+      if (d.g !== 'video' && d.g !== 'cg') return;
+      const label = d.label;
+      if (seen.has(label) || (fmt && label === fmt)) return;
+      seen.add(label);
+      out.push(label);
+    });
+    return out;
+  }
   function videoCell(it, opts) {
     opts = opts || {};
     const out = [];
+    const used = new Set();
     const anchor = it.video_anchor || '';
     if (anchor && PRINT_ANCHOR_IMG[anchor]) out.push(`<img class="panchor" src="${PRINT_ANCHOR_IMG[anchor]}" alt="${esc(anchor)}">`);
     else if (anchor && ANCHOR_SVG[anchor]) out.push(ANCHOR_SVG[anchor]);
     const vcr = it.video_vcr !== undefined ? it.video_vcr : /vcr/.test(String(it.read || ''));
-    if (vcr) out.push('<span class="vcr">VCR</span>' + (anchor ? '' : KAN));
-    const vSyms = symbolsHtml(it.symbols, 'video');
-    if (vSyms) out.push(vSyms);
-    return out.join('');
+    if (vcr) { out.push(`<span class="vtag vcr">${anchor ? 'VCR' : 'VCR 完'}</span>`); used.add('VCR'); }
+    const fmt = String(it.fmt || '').trim();
+    if (fmt && !used.has(fmt)) { out.push(`<span class="vtag fmt">${esc(fmt)}</span>`); used.add(fmt); }
+    videoSourceTags(it).forEach(lbl => {
+      if (used.has(lbl)) return;
+      used.add(lbl);
+      out.push(`<span class="vtag src">${esc(lbl)}</span>`);
+    });
+    const legacy = (it.icon_badges || []).filter(k => !['am', 'af', '2s', 'vcr', 'vcr_done', 'float'].includes(k));
+    if (legacy.length) {
+      out.push('<span class="pbadges">' + legacy.map(k => PRINT_BADGE_IMG[k]
+        ? `<img class="pbi" src="${PRINT_BADGE_IMG[k]}" alt="${esc(iconAbbr(k))}">`
+        : `<span class="pb">${esc(iconAbbr(k))}</span>`).join('') + '</span>');
+    }
+    return `<span class="vwrap">${out.join('')}</span>`;
   }
 
+  /* AUDIO 칸 — 글자(예 A/VCR R)와 MIC 배지를 flex-wrap 한 덩어리로: 폭이 모자라면 MIC 가 아래 줄로 내려가 절대 잘리지 않는다. */
   function audioCell(it, opts) {
     opts = opts || {};
     const text = it.audio_text !== undefined ? it.audio_text : '';
     const micOn = (it.mic === 'on') || it.mic_on === true;
     const mic = `<span class="pmic ${micOn ? 'on' : 'off'}">${micOn ? 'MIC ON' : 'MIC OFF'}</span>`;
     const syms = symbolsHtml(it.symbols, 'audio');
-    if (!text) return mic + syms;
-    if (/^VCR/.test(text)) return '<span class="vcr">VCR</span>' + KAN + mic + syms;
-    return '<span class="atxt">' + esc(text) + '</span>' + mic + syms;
+    let main = '';
+    if (text) main = /^VCR/.test(text) ? ('<span class="vcr">VCR</span>' + KAN) : ('<span class="atxt">' + esc(text) + '</span>');
+    return `<span class="audwrap">${main}${mic}${syms}</span>`;
   }
 
-  /* 한 줄. opts.edit = B4 인쇄지 편집 모드(손잡이 · 인라인 편집 힌트는 모두 .no-print 라 인쇄에는 안 나온다) */
+  const STATUS_CLASS = { '대기': 'wait', '준비': 'ready', 'ON AIR': 'onair', '완료': 'done', 'SKIP': 'skip' };
+
+  /* 한 줄. opts.edit = B4 인쇄지 편집 모드(손잡이 · 상태 배지 · 인라인 편집 힌트는 모두 .no-print 라 인쇄에는 안 나온다)
+     v2.1.7 — 제 목 칸은 기사 제목(+ 속보 배지)만. 앵커·형식·송출·아이콘 배지는 모두 VIDEO 칸으로 옮겼다. */
   function rowHtml(it, opts) {
     opts = opts || {};
     const edit = !!opts.edit;
@@ -218,32 +256,23 @@
     const idx = opts.idx !== undefined ? opts.idx : '';
     const cls = [it.status === 'SKIP' ? 'skip' : '', it.status === 'ON AIR' ? 'onair' : '',
                  it.float ? 'float' : '', it.break ? 'break' : '', edit ? 'b4-row' : ''].join(' ').replace(/\s+/g, ' ').trim();
-    const badges = (it.icon_badges || []).filter(k => k !== 'float').map(k => PRINT_BADGE_IMG[k]
-      ? `<img class="pbi" src="${PRINT_BADGE_IMG[k]}" alt="${esc(iconAbbr(k))}">`
-      : `<span class="pb">${esc(iconAbbr(k))}</span>`).join('');
-    const badgeGroup = badges ? `<span class="pbadges">${badges}</span>` : '';
     const durText = esc(it.duration_text || mmss(it.duration_sec));
     const cumText = esc(mmss((it.start_offset || 0) + (it.duration_sec || 0)));
     const trAttr = edit ? ` data-item="${escAttr(it.id || '')}" data-idx="${idx}"` : '';
+    const stt = it.status || '대기';
+    const sttKey = STATUS_CLASS[stt] || 'wait';
     const gut = edit
-      ? `<td class="gut no-print"><span class="b4-handle" draggable="${ro ? 'false' : 'true'}" title="끌어서 순서 이동">⋮⋮</span>`
-        + `<button type="button" class="b4-edit-btn" data-b4-act="edit" title="행 편집 · 기사 상세">✎</button></td>`
-      : '';
-    const tools = edit && !ro
-      ? `<span class="no-print celltools">`
-        + `<select class="b4-status" data-b4-act="status" data-st="${escAttr(it.status || '대기')}" aria-label="진행 상태" title="진행 상태">${ITEM_STATUS_LIST.map(s => `<option ${s === it.status ? 'selected' : ''}>${s}</option>`).join('')}</select>`
-        + `<select class="b4-fmt" data-b4-act="format" aria-label="형식(구분)" title="형식(구분)">${(FMT_LIST.includes(it.fmt || '') ? FMT_LIST : FMT_LIST.concat([it.fmt])).map(f => `<option value="${escAttr(f)}" ${f === (it.fmt || '') ? 'selected' : ''}>${f ? esc(f) : '형식'}</option>`).join('')}</select>`
-        + `</span>`
+      ? `<td class="gut no-print b4-gut"><span class="b4-gut-top">`
+        + `<span class="b4-handle" draggable="${ro ? 'false' : 'true'}" title="끌어서 순서 이동">⋮⋮</span>`
+        + `<button type="button" class="b4-edit-btn" data-b4-act="edit" title="행 편집 · 기사 상세">✎</button></span>`
+        + (ro ? `<span class="b4-stchip st-${sttKey}">${esc(stt)}</span>`
+              : `<button type="button" class="b4-stchip st-${sttKey}" data-b4-act="status-cycle" title="상태: ${escAttr(stt)} — 클릭해서 바꾸기">${esc(stt)}</button>`)
+        + `</td>`
       : '';
     const titleEdit = edit && !ro && it.custom && !it.placeholder
       ? `<span class="b4-titletext" data-b4-edit="title" contenteditable="true" spellcheck="false">${esc(it.title || '')}</span>`
       : `<span class="b4-titletext">${esc(it.title || '')}</span>`;
-    const placeholderCta = edit && it.placeholder && !ro
-      ? `<span class="no-print b4-slot-cta">＋ 기사 선택</span>` : '';
-    const cgSyms = symbolsHtml(it.symbols, 'cg');
     const noteSyms = symbolsHtml(it.symbols, 'note');
-    const symBtn = (group, tip) => (edit && !ro
-      ? `<button type="button" class="b4-symbtn no-print" data-b4-act="symbols" data-group="${group}" title="${tip}">＋</button>` : '');
     const vidCls = 'c vid' + (edit ? ' b4-cell' : '');
     const audCls = 'c aud' + (edit ? ' b4-cell' : '');
     const noteBody = edit && !ro
@@ -256,12 +285,12 @@
       ? `<span class="b4-inline b4-slate" data-b4-edit="slate" contenteditable="true" spellcheck="false" data-placeholder="">${esc(it.slate || '')}</span>`
       : esc(it.slate || '');
     if (!edit) {
-      /* 인쇄 — 기존 B4 양식 그대로 */
+      /* 인쇄 — 기존 B4 양식 그대로(제 목 = 제목 + 속보만, VIDEO = 앵커·형식·송출 배지) */
       return `<tr class="${cls}">
       <td class="c no">${String(it.order).padStart(2, '0')}</td>
       <td class="c mono">${durText}</td>
       <td class="c mono">${cumText}</td>
-      <td class="t title">${it.breaking ? '<b class="brk">속보</b> ' : ''}${it.float ? '<b class="brk">FLOAT</b> ' : ''}${it.break ? '<b class="brk brk-b">BREAK</b> ' : ''}${badgeGroup}${cgSyms}${esc(it.title || '')}</td>
+      <td class="t title">${it.breaking ? '<b class="brk">속보</b> ' : ''}${it.float ? '<b class="brk">FLOAT</b> ' : ''}${it.break ? '<b class="brk brk-b">BREAK</b> ' : ''}${esc(it.title || '')}</td>
       <td class="c vid">${videoCell(it)}</td>
       <td class="c aud">${audioCell(it)}</td>
       <td class="c wr">${esc(it.author || '')}</td>
@@ -275,11 +304,11 @@
       <td class="c no"><span class="no-num">${String(it.order).padStart(2, '0')}</span></td>
       <td class="c mono dur"><span class="b4-inline b4-dur" data-b4-edit="dur" contenteditable="true" spellcheck="false" title="클릭해 소요 시간(분:초) 수정 — 예 01:30">${durText}</span></td>
       <td class="c mono cum">${cumText}</td>
-      <td class="t title">${tools}${it.breaking ? '<b class="brk brk-live">🚨 속보</b> ' : ''}${it.float ? '<b class="brk">FLOAT</b> ' : ''}${it.break ? '<b class="brk brk-b">BREAK</b> ' : ''}${badgeGroup}${cgSyms}${placeholderCta}${titleEdit}${symBtn('cg', '제목 칸 — CG · 그래픽 · 자료 기호')}</td>
-      <td class="${vidCls}" data-b4-cell="video">${videoCell(it, { edit: true })}${symBtn('video', 'VIDEO 칸 — 형식 · 송출 기호')}</td>
-      <td class="${audCls}" data-b4-cell="audio">${audioCell(it, { edit: true })}${symBtn('audio', 'AUDIO 칸 — 오디오 · 진행 기호')}</td>
+      <td class="t title">${it.breaking ? '<b class="brk brk-live">🚨 속보</b> ' : ''}${it.float ? '<b class="brk">FLOAT</b> ' : ''}${it.break ? '<b class="brk brk-b">BREAK</b> ' : ''}${titleEdit}</td>
+      <td class="${vidCls}" data-b4-cell="video">${videoCell(it)}</td>
+      <td class="${audCls}" data-b4-cell="audio">${audioCell(it)}</td>
       <td class="c wr">${wrBody}</td>
-      <td class="note">${noteSyms}${noteBody}${symBtn('note', '비고 칸 — 비고 · 상태 기호')}</td>
+      <td class="note">${noteSyms}${noteBody}</td>
       <td class="c p${edit ? ' b4-toggle' : ''}" data-b4-act="prompter" title="프롬프터(P) 표시">${it.prompter ? '<b>P</b>' : (edit && !ro ? '<span class="no-print onoff">P</span>' : '')}</td>
       <td class="c s">${slateBody}</td>
     </tr>`;

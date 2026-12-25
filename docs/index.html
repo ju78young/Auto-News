@@ -406,21 +406,28 @@
         </aside>
       </div>
 
-      <!-- v2.1.6 — 'B4 인쇄지 편집' 2단 배치: 왼쪽 승인 기사 풀(접기/펴기) + 오른쪽 실제 B4 인쇄지(#b4-pages.cs-scope).
-           #cue-pool 은 모드 전환 때 JS 가 이 자리(#b4-pool-slot)로 옮긴다(같은 DOM·같은 리스너 유지). -->
+      <!-- v2.1.7 — 'B4 인쇄지 편집' 3단 배치: 왼쪽 승인 기사 풀(접기/펴기) + 가운데 실제 B4 인쇄지(#b4-pages.cs-scope, 인쇄와 똑같이 깔끔) + 오른쪽 '선택 항목 편집' 패널(행/칸을 누르면 그 항목의 아나운서·상태·형식·방송 아이콘을 한 번에).
+           #cue-pool 은 모드 전환 때 JS 가 이 자리(#b4-pool-slot)로 옮긴다(같은 DOM·같은 리스너 유지). 오른쪽 패널은 .no-print — 인쇄에는 찍히지 않는다. -->
       <div class="b4-docker hidden" id="b4-docker">
         <div class="b4-pool-slot" id="b4-pool-slot"></div>
         <div class="b4-main" id="b4-main">
           <div class="b4-paper-bar no-print">
             <span class="b4-paper-tag">B4 인쇄지 편집</span>
             <span class="b4-paper-spec">JIS B4 257×364mm · 28줄/장 · 화면에서 보는 그대로 인쇄됩니다</span>
-            <span class="b4-paper-tip">셀을 누르면 인라인 수정 · <b>⋮⋮</b> 끌어 순서 이동 · 행을 두 번 누르면 상세/행 편집</span>
+            <span class="b4-paper-tip">행·칸을 누르면 우측 패널에서 편집 · <b>⋮⋮</b> 끌어 순서 이동 · 상태 배지는 왼쪽 편집 열에서 한 번에</span>
             <span class="spacer"></span>
             <span class="b4-paper-count" id="b4-paper-count"></span>
           </div>
           <div class="b4-pages cs-scope" id="b4-pages"></div>
           <div id="b4-drop-line" class="cue-drop-line b4-drop-line no-print" aria-hidden="true"><span>여기에 놓기</span></div>
         </div>
+        <aside class="b4-side no-print" id="b4-side" aria-label="선택 항목 편집 · 방송 아이콘">
+          <div class="b4-side-head">
+            <span class="b4-side-title">선택 항목 편집</span>
+            <button type="button" class="b4-side-toggle" id="b4-side-toggle" title="선택 항목 패널 접기/펴기" aria-expanded="true"><span class="st-ico">▶</span><span class="st-lbl">패널 접기</span></button>
+          </div>
+          <div class="b4-side-body" id="b4-side-body"></div>
+        </aside>
       </div>
     </section>
 
@@ -1381,9 +1388,6 @@
   </div>
 </div>
 
-<div id="b4-sym-pop" class="b4-sym-pop hidden no-print" role="dialog" aria-label="이모티콘 · 방송 기호 선택"></div>
-
-<!-- v2.1.6 — B4 인쇄지 편집: 행 상세/편집 모달(행 두 번 클릭 또는 ✎) -->
 <div id="b4-row-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="b4-row-title">
   <div class="modal-card b4-row-card">
     <header class="picker-head-row">
