@@ -31,6 +31,7 @@ sys.path.insert(0, BASE_DIR)
 
 import auth          # noqa: E402
 import drive as drive_mod   # noqa: E402
+import evcr_bridge   # noqa: E402
 import exporters     # noqa: E402
 import icons as icons_mod   # noqa: E402
 import laninfo       # noqa: E402
@@ -40,7 +41,7 @@ import supabase as supabase_mod   # noqa: E402
 import ubc_adapter   # noqa: E402
 import updater       # noqa: E402
 
-VERSION = "2.1.7"
+VERSION = "2.1.8"
 APP_NAME = "NewsDesk"
 KST = timezone(timedelta(hours=9))
 DATE_RX = r"\d{4}-\d{2}-\d{2}"
@@ -192,6 +193,9 @@ class App:
         self._sync_guard = threading.Lock()
         self._update_cache: dict | None = None
         self._update_checked_at = 0.0
+        # v2.1.8 — E-VCR(Play-Recoder) 클립 목록 프록시 캐시
+        self._evcr_cache: dict = {"url": "", "clips": [], "fetched_at": 0.0, "at": "", "error": ""}
+        self._evcr_lock = threading.Lock()
         self.httpd = None                     # 실행기(launcher)·main 이 연결한다
         self.open_window = None               # 실행기가 연결한다(전용 창 다시 열기)
         self.shutdown_requested = threading.Event()
@@ -362,6 +366,47 @@ class App:
                 except Exception as exc:  # pragma: no cover
                     log(f"[hooks] LiveCG 푸시 실패: {exc!r}")
         threading.Thread(target=loop, daemon=True, name="newsdesk-hooks").start()
+
+    def evcr_clips(self, refresh: bool = False) -> dict:
+        """설정된 E-VCR 서버의 GET /api/clips 를 조회해 돌려준다 — 미설정·오프라인도 JSON 상태로 답한다."""
+        evcr = self.store.settings.get("evcr") or {}
+        url = evcr_bridge.normalize_server_url(evcr.get("server_url"))
+        base = {"server_url": url, "clips": [], "count": 0, "cached": False, "fetched_at": ""}
+        if not url:
+            return {**base, "ok": False, "status": "unconfigured",
+                    "message": "E-VCR 서버 주소가 설정되지 않았습니다. 설정 탭에서 주소를 입력하세요."}
+        try:
+            timeout = max(1.0, min(15.0, float(evcr.get("timeout_sec") or 3)))
+        except (TypeError, ValueError):
+            timeout = 3.0
+        try:
+            cache_sec = max(5, min(300, int(evcr.get("cache_sec") or 30)))
+        except (TypeError, ValueError):
+            cache_sec = 30
+        with self._evcr_lock:
+            cache = self._evcr_cache or {}
+            same = cache.get("url") == url
+            fresh = same and (time.time() - float(cache.get("fetched_at") or 0)) < cache_sec
+            if same and fresh and not refresh:
+                clips = list(cache.get("clips") or [])
+                return {**base, "ok": True, "status": "connected", "clips": clips, "count": len(clips),
+                        "cached": True, "fetched_at": cache.get("at") or "",
+                        "message": f"연결됨 · 클립 {len(clips)}개"}
+            try:
+                clips = evcr_bridge.fetch_clips(url, timeout=timeout)
+            except evcr_bridge.EvcrBridgeError as exc:
+                old = list(cache.get("clips") or []) if same else []
+                at = (cache.get("at") or "") if same else ""
+                message = str(exc)
+                if old:
+                    message += f" · 마지막으로 불러온 클립 {len(old)}개를 보여 줍니다."
+                return {**base, "ok": False, "status": "offline", "clips": old, "count": len(old),
+                        "cached": bool(old), "fetched_at": at, "message": message}
+            at = datetime.now(KST).isoformat(timespec="seconds")
+            self._evcr_cache = {"url": url, "clips": clips, "fetched_at": time.time(), "at": at, "error": ""}
+            return {**base, "ok": True, "status": "connected", "clips": clips, "count": len(clips),
+                    "cached": False, "fetched_at": at,
+                    "message": f"연결됨 · 클립 {len(clips)}개"}
 
     def push_livecg(self, date: str | None = None, news_id: str | None = None) -> dict:
         """설정의 LiveCG Studio URL 로 현재 큐시트 자막 JSON 을 POST 한다(기본 비활성)."""
@@ -1128,6 +1173,22 @@ class Handler(BaseHTTPRequestHandler):
         body = ctx["body"] if isinstance(ctx["body"], dict) else {}
         return {"cuesheet": ctx["app"].store.set_item_mic(
             ctx["params"]["date"], ctx["params"]["news"], ctx["params"]["item"], body.get("mic"), actor)}
+
+    @route("POST", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")/items/(?P<item>[A-Za-z0-9_\-]+)/evcr-clip")
+    def api_cue_item_evcr_clip(self, ctx):
+        """v2.1.8 — 큐시트 항목의 E-VCR 클립 사전 지정(빈 값이면 빈 슬롯으로 비우기)."""
+        actor = need_desk(ctx)
+        body = ctx["body"] if isinstance(ctx["body"], dict) else {}
+        clip = body.get("clip") if "clip" in body else body.get("evcr_clip")
+        return {"cuesheet": ctx["app"].store.set_item_evcr_clip(
+            ctx["params"]["date"], ctx["params"]["news"], ctx["params"]["item"], clip, actor)}
+
+    @route("GET", r"/api/evcr/clips")
+    def api_evcr_clips(self, ctx):
+        """v2.1.8 — E-VCR(Play-Recoder) 클립 목록 프록시 — 미설정·오프라인도 명확한 JSON 상태(200)."""
+        need_auth(ctx)
+        refresh = str(ctx["query"].get("refresh") or "").strip().lower() in ("1", "true", "yes")
+        return ctx["app"].evcr_clips(refresh=refresh)
 
     @route("GET", r"/api/cue-presets")
     def api_cue_presets(self, ctx):

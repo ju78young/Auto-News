@@ -6,6 +6,15 @@
 기사·큐시트·공지는 **Supabase 클라우드 DB(메인)** 또는 **구글 드라이브**와 양방향 동기화되고,
 전산실 중계서버에는 **로컬 SQLite 캐시**(기본 12초 주기, 5~300초 설정)를 두어 오프라인에서도 그대로 동작합니다.
 
+> **v2.1.8 새 기능 — E-VCR(Play-Recoder) 클립 사전 지정 연동 · 빈 슬롯 브리지**
+> · **설정 탭 `E-VCR (Play-Recoder) 클립 연동`** — `E-VCR 서버 주소` 를 저장하고 `[연결 테스트 / 클립 목록 새로고침]` 으로 연결 상태(`연결됨 · 클립 N개` / `미연결` / `오프라인`)를 확인합니다. 백엔드 프록시 `GET /api/evcr/clips` 가 설정된 E-VCR 서버의 `GET /api/clips` 를 조회·캐시(기본 30초, `?refresh=1`)하며, 미설정·오프라인도 200 JSON 상태로 답합니다.
+> · **큐시트 항목 `evcr_clip`** — 항목마다 `{id, name, path, duration_s, status:'assigned'}` 를 보관하고 비우면 `null`(빈 슬롯)로 둡니다. `POST /api/cuesheets/<날짜>/<뉴스>/items/<항목>/evcr-clip` 로 지정·비우기, 기존 `clip_id`·`title_match_key` 는 그대로 유지합니다.
+> · **B4 편집 우측 `선택 항목 편집` 패널에 `E-VCR 클립` 구역** — `지정됨: 파일명` / `빈 슬롯 · E-VCR에서 채우기` 표시, `클립 선택…` 모달(검색·사전 지정·수동 클립명·빈 슬롯으로 두기) · `비우기`. `제 목` 칸은 건드리지 않습니다.
+> · **기본 편집 행 배지** — 작은 `🎞 빈 슬롯 · 클립 지정` / `🎞 클립명` 배지를 눌러 같은 모달을 엽니다. E-VCR 서버가 없거나 오프라인일 때도 `수동 클립명 입력`·`빈 슬롯으로 두기`·`E-VCR 재생목록 JSON 내보내기` 가 동작합니다.
+> · **`evcr-playlist/1.0` 내보내기/훅** — 항목별 `slot_status`(`assigned`/`empty`) · `evcr_clip`(객체/null) · 전체 `summary`(`{total, assigned, empty}`)를 추가(기존 필드 하위 호환). `⋯ 더보기 → E-VCR 재생목록 내보내기 (JSON)` 토스트에 `사전 지정 N건 · 빈 슬롯 M건` 요약을 표시합니다.
+> · **연동 규약 문서** — `docs/EVCR_BRIDGE.md` 에 `GET /api/clips` 기대 응답과 `evcr-playlist/1.0` 스키마(지정/빈 슬롯 예시)를 정리했습니다. (Play-Recoder 저장소는 별도 — 이 규약을 읽어 맞춥니다.)
+> · v2.1.7의 B4 머리말 가운데 정렬·제목/VIDEO 역할 분리·우측 선택 항목 편집 패널·아나운서 1클릭도 함께 포함됩니다.
+
 > **v2.1.7 새 기능 — B4 머리말 가운데 정렬 · 제목/VIDEO 역할 분리 · 우측 선택 항목 편집 패널 · 아나운서 1클릭**
 > · **B4 머리말 3열 정렬 + 고딕** — 좌 `UBC 로고` / 가운데 **프로그램명(고딕) + 큐시트 제목 + `MC·TD·PD`** 중앙 정렬 / 우 결재란(`담당·팀장·국장`). Windows 에서 프로그램명이 명조로 떨어지지 않게 고딕 폰트 스택을 명시했습니다.
 > · **`제 목` ↔ `VIDEO` 칸 역할 분리** — `제 목` 칸은 **기사 제목 + `🚨 속보` 배지만**(VCR·앵커·형식 드롭다운·`＋` 버튼 제거 → 제목 가시 폭 대폭 확대). `VIDEO` 칸은 **앵커 아이콘 + 형식 배지**(`리포트·단신·스트레이트·앵커리드`…) + **송출·현장 연결 배지**(`중계차·LTE·VCR·전화·대담`) + CG·자료.
@@ -491,13 +500,13 @@ Playwright 실행에는 브라우저 라이브러리가 필요합니다(Linux �
 
 ```bash
 # 포터블 ZIP (파이썬 런타임 포함)
-python3 desktop/build_pc.py --version 2.1.7
+python3 desktop/build_pc.py --version 2.1.8
 
 # 개인용(로고 미리 적용) — 공개 배포물에는 절대 포함하지 않음
-python3 desktop/build_pc.py --version 2.1.7 --brand-logo path/to/logo.png --personal
+python3 desktop/build_pc.py --version 2.1.8 --brand-logo path/to/logo.png --personal
 
 # Windows 설치파일 (NSIS 필요)
-python3 desktop/build_setup.py --version 2.1.7
+python3 desktop/build_setup.py --version 2.1.8
 ```
 
 릴리즈 자산 이름 규칙: `NewsDesk_Portable_v<버전>.zip`, `NewsDesk_Setup_v<버전>.exe`

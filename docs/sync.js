@@ -194,6 +194,11 @@
     async setCueMic(date, news, itemId, mic) {
       return (await this._json(`/api/cuesheets/${date}/${news}/items/${itemId}/mic`, 'POST', { mic })).cuesheet;
     },
+    /* v2.1.8 — E-VCR 클립 사전 지정 · 클립 목록 프록시 */
+    async setCueEvcrClip(date, news, itemId, clip) {
+      return (await this._json(`/api/cuesheets/${date}/${news}/items/${itemId}/evcr-clip`, 'POST', { clip })).cuesheet;
+    },
+    async evcrClips(refresh) { return this._json('/api/evcr/clips' + (refresh ? '?refresh=1' : ''), 'GET'); },
     async seedDemoArticles() { return this._json('/api/demo/articles/seed', 'POST', {}); },
     async clearDemoArticles() { return this._json('/api/demo/articles/clear', 'POST', {}); },
     async seedDemoSamples() { return this._json('/api/demo/samples/seed', 'POST', {}); },
@@ -286,6 +291,21 @@
     save(d) { localStorage.setItem(DEMO_KEY, JSON.stringify(d)); },
   };
 
+  /* v2.1.8 — E-VCR 클립 지정 값 정리({id, name, path, duration_s, status:'assigned'}). 비면 null(빈 슬롯) */
+  function cleanCueClip(raw) {
+    if (raw === null || raw === undefined || raw === '' || raw === false) return null;
+    if (typeof raw === 'string') raw = { name: raw };
+    if (typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const cid = String(raw.id || raw.clip_id || '').trim().slice(0, 80);
+    const name = String(raw.name || raw.title || raw.filename || cid || '').trim().slice(0, 200);
+    if (!name && !cid) return null;
+    const path = String(raw.path || raw.file || '').trim().slice(0, 400);
+    const dur = Math.max(0, Math.min(86400, Math.round(Number(raw.duration_s || raw.duration_sec || 0) || 0)));
+    const out = { id: cid, name: name || cid, path, duration_s: dur, status: 'assigned' };
+    if (raw.manual || (!cid && !path)) out.manual = true;
+    return out;
+  }
+
   function makeLocalApi(opts) {
     opts = opts || {};
     const storage = opts.storage || defaultStorage;
@@ -359,6 +379,7 @@
         branding: { logo_data: '', logo_name: '', updated_at: null, rev: 0 },
         settings: { channel_title: '뉴스 데스크', read_cps: 5.5, export_dir_set: false, auto_export: true,
                     export_formats: ['json', 'csv', 'xml', 'txt'], admin_configured: true, demo_mode: true,
+                    evcr: { server_url: '', timeout_sec: 3, cache_sec: 30 },
                     drive: { connected: false, email: '', folder_name: 'NewsDesk_Shared', last_sync: null, auto_sync_min: 5 } },
         session: null,
       };
@@ -408,6 +429,7 @@
           slate: String(it.slate || '').slice(0, 6),
           subtitles: custom ? [] : cleanSubtitles(it.subtitles),
           embargo_at: it.embargo_at || '', clip_id: it.clip_id || '', note: it.note || '',
+          evcr_clip: cleanCueClip(it.evcr_clip), evcr_slot: cleanCueClip(it.evcr_clip) ? 'assigned' : 'empty',
           anchor: it.anchor || '', body: it.body || '', breaking: !!it.breaking,
           duration_sec: Number(it.duration_sec) || 0, start_offset: total };
         o.subtitle_count = o.subtitles.length;
@@ -709,7 +731,7 @@
         const d = db();
         const extra = opts.statusExtra ? (opts.statusExtra(d) || {}) : {};
         return {
-          app: 'NewsDesk', version: opts.version || '2.1.7', mode: api.mode, first_run: false,
+          app: 'NewsDesk', version: opts.version || '2.1.8', mode: api.mode, first_run: false,
           server: { host: '0.0.0.0', port: 0, lan: { local_url: location.href, lan_urls: [], primary_lan_url: null } },
           settings: d.settings, drive: d.settings.drive, sync: { last_sync: null },
           stats: { articles: d.articles.length, cuesheets: d.cuesheets.length, notices: d.notices.length, users: d.users.length,
@@ -1156,6 +1178,7 @@
                          audio: AUDIO_TEXT.hasOwnProperty(raw.audio) ? raw.audio : base.audio,
                          prompter: raw.prompter !== undefined ? !!raw.prompter : base.prompter,
                          slate: raw.slate !== undefined ? String(raw.slate || '').slice(0, 6) : base.slate,
+                         evcr_clip: cleanCueClip(raw.evcr_clip !== undefined ? raw.evcr_clip : base.evcr_clip),
                          fmt: raw.fmt !== undefined ? raw.fmt : (base.fmt || ''), placeholder: !!(raw.placeholder !== undefined ? raw.placeholder : base.placeholder) };
               }
               return null;
@@ -1169,6 +1192,7 @@
                      read: READ_LABELS.hasOwnProperty(raw.read) ? raw.read : base.read,
                      audio: AUDIO_TEXT.hasOwnProperty(raw.audio) ? raw.audio : base.audio,
                      prompter: raw.prompter !== undefined ? !!raw.prompter : base.prompter,
+                     evcr_clip: cleanCueClip(raw.evcr_clip !== undefined ? raw.evcr_clip : base.evcr_clip),
                      slate: raw.slate !== undefined ? String(raw.slate || '').slice(0, 6) : base.slate };
           }).filter(Boolean);
         }
@@ -1226,6 +1250,18 @@
         if (patch.slate !== undefined) it.slate = String(patch.slate || '').slice(0, 6);
         if (patch.symbols !== undefined) it.symbols = Array.isArray(patch.symbols) ? patch.symbols.slice(0, 12).map(k => String(k).slice(0, 20)) : [];
         c.updated_at = nowISO(); c.rev++; save(d); return normalizeCue(c);
+      },
+      async setCueEvcrClip(date, news, itemId, clip) {
+        mustAdmin(); const d = db(); const c = await this._cue(date, news, true);
+        if (c.locked) throw new ApiError('확정된 큐시트입니다.', 409);
+        const it = c.items.find(x => x.id === itemId);
+        if (!it) throw new ApiError('큐시트 항목을 찾을 수 없습니다.', 404);
+        it.evcr_clip = cleanCueClip(clip);
+        c.updated_at = nowISO(); c.rev++; save(d); return normalizeCue(c);
+      },
+      async evcrClips() {
+        return { ok: false, status: 'unconfigured', server_url: '', clips: [], count: 0, cached: false, fetched_at: '',
+                 message: '정적(데모) 모드에서는 E-VCR 서버에 연결할 수 없습니다. 수동 클립명 입력을 쓰세요.' };
       },
       async cuePresets() {
         return { presets: PRESETS,
@@ -1528,7 +1564,7 @@
       async driveConnect() { throw new ApiError('데모 모드에서는 구글 연결을 쓸 수 없습니다. PC 서버에서 연결하세요.', 400); },
       async driveSync() { throw new ApiError('데모 모드에서는 동기화할 드라이브가 없습니다.', 400); },
       async driveDisconnect() { throw new ApiError('데모 모드입니다.', 400); },
-      async checkUpdate() { return { current: opts.version || '2.1.7', latest: opts.version || '2.1.7', update_available: false, demo: true }; },
+      async checkUpdate() { return { current: opts.version || '2.1.8', latest: opts.version || '2.1.8', update_available: false, demo: true }; },
       async applyUpdate() { throw new ApiError('데모 모드에서는 업데이트할 수 없습니다.', 400); },
       async startupState() { return { supported: false, enabled: false, command: '' }; },
       async setStartup() { throw new ApiError('서버로 실행할 때만 설정할 수 있습니다.', 400); },
@@ -1725,16 +1761,22 @@
     const rd = it => ({ male: '남자앵커', female: '여자앵커', both: '투샷', vcr: 'VCR' }[it.read] || '');
     if (fmt === 'evcr') {
       const key = t => String(t || '').replace(/[^0-9A-Za-z가-힣]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 80);
-      const items = (doc.items || []).map((it, i) => ({
-        order: Number(it.order) || i + 1, article_id: String(it.article_id || ''), title: String(it.title || ''),
-        clip_id: String(it.clip_id || ''), duration_sec: Number(it.duration_sec) || 0,
-        item_type: String(it.type || (it.article_id ? '' : '비기사')), status: String(it.status || '대기'),
-        title_match_key: key(it.title), start_sec: Number(it.start_offset) || 0, start_text: mmss(it.start_offset),
-        fmt: String(it.fmt || ''), custom: !it.article_id, float: !!it.float, break: !!it.break,
-      }));
+      const items = (doc.items || []).map((it, i) => {
+        const clip = cleanCueClip(it.evcr_clip);
+        return {
+          order: Number(it.order) || i + 1, article_id: String(it.article_id || ''), title: String(it.title || ''),
+          clip_id: String(it.clip_id || ''), duration_sec: Number(it.duration_sec) || 0,
+          item_type: String(it.type || (it.article_id ? '' : '비기사')), status: String(it.status || '대기'),
+          title_match_key: key(it.title), start_sec: Number(it.start_offset) || 0, start_text: mmss(it.start_offset),
+          fmt: String(it.fmt || ''), custom: !it.article_id, float: !!it.float, break: !!it.break,
+          slot_status: clip ? 'assigned' : 'empty', evcr_clip: clip,
+        };
+      });
+      const assigned = items.filter(x => x.slot_status === 'assigned').length;
       return JSON.stringify({ format: 'evcr-playlist/1.0', kind: 'evcr_playlist', date: String(doc.date || ''),
         news_id: String(doc.news_id || ''), news_name: String(doc.news_name || ''), title: String(doc.title || ''),
-        status: String(doc.status || 'draft'), generated_at: doc.generated_at || nowISO(), item_count: items.length, items }, null, 2) + '\n';
+        status: String(doc.status || 'draft'), generated_at: doc.generated_at || nowISO(), item_count: items.length,
+        summary: { total: items.length, assigned, empty: items.length - assigned }, items }, null, 2) + '\n';
     }
     if (fmt === 'json') return JSON.stringify({ format: 'newsdesk-cuesheet/1.0', ...doc }, null, 2) + '\n';
     if (fmt === 'csv') {

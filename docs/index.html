@@ -13,9 +13,9 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="stylesheet" href="styles.css">
-<link rel="stylesheet" href="styles_v2.css?v=2.1.7">
-<link rel="stylesheet" href="print.css?v=2.1.7">
-<link rel="stylesheet" href="print_v2.css?v=2.1.7">
+<link rel="stylesheet" href="styles_v2.css?v=2.1.8">
+<link rel="stylesheet" href="print.css?v=2.1.8">
+<link rel="stylesheet" href="print_v2.css?v=2.1.8">
 </head>
 <body>
 
@@ -794,6 +794,22 @@
           <p id="hook-result" class="hint tiny"></p>
         </div>
 
+        <!-- v2.1.8 — E-VCR(Play-Recoder) 클립 연동: 서버 주소·연결 상태·클립 목록 새로고침 -->
+        <div class="panel" id="panel-evcr">
+          <h2 class="h2">E-VCR (Play-Recoder) 클립 연동</h2>
+          <p class="hint">뉴스데스크 큐시트에서 <b>E-VCR(Play-Recoder)</b> 서버에 등록된 클립을 항목별로 미리 지정합니다. 클립을 비워 두면 <b>빈 슬롯</b>으로 넘겨 E-VCR에서 채웁니다.</p>
+          <label class="field"><span>E-VCR 서버 주소</span>
+            <input id="evcr-server-url" placeholder="예: http://192.168.0.50:8780" autocapitalize="off" spellcheck="false"></label>
+          <div class="row wrap">
+            <button type="button" class="btn tiny primary" id="evcr-save">주소 저장</button>
+            <button type="button" class="btn tiny" id="evcr-test">연결 테스트 / 클립 목록 새로고침</button>
+            <span id="evcr-status" class="chip evcr-chip idle">미연결</span>
+          </div>
+          <p id="evcr-result" class="hint tiny"></p>
+          <div id="evcr-clip-preview" class="evcr-mini-clips"></div>
+          <p class="hint tiny">E-VCR 서버가 없거나 오프라인일 때도 큐시트에서 <b>수동 클립명 입력</b>·<b>빈 슬롯으로 두기</b>·<b>E-VCR 재생목록 JSON 내보내기</b>가 동작합니다.</p>
+        </div>
+
         <div class="panel" id="panel-ubc">
           <h2 class="h2">UBC-CueSheet 송출 어댑터</h2>
           <p class="hint">Auto-News 큐시트를 UBC CueSheet 모델(CUM_NO · CUD_MAIN · CUD_VIDEO/AUDIO 두 자리 번호)로 변환해 저장·확정·XML 저장을 합니다. Oracle 계정·DSN 은 환경변수(<code>UBC_ORACLE_*</code>)로만 넣습니다.</p>
@@ -1388,6 +1404,36 @@
   </div>
 </div>
 
+<!-- v2.1.8 — E-VCR 클립 선택 모달: 검색·사전 지정(선택)·빈 슬롯 유지·수동 클립명 입력 -->
+<div id="evcr-modal" class="modal picker-modal hidden" role="dialog" aria-modal="true" aria-labelledby="evcr-title">
+  <div class="picker-card evcr-card">
+    <header class="picker-head-row">
+      <div class="picker-title"><span id="evcr-title">E-VCR 클립 선택</span><span id="evcr-sub" class="hint tiny"></span></div>
+      <button type="button" class="btn tiny ghost" id="evcr-close">✕ 닫기</button>
+    </header>
+    <div class="ap-tools evcr-tools">
+      <input id="evcr-search" type="search" placeholder="클립 이름 · 파일명 · 경로 검색" autocomplete="off">
+      <button type="button" class="btn tiny" id="evcr-refresh">목록 새로고침</button>
+      <span id="evcr-modal-status" class="chip evcr-chip idle">—</span>
+    </div>
+    <div id="evcr-current" class="evcr-current"></div>
+    <div id="evcr-list" class="evcr-list"></div>
+    <div class="evcr-manual">
+      <label class="evcr-manual-label" for="evcr-manual-name">수동 클립명 입력 <span class="hint tiny">— E-VCR 서버 없이도 지정할 수 있습니다</span></label>
+      <div class="evcr-manual-row">
+        <input id="evcr-manual-name" type="text" placeholder="예: 1225_프라임뉴스_기상특보_VTR0921" maxlength="200" autocomplete="off">
+        <button type="button" class="btn tiny primary" id="evcr-manual-save">수동 클립명으로 지정</button>
+      </div>
+    </div>
+    <footer class="picker-foot">
+      <button type="button" class="btn tiny ghost" id="evcr-clear">빈 슬롯으로 두기 (비우기)</button>
+      <span class="spacer"></span>
+      <span id="evcr-foot-hint" class="hint tiny"></span>
+      <button type="button" class="btn tiny ghost" id="evcr-close2">닫기</button>
+    </footer>
+  </div>
+</div>
+
 <div id="b4-row-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="b4-row-title">
   <div class="modal-card b4-row-card">
     <header class="picker-head-row">
@@ -1410,12 +1456,12 @@
   <button type="button" class="btn tiny danger" id="modal-ok">확인</button></div></div></div>
 
 <script src="icons_palette.js"></script>
-<script src="demo_samples.js?v=2.1.7"></script>
+<script src="demo_samples.js?v=2.1.8"></script>
 <script src="cloud.js"></script>
-<script src="sync.js?v=2.1.7"></script>
-<script src="tts.js?v=2.1.7"></script>
-<script src="print.js?v=2.1.7"></script>
-<script src="app.js?v=2.1.7"></script>
+<script src="sync.js?v=2.1.8"></script>
+<script src="tts.js?v=2.1.8"></script>
+<script src="print.js?v=2.1.8"></script>
+<script src="app.js?v=2.1.8"></script>
 <script src="native.js"></script>
 </body>
 </html>

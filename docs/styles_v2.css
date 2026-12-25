@@ -2732,3 +2732,105 @@ html[data-theme="dark"] .b4rf-pv-b, html[data-theme="dark"] .b4rf-pv-t { color: 
   body.cue-b4-mode .b4-pages .cs-headline.b4-titleedit,
   body.cue-b4-mode .b4-pages .who-v[contenteditable="true"] { border-bottom: 0 !important; }
 }
+
+/* ── v2.1.8 — E-VCR(Play-Recoder) 클립 사전 지정 ─────────────────────────── */
+/* 기본 편집 행 배지 — 빈 슬롯 / 클립명 */
+.clipbadge {
+  display: inline-flex; align-items: center; gap: 4px; max-width: 280px; min-width: 0;
+  border: 1px solid #cbd5e1; background: #f8fafc; color: #475569; border-radius: 999px;
+  padding: 1px 8px 1px 6px; font-size: 11px; font-weight: 800; line-height: 1.5; cursor: pointer;
+  font-family: inherit; white-space: nowrap; vertical-align: middle;
+}
+.clipbadge:hover { border-color: #93c5fd; background: #eff6ff; color: #1d4ed8; }
+.clipbadge .cb-ico { font-size: 11px; line-height: 1; }
+.clipbadge .cb-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 190px; color: #1e3a8a; }
+.clipbadge.assigned { border-color: #93c5fd; background: #eff6ff; color: #1d4ed8; }
+.clipbadge.empty { border-style: dashed; color: #64748b; background: #fff; }
+.clipbadge .cb-state { color: #64748b; }
+.clipbadge .cb-cta { color: #1d4ed8; border-left: 1px solid #e2e8f0; padding-left: 5px; }
+
+/* 설정 탭 연결 상태 칩 · 클립 미리보기 */
+.chip.evcr-chip.ok { background: var(--ok-soft); color: var(--ok); }
+.chip.evcr-chip.off { background: #ffe3e7; color: var(--onair); }
+.chip.evcr-chip.idle { background: var(--line-2); color: var(--muted); }
+.evcr-mini-clips { display: flex; flex-wrap: wrap; gap: 5px; margin: 6px 0 4px; }
+.evcr-mini-clip { display: inline-flex; align-items: center; gap: 3px; font-size: 11.5px; font-weight: 700; color: #1e3a8a; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 999px; padding: 2px 8px; }
+.evcr-mini-more { font-size: 11px; color: #64748b; font-weight: 700; align-self: center; }
+
+/* B4 우측 '선택 항목 편집' 패널 — E-VCR 클립 구역 */
+.b4s-evcr.on { border-color: #93c5fd; background: #f4f8ff; }
+.b4s-evcr-state { display: flex; align-items: center; gap: 7px; border: 1px dashed #cbd5e1; border-radius: 9px; padding: 6px 8px; background: #f8fafc; min-width: 0; }
+.b4s-evcr-state.assigned { border-style: solid; border-color: #93c5fd; background: #eff6ff; }
+.b4s-evcr-ico { font-size: 18px; line-height: 1; flex: none; }
+.b4s-evcr-txt { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
+.b4s-evcr-txt b { font-size: 11px; font-weight: 900; color: #64748b; }
+.b4s-evcr-state.assigned .b4s-evcr-txt b { color: #1d4ed8; }
+.b4s-evcr-txt span { font-size: 12.5px; font-weight: 800; color: #0f172a; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.b4s-evcr-state.empty .b4s-evcr-txt span { color: #64748b; font-weight: 700; }
+.b4s-evcr-btns { display: flex; gap: 5px; margin-top: 6px; flex-wrap: wrap; }
+.b4s-btn.primary { background: #1d4ed8; border-color: #1e3a8a; color: #fff; }
+.b4s-btn.primary:hover { background: #1e40af; border-color: #1e3a8a; color: #fff; }
+.b4s-btn:disabled { opacity: .5; cursor: not-allowed; }
+.b4s-evcr-meta { margin-top: 5px; font-size: 10.5px; color: #64748b; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* E-VCR 클립 선택 모달 */
+.evcr-card { max-width: 720px; }
+.evcr-tools { align-items: center; }
+.evcr-tools #evcr-modal-status { margin-left: auto; }
+.evcr-current { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 9px 16px; border-bottom: 1px solid #edf0f4; background: #f8fbff; }
+.evcr-cur-tag { font-size: 11px; font-weight: 900; border-radius: 999px; padding: 2px 8px; }
+.evcr-cur-tag.assigned { background: #dbeafe; color: #1d4ed8; }
+.evcr-cur-tag.empty { background: #f1f5f9; color: #64748b; }
+.evcr-cur-name { font-size: 13.5px; font-weight: 800; color: #0f172a; }
+.evcr-cur-meta { margin-left: auto; font-size: 11.5px; color: #64748b; font-weight: 700; }
+.evcr-list { overflow-y: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; flex: 1 1 auto; min-height: 120px; max-height: 38vh; }
+.evcr-item { display: flex; align-items: center; gap: 9px; padding: 8px 11px; border: 1.5px solid #e5e7eb; border-radius: 11px; background: #fff; cursor: pointer; text-align: left; width: 100%; font-family: inherit; }
+.evcr-item:hover { border-color: #93c5fd; background: #f8fbff; }
+.evcr-item.on { border-color: #2563eb; background: #eff6ff; }
+.evcr-item:disabled { opacity: .55; cursor: not-allowed; }
+.evcr-item-ico { font-size: 17px; flex: none; }
+.evcr-item-t { flex: 1 1 auto; min-width: 0; }
+.evcr-item-t b { display: block; font-size: 13.5px; font-weight: 800; color: #111827; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.evcr-item-t small { display: block; font-size: 11.5px; color: #6b7280; margin-top: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.evcr-on-tag, .evcr-pick-tag { flex: none; font-size: 10.5px; font-weight: 800; border-radius: 999px; padding: 1px 8px; }
+.evcr-on-tag { background: #1d4ed8; color: #fff; }
+.evcr-pick-tag { background: #f1f5f9; color: #475569; border: 1px solid #e2e8f0; }
+.evcr-notice { padding: 16px 14px; border: 1px dashed #cbd5e1; border-radius: 12px; color: #475569; font-size: 12.5px; line-height: 1.6; background: #f8fafc; text-align: center; }
+.evcr-notice.off { border-color: #fca5a5; background: #fff7f7; color: #991b1b; }
+.evcr-empty { padding: 22px 12px; text-align: center; color: #6b7280; font-size: 13px; }
+.evcr-manual { padding: 10px 16px 12px; border-top: 1px solid #edf0f4; background: #fafbfd; }
+.evcr-manual-label { display: block; font-size: 12px; font-weight: 800; color: #334155; margin-bottom: 6px; }
+.evcr-manual-row { display: flex; gap: 6px; flex-wrap: wrap; }
+.evcr-manual-row input { flex: 1 1 240px; min-width: 0; height: 36px; border: 1px solid #d9e0e8; border-radius: 9px; padding: 0 10px; font-size: 13px; background: #fff; outline: none; }
+.evcr-manual-row input:focus { border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37, 99, 235, .12); }
+
+/* E-VCR — 다크 테마 */
+html[data-theme="dark"] .clipbadge { background: #16233a; border-color: #334155; color: #cbd5e1; }
+html[data-theme="dark"] .clipbadge.assigned { background: #1c2f4d; border-color: #3b82f6; color: #93c5fd; }
+html[data-theme="dark"] .clipbadge .cb-name { color: #bfdbfe; }
+html[data-theme="dark"] .clipbadge.empty { background: #101a2b; }
+html[data-theme="dark"] .clipbadge .cb-cta { color: #93c5fd; border-left-color: #334155; }
+html[data-theme="dark"] .evcr-mini-clip { background: #1c2f4d; border-color: #3b82f6; color: #bfdbfe; }
+html[data-theme="dark"] .b4s-evcr.on { background: #16294a; border-color: #3b82f6; }
+html[data-theme="dark"] .b4s-evcr-state { background: #0f1a2b; border-color: #334155; }
+html[data-theme="dark"] .b4s-evcr-state.assigned { background: #172a45; border-color: #3b82f6; }
+html[data-theme="dark"] .b4s-evcr-txt span { color: #e2e8f0; }
+html[data-theme="dark"] .b4s-evcr-txt b { color: #94a3b8; }
+html[data-theme="dark"] .b4s-evcr-state.assigned .b4s-evcr-txt b { color: #93c5fd; }
+html[data-theme="dark"] .b4s-btn.primary { background: #2563eb; border-color: #60a5fa; color: #fff; }
+html[data-theme="dark"] .b4s-evcr-meta { color: #94a3b8; }
+html[data-theme="dark"] .evcr-current { background: #0f1a2b; border-color: #22304a; }
+html[data-theme="dark"] .evcr-cur-name { color: #e2e8f0; }
+html[data-theme="dark"] .evcr-cur-tag.assigned { background: #1c2f4d; color: #93c5fd; }
+html[data-theme="dark"] .evcr-cur-tag.empty { background: #16233a; color: #94a3b8; }
+html[data-theme="dark"] .evcr-item { background: #16233a; border-color: #2a3b55; }
+html[data-theme="dark"] .evcr-item:hover { background: #1c2f4d; border-color: #60a5fa; }
+html[data-theme="dark"] .evcr-item.on { background: #1c2f4d; border-color: #60a5fa; }
+html[data-theme="dark"] .evcr-item-t b { color: #e2e8f0; }
+html[data-theme="dark"] .evcr-item-t small { color: #94a3b8; }
+html[data-theme="dark"] .evcr-pick-tag { background: #16233a; color: #cbd5e1; border-color: #334155; }
+html[data-theme="dark"] .evcr-notice { background: #0f1a2b; border-color: #334155; color: #cbd5e1; }
+html[data-theme="dark"] .evcr-notice.off { background: #2a1218; border-color: #7f1d1d; color: #fca5a5; }
+html[data-theme="dark"] .evcr-manual { background: #0f1826; border-color: #22304a; }
+html[data-theme="dark"] .evcr-manual-label { color: #cbd5e1; }
+html[data-theme="dark"] .evcr-manual-row input { background: #16233a; border-color: #334155; color: #e2e8f0; }

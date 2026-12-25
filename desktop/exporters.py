@@ -12,6 +12,7 @@ import os
 import re
 from datetime import datetime, timedelta, timezone
 
+import evcr_bridge
 import icons as cue_icons
 
 FORMATS = ["json", "csv", "xml", "txt", "maxnine", "sony", "evcr"]
@@ -538,14 +539,24 @@ def title_match_key(text) -> str:
 
 
 def render_evcr_payload(doc: dict) -> dict:
-    """E-VCR 재생목록 JSON 페이로드 — 방송일·프로그램명·큐시트 순서별 매칭 힌트."""
+    """E-VCR 재생목록 JSON 페이로드 — 방송일·프로그램명·큐시트 순서별 매칭 힌트.
+
+    항목마다 사전 지정 클립을 함께 보낸다.
+      * slot_status "assigned" + evcr_clip {id, name, path, duration_s, status} → 그 클립을 재생
+      * slot_status "empty"    + evcr_clip null                                  → E-VCR 에서 빈 슬롯을 채움
+    하위 호환: 기존 필드(order·title_match_key…)는 그대로 둔다.
+    """
     items = []
+    assigned = 0
     for idx, it in enumerate(doc.get("items") or [], start=1):
         title = str(it.get("title") or "")
         try:
             dur = int(it.get("duration_sec") or 0)
         except (TypeError, ValueError):
             dur = 0
+        clip = evcr_bridge.clean_cue_clip(it.get("evcr_clip"))
+        if clip:
+            assigned += 1
         items.append({
             "order": int(it.get("order") or idx),
             "article_id": str(it.get("article_id") or ""),
@@ -561,6 +572,8 @@ def render_evcr_payload(doc: dict) -> dict:
             "custom": bool(it.get("custom")),
             "float": bool(it.get("float")),
             "break": bool(it.get("break")),
+            "slot_status": "assigned" if clip else "empty",
+            "evcr_clip": clip,
         })
     return {
         "format": "evcr-playlist/1.0",
@@ -572,6 +585,7 @@ def render_evcr_payload(doc: dict) -> dict:
         "status": str(doc.get("status") or "draft"),
         "generated_at": str(doc.get("generated_at") or ""),
         "item_count": len(items),
+        "summary": {"total": len(items), "assigned": assigned, "empty": len(items) - assigned},
         "items": items,
     }
 

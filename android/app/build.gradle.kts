@@ -26,8 +26,8 @@ android {
         applicationId = "com.newsdesk.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = (System.getenv("NEWSDESK_VERSION_CODE") ?: "17").toInt()
-        versionName = System.getenv("NEWSDESK_VERSION_NAME") ?: "2.1.7"
+        versionCode = (System.getenv("NEWSDESK_VERSION_CODE") ?: "18").toInt()
+        versionName = System.getenv("NEWSDESK_VERSION_NAME") ?: "2.1.8"
         buildConfigField("String", "GOOGLE_CLIENT_ID", "\"${googleClientId()}\"")
     }
 

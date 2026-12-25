@@ -235,3 +235,16 @@
 - `desktop/store.py _cue_snapshot_item`: 큐시트 저장 시 사용자가 고른 형식(`CUE_FORMATS`)을 기사 종류로 되돌리던 버그 수정.
 - 버전 2.1.7 (Android versionCode 17) · 캐시 버스팅 `?v=2.1.7` (index·prompter·viewer·print 전부).
 - 테스트: `tests/test_v216_b4_wysiwyg.py` 새 패널 UX·레이아웃 회귀(머리말 중심좌표·제목 가시 폭·잘림 0·인쇄 편집요소 0) 갱신 — 전체 pytest 통과.
+
+## 11. v2.1.8 Auto-News 적용 기록 (참고)
+
+- 사용자 요청: Auto-News(뉴스데스크)에서 **E-VCR(Play-Recoder) 서버의 클립 목록을 조회해 큐시트 항목별로 사전 지정**하고, 비워 둔 항목은 **빈 슬롯**으로 E-VCR 에 넘겨 E-VCR 에서 채우게 한다. (`Play-Recoder` 저장소는 수정하지 않음 — 연동 규약은 `docs/EVCR_BRIDGE.md`.)
+- `desktop/evcr_bridge.py`(신규): `GET {E-VCR}/api/clips` 조회(`fetch_clips`)·응답 정규화(`normalize_clip` — `id/name/path/duration_s` 별칭 허용)·큐시트 저장값 정리(`clean_cue_clip` — 비면 `None`)·집계(`summarize`).
+- `desktop/store.py`: `DEFAULT_SETTINGS["evcr"] = {server_url:"", timeout_sec:3, cache_sec:30}` · 설정 저장/공개(`settings_public.evcr`) · 항목 필드 `evcr_clip`/`evcr_slot` 보존(`_normalize_cue`·`_cue_snapshot_item`·`_cue_custom_item`·`save_cuesheet`·`cuesheet_script`) · `set_item_evcr_clip()`.
+- `desktop/server.py`: `GET /api/evcr/clips`(프록시·캐시 30초·`?refresh=1`, 미설정 `unconfigured`·실패 `offline`+캐시 폴백, 항상 200 JSON) · `POST /api/cuesheets/<date>/<news>/items/<item>/evcr-clip`(데스크).
+- `desktop/exporters.py render_evcr_payload`: 항목별 `slot_status`(`assigned`/`empty`) · `evcr_clip`(객체/`null`) · `summary {total, assigned, empty}` 추가(기존 필드 유지). `docs/sync.js` 정적 데모 엔진·`renderExport('evcr')` 도 같은 규칙으로 맞춤.
+- `docs/index.html`: 설정 탭 `#panel-evcr`(서버 주소·연결 테스트/새로고침·상태 칩·클립 미리보기) · `#evcr-modal`(검색·목록·사전 지정·`빈 슬롯으로 두기`·수동 클립명).
+- `docs/app.js`: 기본 편집 행 `clipbadge`(`빈 슬롯 · 클립 지정` / `클립명`) · B4 우측 패널 `E-VCR 클립` 구역(`data-b4s="evcr-pick"` / `"evcr-clear"`) · `openEvcrPicker`/`renderEvcrPicker`/`assignEvcrClip` · 내보내기 토스트에 `사전 지정 N건 · 빈 슬롯 M건`.
+- `docs/styles_v2.css`: `.clipbadge`·`.b4s-evcr-*`·`.evcr-*` + 다크 테마 규칙.
+- 버전 2.1.8 (Android versionCode 18) · 캐시 버스팅 `?v=2.1.8` (index·prompter·viewer·print 전부).
+- 테스트: `tests/test_v218_evcr_bridge.py` 신규(정적 · 가짜 E-VCR HTTP 서버 API · 오프라인 폴백 · Playwright 스크린샷 `an_evcr_settings.png`·`an_evcr_b4_panel.png`(+dark)·`an_evcr_picker.png`·`an_evcr_picker_offline.png`) — 전체 pytest 통과.

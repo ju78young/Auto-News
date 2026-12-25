@@ -56,6 +56,9 @@
     // v2.1.7 — B4 편집은 시트+우측 '선택 항목 편집' 패널(cueB4Sel) · 패널 접기(cueSideCollapsed)
     cueMode: cueModeFromStorage(),
     cueB4Sel: null, cueB4Row: null, deepItem: '', cuePoolCollapsed: false, cueSideCollapsed: false,
+    // v2.1.8 — E-VCR(Play-Recoder) 클립 목록·선택 모달
+    evcr: { loaded: false, status: 'unconfigured', clips: [], count: 0, message: '', fetchedAt: '', serverUrl: '' },
+    evcrItemId: null, evcrQ: '',
   };
   const isDesk = () => {
     const role = (S.me || {}).role || '';
@@ -454,7 +457,7 @@
     const cls = mode === 'drive' ? 'mode-drive' : isCloud ? 'mode-cloud'
       : mode === 'demo' ? 'mode-demo' : 'mode-local';
     [chip, chip2].forEach(el => { if (el) { el.textContent = label; el.className = 'chip ' + cls; } });
-    const ver = (S.status && S.status.version) || '2.1.7';
+    const ver = (S.status && S.status.version) || '2.1.8';
     if ($('#app-ver')) $('#app-ver').textContent = 'v' + ver;
     if ($('#server-chip')) {
       const okServer = API.mode === 'server';
@@ -2054,6 +2057,28 @@
     box.innerHTML = `<div><b style="color:#111827">${esc(S.me.name)}</b> · ${esc(roleLabelOf(role))}</div><div style="margin-top:3px">${esc(desc)}</div>`;
   }
 
+  /* ───────────── v2.1.8 — E-VCR(Play-Recoder) 클립 사전 지정 ─────────────
+     큐시트 항목마다 evcr_clip 을 보관한다. 비어 있으면 빈 슬롯(evcr_clip:null)으로 내보내
+     E-VCR(Play-Recoder)에서 채운다. 제 목 칸은 건드리지 않고, 기본 편집 행에는 작은 상태 배지,
+     B4 편집은 우측 '선택 항목 편집' 패널에서 고른다. */
+  function evcrClipOf(it) {
+    const c = it && it.evcr_clip;
+    return (c && (c.name || c.id)) ? c : null;
+  }
+  function evcrTitleMatchKey(t) {
+    return String(t || '').replace(/[^0-9A-Za-z가-힣]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 80);
+  }
+  function evcrClipBadge(it) {
+    const clip = evcrClipOf(it);
+    const name = clip ? (clip.name || clip.id) : '';
+    const title = clip ? ('E-VCR 클립 지정됨: ' + name + ' — 누르면 바꾸기') : '빈 슬롯 — E-VCR에서 채우기 · 누르면 클립 지정';
+    return `<button type="button" class="clipbadge ${clip ? 'assigned' : 'empty'}" data-act="evcr-clip" title="${escAttr(title)}" aria-label="E-VCR 클립">`
+      + '<span class="cb-ico" aria-hidden="true">🎞</span>'
+      + (clip ? `<span class="cb-name">${esc(name)}</span>`
+              : '<span class="cb-state">빈 슬롯</span><span class="cb-cta">클립 지정</span>')
+      + '</button>';
+  }
+
   function renderCue() {
     const c = S.cue || { items: [] };
     const locked = !!(c.locked || c.status === 'confirmed');
@@ -2190,6 +2215,7 @@
               ${kindBadge(it)}
               ${it.author ? `<span class="meta-a">${esc(it.author)}</span>` : ''}
               ${it.clip_id ? `<span class="meta-clip">클립 ${esc(it.clip_id)}</span>` : ''}
+              ${evcrClipBadge(it)}
               ${it.est_read_sec ? `<span class="meta-est" title="공백 제외 ${(it.char_count || 0).toLocaleString()}자 ÷ ${cpm}자/분">낭독 ${esc(it.est_read_text || mmss(it.est_read_sec))}</span>` : ''}
               ${marksLine(it, dis)}
             </div>
@@ -2724,6 +2750,27 @@
     const fmtOpts = ['', '단신', '리포트', '스트레이트', '앵커리드', '전화', '중계', '대담', '인터뷰', '스팟', '영상', '자막'];
     const fmts = fmtOpts.includes(fmtCur) ? fmtOpts : fmtOpts.concat([fmtCur]);
     const fmtHtml = fmts.map(f => `<button type="button" class="b4s-chip${f === fmtCur ? ' on' : ''}" data-b4s-fmt="${escAttr(f)}" aria-pressed="${f === fmtCur ? 'true' : 'false'}" ${ro ? 'disabled' : ''}>${f ? esc(f) : '형식 없음'}</button>`).join('');
+    // v2.1.8 — E-VCR 클립 사전 지정 구역(상태·클립 선택·비우기). 제 목 칸은 건드리지 않는다.
+    const evcrClip = evcrClipOf(it);
+    const evcrMeta = evcrClip
+      ? (evcrClip.manual ? '수동 클립명' : ('ID ' + esc(evcrClip.id || '—') + (evcrClip.duration_s ? ' · ' + mmss(evcrClip.duration_s) : '')))
+      : ('제목 매칭 힌트 ' + esc(evcrTitleMatchKey(it.title)));
+    const evcrHtml = `
+      <section class="b4s-sec b4s-evcr${evcrClip ? ' on' : ''}" data-b4s-evcr>
+        <div class="b4s-sec-h"><b>E-VCR 클립</b><span>비우면 빈 슬롯 → E-VCR에서 채움</span></div>
+        <div class="b4s-evcr-state ${evcrClip ? 'assigned' : 'empty'}" id="b4s-evcr-state">
+          <span class="b4s-evcr-ico" aria-hidden="true">🎞</span>
+          <span class="b4s-evcr-txt">
+            <b>${evcrClip ? '지정됨' : '빈 슬롯'}</b>
+            <span>${evcrClip ? esc(evcrClip.name || evcrClip.id) : 'E-VCR에서 채우기'}</span>
+          </span>
+        </div>
+        <div class="b4s-evcr-btns">
+          <button type="button" class="b4s-btn primary" data-b4s="evcr-pick" ${ro ? 'disabled' : ''}>클립 선택…</button>
+          <button type="button" class="b4s-btn" data-b4s="evcr-clear" ${ro || !evcrClip ? 'disabled' : ''}>비우기</button>
+        </div>
+        <div class="b4s-evcr-meta">${evcrMeta}</div>
+      </section>`;
     const groupsHtml = NDC.SYMBOL_GROUPS.map(g => {
       const active = st.group === g.id;
       const syms = g.keys.map(k => {
@@ -2737,6 +2784,7 @@
     }).join('');
     body.innerHTML = `
       <div class="b4s-item"><span class="b4s-no">No.${String(it.order).padStart(2, '0')}</span><b class="b4s-name" title="${escAttr(it.title || '')}">${esc(it.title || '(제목 없음)')}</b></div>
+      ${evcrHtml}
       <section class="b4s-sec${st.group === 'video' ? ' active' : ''}">
         <div class="b4s-sec-h"><b>아나운서</b><span>VIDEO 칸 — 누가 읽는지</span></div>
         <div class="b4s-anchors">${anchorHtml}</div>
@@ -3178,6 +3226,8 @@
       if (act === 'clear') { closeB4Panel(); return; }
       if (act === 'rowedit') { if (st) openB4RowModal(st.itemId); return; }
       if (act === 'pick') { if (st && cueWritableNow()) openArticlePicker(st.itemId, 'replace'); return; }
+      if (act === 'evcr-pick') { if (st) openEvcrPicker(st.itemId); return; }
+      if (act === 'evcr-clear') { if (st) await assignEvcrClip(st.itemId, null); return; }
     }));
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
@@ -3651,8 +3701,184 @@
     });
   }
 
+  /* ───────────── v2.1.8 — E-VCR(Play-Recoder) 클립 선택 모달 · 설정 연동 ───────────── */
+  function renderEvcrSettings() {
+    const E = S.evcr || {};
+    const st = E.status || 'unconfigured';
+    const chip = $('#evcr-status');
+    if (chip) {
+      chip.textContent = st === 'connected' ? ('연결됨 · 클립 ' + (E.count || 0) + '개') : st === 'offline' ? '오프라인' : '미연결';
+      chip.className = 'chip evcr-chip ' + (st === 'connected' ? 'ok' : st === 'offline' ? 'off' : 'idle');
+    }
+    const res = $('#evcr-result');
+    if (res) {
+      const parts = [];
+      if (E.message) parts.push(E.message);
+      if (E.serverUrl || E.server_url) parts.push('주소 ' + (E.serverUrl || E.server_url));
+      if (E.fetchedAt || E.fetched_at) parts.push('조회 ' + (E.fetchedAt || E.fetched_at));
+      res.textContent = parts.join(' · ');
+    }
+    const prev = $('#evcr-clip-preview');
+    if (prev) {
+      const clips = E.clips || [];
+      prev.innerHTML = clips.length
+        ? clips.slice(0, 8).map(c => '<span class="evcr-mini-clip">🎞 ' + esc(c.name || c.id) + '</span>').join('')
+          + (clips.length > 8 ? '<span class="evcr-mini-more">외 ' + (clips.length - 8) + '개</span>' : '')
+        : '';
+    }
+  }
+
+  async function refreshEvcrSettings(force) {
+    try { S.evcr = Object.assign({ loaded: true }, await API.evcrClips(!!force)); }
+    catch (e) {
+      S.evcr = { loaded: true, ok: false, status: 'offline', clips: [], count: 0,
+                 message: (e && e.message) || 'E-VCR 서버 상태를 확인하지 못했습니다.' };
+    }
+    S.evcr.loaded = true;
+    renderEvcrSettings();
+    return S.evcr;
+  }
+
+  async function saveEvcrServerUrl() {
+    const input = $('#evcr-server-url');
+    const url = (input ? input.value : '').trim();
+    S.settings = await API.saveSettings({ evcr: { server_url: url } });
+    const saved = (S.settings && S.settings.evcr && S.settings.evcr.server_url) || '';
+    if (input) input.value = saved;
+    return saved;
+  }
+
+  const assignEvcrClip = guard(async (itemId, clip) => {
+    if (!cueWritableNow()) return toast('편성은 데스크가 편집 가능한 상태(잠금 해제)에서만 됩니다.');
+    S.cue = await API.setCueEvcrClip(S.cueDate, currentNews(), itemId, clip);
+    renderCue();
+    const c = evcrClipOf(cueItemById(itemId));
+    if (c) toast('E-VCR 클립 지정 — ' + (c.name || c.id));
+    else toast('E-VCR 클립을 비웠습니다 — 빈 슬롯(E-VCR에서 채우기)');
+  });
+
+  function openEvcrPicker(itemId) {
+    const it = cueItemById(itemId);
+    const modal = $('#evcr-modal');
+    if (!it || !modal) return;
+    S.evcrItemId = itemId;
+    S.evcrQ = '';
+    const q = $('#evcr-search'); if (q) q.value = '';
+    const cur = evcrClipOf(it);
+    const m = $('#evcr-manual-name'); if (m) m.value = (cur && cur.manual) ? (cur.name || '') : '';
+    modal.classList.remove('hidden');
+    renderEvcrPicker();
+    loadEvcrClipsForPicker(!!S.evcr.loaded);
+  }
+  function closeEvcrPicker() {
+    S.evcrItemId = null;
+    const modal = $('#evcr-modal'); if (modal) modal.classList.add('hidden');
+  }
+  async function loadEvcrClipsForPicker(force) {
+    await refreshEvcrSettings(!!force);
+    renderEvcrPicker();
+  }
+  function renderEvcrPicker() {
+    const modal = $('#evcr-modal');
+    if (!modal || modal.classList.contains('hidden')) return;
+    const it = cueItemById(S.evcrItemId);
+    const cur = evcrClipOf(it);
+    const ro = !cueWritableNow();
+    const E = S.evcr || {};
+    const st = E.status || 'unconfigured';
+    const sub = $('#evcr-sub');
+    if (sub) sub.textContent = it ? ('No.' + it.order + ' · ' + (it.title || '')) : '';
+    const chip = $('#evcr-modal-status');
+    if (chip) {
+      chip.textContent = st === 'connected' ? ('연결됨 · 클립 ' + (E.count || 0) + '개') : st === 'offline' ? '오프라인' : '미연결';
+      chip.className = 'chip evcr-chip ' + (st === 'connected' ? 'ok' : st === 'offline' ? 'off' : 'idle');
+    }
+    const curEl = $('#evcr-current');
+    if (curEl) {
+      curEl.innerHTML = cur
+        ? `<span class="evcr-cur-tag assigned">지정됨</span><b class="evcr-cur-name">🎞 ${esc(cur.name || cur.id)}</b>`
+          + `<span class="evcr-cur-meta">${cur.manual ? '수동 클립명' : esc((cur.id ? 'ID ' + cur.id : '') + (cur.duration_s ? ' · ' + mmss(cur.duration_s) : ''))}</span>`
+        : `<span class="evcr-cur-tag empty">빈 슬롯</span><b class="evcr-cur-name">E-VCR에서 채우기</b>`
+          + `<span class="evcr-cur-meta">제목 매칭 힌트 ${esc(evcrTitleMatchKey(it ? it.title : ''))}</span>`;
+    }
+    const list = $('#evcr-list');
+    if (list) {
+      const clips = E.clips || [];
+      const q = (S.evcrQ || '').trim().toLowerCase();
+      const shown = clips.filter(c => !q || (String(c.name || '') + ' ' + String(c.id || '') + ' ' + String(c.path || '')).toLowerCase().includes(q));
+      if (st === 'unconfigured') {
+        list.innerHTML = '<div class="evcr-notice">E-VCR 서버가 아직 설정되지 않았습니다.<br>설정 탭의 <b>E-VCR 서버 주소</b>를 저장하거나, 아래 <b>수동 클립명 입력</b>으로 지정하세요.<br>클립을 비워 두면 빈 슬롯으로 넘어갑니다.</div>';
+      } else if (st === 'offline') {
+        list.innerHTML = '<div class="evcr-notice off">' + esc(E.message || 'E-VCR 서버에 연결할 수 없습니다.') + '<br>아래 <b>수동 클립명 입력</b>은 서버 없이도 동작합니다.</div>';
+      } else if (!shown.length) {
+        list.innerHTML = '<div class="evcr-empty">' + (clips.length ? '검색 결과가 없습니다.' : 'E-VCR 서버에 등록된 클립이 없습니다. 수동 클립명으로 지정할 수 있습니다.') + '</div>';
+      } else {
+        list.innerHTML = shown.map(c => {
+          const idx = clips.indexOf(c);
+          const on = cur && !cur.manual && ((cur.id && c.id && cur.id === c.id) || (!cur.id && cur.name === c.name));
+          return `<button type="button" class="evcr-item${on ? ' on' : ''}" data-evcr-idx="${idx}" ${ro ? 'disabled' : ''}>`
+            + '<span class="evcr-item-ico" aria-hidden="true">🎞</span>'
+            + `<span class="evcr-item-t"><b>${esc(c.name || c.id)}</b><small>${esc(c.path || c.id || '')}${c.duration_s ? ' · ' + mmss(c.duration_s) : ''}</small></span>`
+            + (on ? '<span class="evcr-on-tag">지정됨</span>' : '<span class="evcr-pick-tag">사전 지정</span>')
+            + '</button>';
+        }).join('');
+      }
+    }
+    const clr = $('#evcr-clear'); if (clr) clr.disabled = ro;
+    const man = $('#evcr-manual-save'); if (man) man.disabled = ro;
+    const mi = $('#evcr-manual-name'); if (mi) mi.disabled = ro;
+    const hint = $('#evcr-foot-hint');
+    if (hint) hint.textContent = ro ? '편성은 데스크가 편집 가능한 상태(잠금 해제)에서만 됩니다.'
+      : '클립을 비우면 빈 슬롯(evcr_clip: null)으로 E-VCR에 전달됩니다.';
+  }
+
+  function bindEvcrPicker() {
+    const modal = $('#evcr-modal');
+    if (!modal) return;
+    const close = () => closeEvcrPicker();
+    $('#evcr-close').addEventListener('click', close);
+    $('#evcr-close2').addEventListener('click', close);
+    modal.addEventListener('click', (e) => { if (e.target === modal) close(); });
+    modal.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } });
+    $('#evcr-search').addEventListener('input', (e) => { S.evcrQ = e.target.value || ''; renderEvcrPicker(); });
+    $('#evcr-refresh').addEventListener('click', guard(async () => {
+      await loadEvcrClipsForPicker(true);
+      const E = S.evcr || {};
+      toast(E.status === 'connected' ? ('E-VCR 클립 목록을 새로고침했습니다 — ' + (E.count || 0) + '개') : (E.message || 'E-VCR 서버에 연결하지 못했습니다.'));
+    }));
+    $('#evcr-list').addEventListener('click', guard(async (e) => {
+      const b = e.target.closest('[data-evcr-idx]');
+      if (!b || !S.evcrItemId) return;
+      const clips = (S.evcr || {}).clips || [];
+      const c = clips[Number(b.dataset.evcrIdx)];
+      if (!c) return;
+      const id = S.evcrItemId;
+      await assignEvcrClip(id, { id: c.id || '', name: c.name || c.id || '', path: c.path || '', duration_s: Number(c.duration_s) || 0 });
+      closeEvcrPicker();
+    }));
+    $('#evcr-manual-save').addEventListener('click', guard(async () => {
+      const name = ($('#evcr-manual-name').value || '').trim();
+      if (!name) return toast('수동 클립명을 입력하세요.');
+      if (!S.evcrItemId) return;
+      const id = S.evcrItemId;
+      await assignEvcrClip(id, { name, manual: true });
+      closeEvcrPicker();
+    }));
+    const manualInput = $('#evcr-manual-name');
+    if (manualInput) manualInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); $('#evcr-manual-save').click(); }
+    });
+    $('#evcr-clear').addEventListener('click', guard(async () => {
+      if (!S.evcrItemId) return;
+      const id = S.evcrItemId;
+      await assignEvcrClip(id, null);
+      closeEvcrPicker();
+    }));
+  }
+
   function bindCue() {
     bindB4Editor();
+    bindEvcrPicker();
     applyCueMode(S.cueMode, false);
     $('#cue-news-tabs').addEventListener('click', guard(async (e) => {
       const add = e.target.closest('[data-news-add]');
@@ -3750,6 +3976,8 @@
         const it = cueItemById(itemId) || {};
         S.cue = await API.setCueFlags(S.cueDate, currentNews(), itemId, { break: !it.break });
         renderCue();
+      } else if (act === 'evcr-clip') {
+        openEvcrPicker(itemId);
       }
     }));
     // 행·제목·빈 줄 클릭 → 기사 선택 팝업(선택 + 미리보기 갱신). 조작 버튼·입력은 제외
@@ -3990,9 +4218,17 @@
         morePop.classList.add('hidden');
         // #cue-skeleton · #cue-snapshot 은 각자 리스너가 처리한다
         if (b.dataset.export) {
-          await API.exportDownload(S.cueDate, currentNews(), b.dataset.export);
-          const fmtName = { json: 'JSON', csv: 'CSV', xml: 'XML', txt: 'TXT', maxnine: 'MaxNine 송출 XML', sony: '소니 큐시트 XML', evcr: 'E-VCR 재생목록 JSON' }[b.dataset.export] || b.dataset.export.toUpperCase();
-          toast(fmtName + ' 파일을 내려받았습니다.');
+          const fmtKey = b.dataset.export;
+          let evcrMsg = '';
+          if (fmtKey === 'evcr') {
+            // v2.1.8 — 사전 지정/빈 슬롯 개수 요약을 토스트에 함께 표시
+            const its = ((S.cue || {}).items || []);
+            const assigned = its.filter(it => !!evcrClipOf(it)).length;
+            evcrMsg = ' — 사전 지정 ' + assigned + '건 · 빈 슬롯 ' + (its.length - assigned) + '건';
+          }
+          await API.exportDownload(S.cueDate, currentNews(), fmtKey);
+          const fmtName = { json: 'JSON', csv: 'CSV', xml: 'XML', txt: 'TXT', maxnine: 'MaxNine 송출 XML', sony: '소니 큐시트 XML', evcr: 'E-VCR 재생목록 JSON' }[fmtKey] || fmtKey.toUpperCase();
+          toast(fmtName + ' 파일을 내려받았습니다.' + evcrMsg);
         } else if (b.dataset.exportFolder) {
           const r = await API.exportToFolder(S.cueDate, currentNews());
           toast('송출 폴더에 저장했습니다: ' + r.dir);
@@ -5126,8 +5362,8 @@
     if ($('#panel-sync')) $('#panel-sync').classList.toggle('hidden', API.mode === 'cloud');
     if ($('#panel-admin-pw')) $('#panel-admin-pw').classList.toggle('hidden', !builtinAdmin);
     if ($('#panel-my-pin')) $('#panel-my-pin').classList.toggle('hidden', builtinAdmin || !isAdmin());
-    if ($('#app-version')) $('#app-version').textContent = 'v' + ((S.status && S.status.version) || '2.1.7');
-    if ($('#app-ver')) $('#app-ver').textContent = 'v' + ((S.status && S.status.version) || '2.1.7');
+    if ($('#app-version')) $('#app-version').textContent = 'v' + ((S.status && S.status.version) || '2.1.8');
+    if ($('#app-ver')) $('#app-ver').textContent = 'v' + ((S.status && S.status.version) || '2.1.8');
     await refreshStatus();
     if (!isAdmin()) return;
     S.settings = await API.getSettings().catch(() => null);
@@ -5143,6 +5379,7 @@
     await loadUsers();
     await loadUbcStatus();
     fillSettingsNew();
+    if (S.view === 'settings') refreshEvcrSettings(false);   // 설정 화면일 때만 — 화면 진입을 막지 않게 뒤에서 갱신
     renderDrive();
     await renderSupabase();
     await renderDeviceCloud();
@@ -5979,8 +6216,11 @@ NEWSDESK_GOOGLE_CLIENT_ID / NEWSDESK_GOOGLE_CLIENT_SECRET 환경변수를 설정
     const inbox = s.inbox || {};
     setv('#set-imap-host', inbox.imap_host || ''); setv('#set-imap-port', inbox.imap_port || 993);
     setv('#set-imap-user', inbox.imap_user || ''); setc('#set-imap-enabled', inbox.imap_enabled);
+    const evcr = s.evcr || {};
+    setv('#evcr-server-url', evcr.server_url || '');
     renderCustomIcons();
     renderSettingsUbcStatus();
+    renderEvcrSettings();
   }
 
   function bindSettingsV2() {
@@ -6027,6 +6267,21 @@ NEWSDESK_GOOGLE_CLIENT_ID / NEWSDESK_GOOGLE_CLIENT_SECRET 환경변수를 설정
         imap_user: $('#set-imap-user').value.trim(), imap_enabled: $('#set-imap-enabled').checked,
       } });
       toast('메일 수신함 설정을 저장했습니다. 비밀번호는 NEWSDESK_INBOX_PASSWORD 환경변수로 넣어 주세요.');
+    }));
+    // v2.1.8 — E-VCR(Play-Recoder) 서버 주소 저장 · 연결 테스트/클립 목록 새로고침
+    const evcrSave = $('#evcr-save');
+    if (evcrSave) evcrSave.addEventListener('click', guard(async () => {
+      await saveEvcrServerUrl();
+      toast('E-VCR 서버 주소를 저장했습니다.');
+      await refreshEvcrSettings(false);
+    }));
+    const evcrTest = $('#evcr-test');
+    if (evcrTest) evcrTest.addEventListener('click', guard(async () => {
+      const inputVal = ($('#evcr-server-url').value || '').trim();
+      const savedVal = (S.settings && S.settings.evcr && S.settings.evcr.server_url) || '';
+      if (inputVal !== savedVal) await saveEvcrServerUrl();
+      const E = await refreshEvcrSettings(true);
+      toast(E.status === 'connected' ? ('E-VCR 연결됨 · 클립 ' + (E.count || 0) + '개') : (E.message || 'E-VCR 서버에 연결하지 못했습니다.'));
     }));
     const icoFile = $('#ico-file');
     let icoDataUrl = '';

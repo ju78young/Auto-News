@@ -32,6 +32,7 @@ from datetime import datetime, timedelta, timezone
 import auth
 import demo_articles
 import demo_samples
+import evcr_bridge
 import exporters
 import icons
 
@@ -256,6 +257,8 @@ DEFAULT_SETTINGS = {
     "ubc": {"mode": "mock", "out_dir": "", "sony_dir": "", "sch_dir": "",
             "program_map": {}, "maxnine_names": {}},
     "inbox": {"imap_host": "", "imap_port": 993, "imap_user": "", "imap_enabled": False},
+    # v2.1.8 — E-VCR(Play-Recoder) 클립 연동: 서버 주소·조회 타임아웃·캐시 TTL(초)
+    "evcr": {"server_url": "", "timeout_sec": 3, "cache_sec": 30},
 }
 
 
@@ -813,7 +816,7 @@ class Store:
         saved = _read_json(self.settings_path, {})
         if isinstance(saved, dict):
             data.update({k: v for k, v in saved.items() if k in DEFAULT_SETTINGS})
-            for block in ("drive", "supabase", "local_cache", "hooks", "ubc", "inbox"):
+            for block in ("drive", "supabase", "local_cache", "hooks", "ubc", "inbox", "evcr"):
                 if isinstance(saved.get(block), dict):
                     merged = dict(DEFAULT_SETTINGS[block])
                     merged.update(saved[block])
@@ -850,6 +853,7 @@ class Store:
         hooks = s.get("hooks") or {}
         ubc = s.get("ubc") or {}
         cache = s.get("local_cache") or {}
+        evcr = s.get("evcr") or {}
         return {
             "channel_title": s["channel_title"],
             "read_cps": self.read_cps,
@@ -877,6 +881,8 @@ class Store:
             "drive": {k: v for k, v in s["drive"].items() if k != "refresh_token"},
             "supabase": {"configured": bool(sb.get("url") and sb.get("anon_key")),
                          "auto_sync_sec": int(sb.get("auto_sync_sec") or 12)},
+            "evcr": {"server_url": evcr_bridge.normalize_server_url(evcr.get("server_url")),
+                     "configured": bool(evcr.get("server_url"))},
         }
 
     def update_settings(self, patch: dict, actor: dict) -> dict:
@@ -979,6 +985,21 @@ class Store:
                         pass
                 if "imap_enabled" in patch["inbox"]:
                     block["imap_enabled"] = bool(patch["inbox"]["imap_enabled"])
+            if isinstance(patch.get("evcr"), dict):
+                block = self._settings["evcr"]
+                if "server_url" in patch["evcr"]:
+                    raw = str(patch["evcr"]["server_url"] or "").strip()
+                    if raw and re.match(r"^[a-z][a-z0-9+.\-]*://", raw, re.I) and not re.match(r"^https?://", raw, re.I):
+                        raise ValidationError("E-VCR 서버 주소는 http:// 또는 https:// 로 시작해야 합니다.")
+                    if " " in raw:
+                        raise ValidationError("E-VCR 서버 주소에는 공백이 없어야 합니다.")
+                    block["server_url"] = evcr_bridge.normalize_server_url(raw)
+                for key, lo, hi in (("timeout_sec", 1, 15), ("cache_sec", 5, 300)):
+                    if key in patch["evcr"]:
+                        try:
+                            block[key] = max(lo, min(hi, int(patch["evcr"][key])))
+                        except (TypeError, ValueError):
+                            pass
             self._save_settings()
         return self.settings_public()
 
@@ -2845,6 +2866,9 @@ class Store:
             it["subtitle_count"] = len(it["subtitles"])
             it["embargo_at"] = str(it.get("embargo_at") or "")
             it["clip_id"] = str(it.get("clip_id") or "")
+            # v2.1.8 — E-VCR 클립 사전 지정(지정됨: 객체 / 빈 슬롯: None)
+            it["evcr_clip"] = evcr_bridge.clean_cue_clip(it.get("evcr_clip"))
+            it["evcr_slot"] = "assigned" if it["evcr_clip"] else "empty"
             it["note"] = str(it.get("note") or "")[:300]
             # v2.0.2 UX — 원고 사본(앵커·본문)·원본 기사 판 번호(옛 큐시트에는 없으므로 빈 값 허용)
             it["anchor"] = str(it.get("anchor") or "")[:20000]
@@ -2991,6 +3015,7 @@ class Store:
             "status": base.get("status") if base.get("status") in ITEM_STATUS else "대기",
             "breaking": bool(base.get("breaking") if "breaking" in base else art.get("breaking")),
             "clip_id": art.get("clip_id", ""),
+            "evcr_clip": evcr_bridge.clean_cue_clip(base.get("evcr_clip")),
             "note": str(base.get("note", ""))[:300],
             "subtitles": _clean_subtitles(art.get("subtitles")),
             "embargo_at": str(art.get("embargo_at") or ""),
@@ -3032,6 +3057,8 @@ class Store:
             out["placeholder"] = bool(base.get("placeholder"))
         if "symbols" in base:
             out["symbols"] = [str(k)[:20] for k in (base.get("symbols") or []) if isinstance(k, str)][:12]
+        if "evcr_clip" in base:
+            out["evcr_clip"] = evcr_bridge.clean_cue_clip(base.get("evcr_clip"))
         return out
 
     def _cue_custom_item(self, raw: dict, base: dict | None = None) -> dict:
@@ -3056,6 +3083,7 @@ class Store:
             "status": (raw.get("status") if raw.get("status") in ITEM_STATUS else base.get("status")) or "대기",
             "breaking": bool(raw.get("breaking", base.get("breaking"))),
             "clip_id": str(raw.get("clip_id") or base.get("clip_id") or "")[:80],
+            "evcr_clip": evcr_bridge.clean_cue_clip(raw.get("evcr_clip") if "evcr_clip" in raw else base.get("evcr_clip")),
             "note": str(raw.get("note") or base.get("note") or "")[:300],
             "anchor": str(raw.get("anchor") if "anchor" in raw else base.get("anchor") or "")[:20000],
             "body": str(raw.get("body") if "body" in raw else base.get("body") or "")[:60000],
@@ -3103,7 +3131,7 @@ class Store:
                             for k in ("title", "type", "duration_sec", "status", "note",
                                       "breaking", "author", "clip_id", "read", "audio",
                                       "prompter", "slate", "icons", "float", "break", "row_kind",
-                                      "fmt", "placeholder", "mic", "anchor", "body", "symbols"):
+                                      "fmt", "placeholder", "mic", "anchor", "body", "symbols", "evcr_clip"):
                                 if k in raw:
                                     merged[k] = raw[k]
                             if "mic" not in raw:
@@ -3113,7 +3141,7 @@ class Store:
                     base = old_by_id.get(raw.get("id")) or old_by_article.get(article_id) or {}
                     merged = dict(base)
                     for k in ("status", "note", "breaking", "read", "audio", "prompter", "slate",
-                              "icons", "float", "break", "row_kind", "fmt", "mic", "symbols"):
+                              "icons", "float", "break", "row_kind", "fmt", "mic", "symbols", "evcr_clip"):
                         if k in raw:
                             merged[k] = raw[k]
                     if "mic" not in raw:
@@ -3582,6 +3610,26 @@ class Store:
             raise ValidationError("바꿀 행 종류(float·break)가 없습니다.")
         return self.set_item_marks(date, news_id, item_id, sub, actor)
 
+    def set_item_evcr_clip(self, date: str, news_id: str | None, item_id: str, clip, actor: dict) -> dict:
+        """큐시트 항목의 E-VCR 클립 사전 지정 — clip 이 None/빈 값이면 빈 슬롯으로 비운다."""
+        if clip is not None and not isinstance(clip, (dict, str)):
+            raise ValidationError("클립 지정 값이 올바르지 않습니다.")
+        clean = evcr_bridge.clean_cue_clip(clip)
+        with self.lock:
+            doc = self.get_cuesheet(date, news_id, create=True)
+            self._cue_writable(doc, actor)
+            found = False
+            target = None
+            for it in doc["items"]:
+                if it["id"] == item_id:
+                    it["evcr_clip"] = clean
+                    target = it
+                    found = True
+            if not found:
+                raise NotFound("큐시트 항목을 찾을 수 없습니다.")
+            return self._write_cue(doc, actor, {
+                "action": "evcr_clip", "title": target.get("title", ""), "item_id": item_id})
+
     def toggle_item_breaking(self, date: str, news_id: str | None, item_id: str, actor: dict) -> dict:
         with self.lock:
             doc = self.get_cuesheet(date, news_id, create=True)
@@ -3710,6 +3758,7 @@ class Store:
                 art_status = ""
                 art_rev = 0
                 art_upd = ""
+            evcr_clip = evcr_bridge.clean_cue_clip(it.get("evcr_clip"))
             items.append({
                 "order": it["order"], "item_id": it["id"], "article_id": art_id,
                 "title": title,
@@ -3720,6 +3769,8 @@ class Store:
                 "start_offset": offset, "start_text": mmss(offset), "status": it["status"],
                 "breaking": bool(it.get("breaking")),
                 "clip_id": clip,
+                "evcr_clip": evcr_clip,
+                "evcr_slot": "assigned" if evcr_clip else "empty",
                 "note": it.get("note", ""),
                 "custom": is_custom,
                 "read": it.get("read", ""), "read_label": it.get("read_label", ""),
