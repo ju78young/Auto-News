@@ -2878,6 +2878,8 @@ class Store:
             # v2.0 — 표준 아이콘 배지 · FLOAT/BREAK 행
             custom_keys = {c["key"] for c in self._load_custom_icons()}
             it["icons"] = icons.clean_keys(it.get("icons"), custom_keys)
+            # v2.1.6 — B4 인쇄지 칸별 이모티콘·방송 기호(문자열 키 목록)
+            it["symbols"] = [str(k)[:20] for k in (it.get("symbols") or []) if isinstance(k, str) and str(k).strip()][:12]
             row_kind = str(it.get("row_kind") or "").strip().lower()
             if row_kind not in ITEM_ROW_KINDS:
                 row_kind = ""
@@ -3026,6 +3028,8 @@ class Store:
             out["mic"] = str(base.get("mic") or "")
         if "placeholder" in base:
             out["placeholder"] = bool(base.get("placeholder"))
+        if "symbols" in base:
+            out["symbols"] = [str(k)[:20] for k in (base.get("symbols") or []) if isinstance(k, str)][:12]
         return out
 
     def _cue_custom_item(self, raw: dict, base: dict | None = None) -> dict:
@@ -3064,7 +3068,8 @@ class Store:
                                 **({"icons": raw["icons"]} if "icons" in raw else {}),
                                 **({"float": raw["float"]} if "float" in raw else {}),
                                 **({"break": raw["break"]} if "break" in raw else {}),
-                                **({"row_kind": raw["row_kind"]} if "row_kind" in raw else {})}),
+                                **({"row_kind": raw["row_kind"]} if "row_kind" in raw else {}),
+                                **({"symbols": raw["symbols"]} if "symbols" in raw else {})}),
         }
 
     def save_cuesheet(self, date: str, news_id: str | None, payload: dict, actor: dict) -> dict:
@@ -3096,7 +3101,7 @@ class Store:
                             for k in ("title", "type", "duration_sec", "status", "note",
                                       "breaking", "author", "clip_id", "read", "audio",
                                       "prompter", "slate", "icons", "float", "break", "row_kind",
-                                      "fmt", "placeholder", "mic", "anchor", "body"):
+                                      "fmt", "placeholder", "mic", "anchor", "body", "symbols"):
                                 if k in raw:
                                     merged[k] = raw[k]
                             if "mic" not in raw:
@@ -3106,7 +3111,7 @@ class Store:
                     base = old_by_id.get(raw.get("id")) or old_by_article.get(article_id) or {}
                     merged = dict(base)
                     for k in ("status", "note", "breaking", "read", "audio", "prompter", "slate",
-                              "icons", "float", "break", "row_kind", "fmt", "mic"):
+                              "icons", "float", "break", "row_kind", "fmt", "mic", "symbols"):
                         if k in raw:
                             merged[k] = raw[k]
                     if "mic" not in raw:
@@ -3505,7 +3510,7 @@ class Store:
             raise ValidationError("VIDEO 아이콘은 " + "/".join(k or "없음" for k in READ_OPTIONS) + " 중 하나입니다.")
         if audio is not None and audio not in AUDIO_OPTIONS:
             raise ValidationError("AUDIO 표시는 " + "/".join(k or "없음" for k in AUDIO_OPTIONS) + " 중 하나입니다.")
-        if not any(k in patch for k in ("read", "audio", "prompter", "slate", "icons", "float", "break", "row_kind", "mic")):
+        if not any(k in patch for k in ("read", "audio", "prompter", "slate", "icons", "float", "break", "row_kind", "mic", "symbols")):
             raise ValidationError("바꿀 표시(read·audio·prompter·slate·icons·float·break·mic)가 없습니다.")
         with self.lock:
             doc = self.get_cuesheet(date, news_id, create=True)
@@ -3524,6 +3529,8 @@ class Store:
                     it["slate"] = str(patch.get("slate") or "").strip()[:SLATE_MAX]
                 if "icons" in patch:
                     it["icons"] = patch.get("icons")
+                if "symbols" in patch:
+                    it["symbols"] = [str(k)[:20] for k in (patch.get("symbols") or []) if isinstance(k, str) and str(k).strip()][:12]
                 if "mic" in patch:
                     mv = patch.get("mic")
                     if isinstance(mv, bool):
@@ -3719,6 +3726,7 @@ class Store:
                 "video_anchor": it.get("video_anchor", ""), "video_vcr": bool(it.get("video_vcr")),
                 "prompter": bool(it.get("prompter")), "slate": it.get("slate", ""),
                 "icons": it.get("icons") or [], "icon_badges": it.get("icon_badges") or [],
+                "symbols": it.get("symbols") or [],
                 "float": bool(it.get("float")), "break": bool(it.get("break")),
                 "row_kind": it.get("row_kind", ""), "row_kind_label": it.get("row_kind_label", ""),
                 "fmt": it.get("fmt", ""), "fmt_label": it.get("fmt_label", ""),

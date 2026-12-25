@@ -14,6 +14,8 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="stylesheet" href="styles.css">
 <link rel="stylesheet" href="styles_v2.css?v=2.1.5">
+<link rel="stylesheet" href="print.css?v=2.1.6">
+<link rel="stylesheet" href="print_v2.css?v=2.1.6">
 </head>
 <body>
 
@@ -160,7 +162,7 @@
     <button type="button" data-view="settings" id="nav-settings"><svg class="ic"><use href="#i-settings"/></svg><span>설정</span></button>
     <span class="nav-spacer"></span>
     <span class="nav-today" id="nav-today"></span>
-    <a class="nav-jump nav-prompter primary" id="nav-prompter" href="prompter.html" target="_blank" title="프롬프터 열기 (선택한 날짜·뉴스)"><svg class="ic"><use href="#i-play"/></svg><span>프롬프터</span></a>
+    <a class="nav-jump nav-prompter primary" id="nav-prompter" href="prompter.html" title="프롬프터 열기 (지금 큐시트로 바로)"><svg class="ic"><use href="#i-play"/></svg><span>프롬프터</span></a>
     <a class="nav-jump" id="nav-viewer" href="viewer.html" target="_blank" title="태블릿 생방송 큐시트 뷰어"><svg class="ic"><use href="#i-cuesheet"/></svg><span>태블릿 뷰어</span></a>
   </nav>
 
@@ -259,6 +261,10 @@
           <button type="button" class="btn tiny ghost" id="cue-next" aria-label="다음날">›</button>
           <button type="button" class="btn tiny ghost" id="cue-today">오늘</button>
         </div>
+        <div class="cueseg" id="cue-mode-toggle" role="group" aria-label="큐시트 편집 화면 모드">
+          <button type="button" data-cue-mode="basic" class="on" title="기본 3단 편집 — 승인 기사 풀 + 큐시트 표 + 상세 미리보기"><svg class="ic"><use href="#i-cuesheet"/></svg><span>기본 편집</span></button>
+          <button type="button" data-cue-mode="b4" title="실제 B4 인쇄지 그대로 편집 — 왼쪽 기사 풀 + 오른쪽 B4 종이 시트"><svg class="ic"><use href="#i-doc"/></svg><span>B4 인쇄지 편집</span></button>
+        </div>
         <div class="cue-actions">
           <span id="cue-status" class="chip"></span>
           <span id="cue-live-chip" class="chip live-chip hidden" title="실시간 동기화 연결됨">● 실시간</span>
@@ -298,6 +304,8 @@
             </div>
           </div>
           <button type="button" class="btn cue-main-btn print" id="cue-print" title="B4 인쇄 · PDF 저장"><svg class="ic"><use href="#i-print"/></svg>인쇄(B4)</button>
+          <a class="btn cue-main-btn go-prompter" id="cue-go-prompter" href="prompter.html" title="지금 보고 있는 큐시트로 프롬프터를 바로 열고 실행합니다"><svg class="ic"><use href="#i-play"/></svg>프롬프터</a>
+          <a class="btn cue-main-btn go-viewer" id="cue-go-viewer" href="viewer.html" target="_blank" title="태블릿 생방송 큐시트 뷰어 열기"><svg class="ic"><use href="#i-cuesheet"/></svg>태블릿 뷰어</a>
           <button type="button" class="btn cue-main-btn primary" id="cue-confirm"><svg class="ic"><use href="#i-check"/></svg>확정</button>
           <button type="button" class="btn cue-main-btn warn hidden" id="cue-unlock"><svg class="ic"><use href="#i-unlock"/></svg>잠금 해제</button>
           <button type="button" class="btn cue-main-btn ok hidden" id="cue-complete"><svg class="ic"><use href="#i-check"/></svg>방송 완료 확정</button>
@@ -320,7 +328,9 @@
       <div class="docker">
         <aside class="picker" id="cue-pool">
           <div class="picker-head">
-            <div class="ph-title"><span class="panel-title"><svg class="ic"><use href="#i-articles"/></svg>승인 기사 풀</span><span id="pick-count" class="pick-count"></span></div>
+            <div class="ph-title"><span class="panel-title"><svg class="ic"><use href="#i-articles"/></svg>승인 기사 풀</span><span id="pick-count" class="pick-count"></span>
+              <button type="button" class="b4-pool-toggle no-print" id="b4-pool-toggle" title="승인 기사 풀 접기/펴기" aria-expanded="true"><span class="pt-ico" aria-hidden="true">◀</span><span class="pt-lbl">접기</span></button>
+            </div>
             <div class="picker-search">
               <input id="pick-q" type="search" placeholder="기사 검색 (제목·기자)" autocomplete="off">
               <select id="pick-status">
@@ -394,6 +404,23 @@
             <div id="cue-perm-body" class="hint tiny">로그인 정보 확인 중…</div>
           </div>
         </aside>
+      </div>
+
+      <!-- v2.1.6 — 'B4 인쇄지 편집' 2단 배치: 왼쪽 승인 기사 풀(접기/펴기) + 오른쪽 실제 B4 인쇄지(#b4-pages.cs-scope).
+           #cue-pool 은 모드 전환 때 JS 가 이 자리(#b4-pool-slot)로 옮긴다(같은 DOM·같은 리스너 유지). -->
+      <div class="b4-docker hidden" id="b4-docker">
+        <div class="b4-pool-slot" id="b4-pool-slot"></div>
+        <div class="b4-main" id="b4-main">
+          <div class="b4-paper-bar no-print">
+            <span class="b4-paper-tag">B4 인쇄지 편집</span>
+            <span class="b4-paper-spec">JIS B4 257×364mm · 28줄/장 · 화면에서 보는 그대로 인쇄됩니다</span>
+            <span class="b4-paper-tip">셀을 누르면 인라인 수정 · <b>⋮⋮</b> 끌어 순서 이동 · 행을 두 번 누르면 상세/행 편집</span>
+            <span class="spacer"></span>
+            <span class="b4-paper-count" id="b4-paper-count"></span>
+          </div>
+          <div class="b4-pages cs-scope" id="b4-pages"></div>
+          <div id="b4-drop-line" class="cue-drop-line b4-drop-line no-print" aria-hidden="true"><span>여기에 놓기</span></div>
+        </div>
       </div>
     </section>
 
@@ -1354,6 +1381,26 @@
   </div>
 </div>
 
+<div id="b4-sym-pop" class="b4-sym-pop hidden no-print" role="dialog" aria-label="이모티콘 · 방송 기호 선택"></div>
+
+<!-- v2.1.6 — B4 인쇄지 편집: 행 상세/편집 모달(행 두 번 클릭 또는 ✎) -->
+<div id="b4-row-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="b4-row-title">
+  <div class="modal-card b4-row-card">
+    <header class="picker-head-row">
+      <div class="picker-title"><span id="b4-row-title">행 편집</span><span id="b4-row-sub" class="hint tiny"></span></div>
+      <button type="button" class="btn tiny ghost" id="b4-row-close">✕ 닫기</button>
+    </header>
+    <div id="b4-row-body" class="b4-row-body"></div>
+    <footer class="picker-foot">
+      <span id="b4-row-hint" class="hint tiny"></span><span class="spacer"></span>
+      <button type="button" class="btn tiny ghost" id="b4-row-detail">기사 상세 · 수정</button>
+      <button type="button" class="btn tiny danger" id="b4-row-del">빼기</button>
+      <button type="button" class="btn tiny ghost" id="b4-row-close2">닫기</button>
+      <button type="button" class="btn tiny primary" id="b4-row-save">저장</button>
+    </footer>
+  </div>
+</div>
+
 <div id="modal" class="modal hidden"><div class="modal-card"><p id="modal-text"></p>
   <div class="row end"><button type="button" class="btn tiny ghost" id="modal-cancel">취소</button>
   <button type="button" class="btn tiny danger" id="modal-ok">확인</button></div></div></div>
@@ -1363,6 +1410,7 @@
 <script src="cloud.js"></script>
 <script src="sync.js?v=2.1.5"></script>
 <script src="tts.js?v=2.1.5"></script>
+<script src="print.js?v=2.1.6"></script>
 <script src="app.js?v=2.1.5"></script>
 <script src="native.js"></script>
 </body>

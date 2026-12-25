@@ -28,6 +28,7 @@ import time
 import traceback
 import urllib.request
 import webbrowser
+from concurrent.futures import ThreadPoolExecutor
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 LOG_NAME = "server.log"
@@ -158,16 +159,67 @@ def current_server_version() -> str:
         return ""
 
 
+def port_open(port: int, host: str = "127.0.0.1", timeout: float = 0.05) -> bool:
+    """TCP 로 포트가 열려 있는지 아주 짧게 확인한다.
+
+    Windows 에서는 닫힌 localhost 포트에 connect 가 SYN 재시도(약 2초)로 늦게 실패한다.
+    timeout 을 0.05초로 끊어 두면 닫힌 포트 12개를 살펴도 몇십 밀리초 안에 끝난다.
+    """
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.settimeout(timeout)
+            return s.connect_ex((host, port)) == 0
+    except OSError:
+        return False
+
+
+# 마지막 스캔 결과 — run() 이 '같은 버전 없음' 뒤 곧바로 '옛 버전 서버' 판정을 할 때
+# 같은 포트 범위를 두 번 훑지 않도록 짧은 동안 보관한다.
+_SCAN_CACHE = {"key": None, "ts": 0.0, "servers": {}}
+_SCAN_CACHE_TTL = 3.0
+
+
+def scan_running_servers(port: int, span: int = 12, probe_timeout: float = 0.05,
+                         health_timeout: float = 0.8) -> dict[int, dict]:
+    """port .. port+span-1 에서 실제로 열린 뉴스 데스크 서버를 **한 번에** 찾는다.
+
+    ① 12개 포트를 ThreadPoolExecutor 로 병렬 TCP 프로브(짧은 timeout) → 닫힌 포트는 즉시 통과
+    ② TCP 가 열린 포트에만 /api/health 를 불러 {port: health_json} 을 돌려준다.
+    """
+    candidates = list(range(port, port + max(1, span)))
+
+    def probe(p: int) -> tuple[int, dict | None]:
+        if not port_open(p, timeout=probe_timeout):
+            return p, None
+        return p, health_info(p, timeout=health_timeout)
+
+    servers: dict[int, dict] = {}
+    workers = min(len(candidates), 16) or 1
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="newsdesk-probe") as pool:
+        for p, info in pool.map(probe, candidates):
+            if info:
+                servers[p] = info
+    _SCAN_CACHE.update(key=(port, span), ts=time.monotonic(), servers=servers)
+    return servers
+
+
+def recent_scan(port: int, span: int = 12) -> dict[int, dict] | None:
+    """방금(3초 안) 같은 범위를 스캔한 결과가 있으면 돌려준다."""
+    if _SCAN_CACHE.get("key") == (port, span) and (time.monotonic() - float(_SCAN_CACHE.get("ts") or 0)) < _SCAN_CACHE_TTL:
+        return dict(_SCAN_CACHE.get("servers") or {})
+    return None
+
+
 def find_running(port: int, span: int = 12, version: str | None = None) -> int | None:
     """떠 있는 뉴스 데스크 서버 포트.
 
     version 을 주면 /api/health 의 버전이 같은 서버만 찾는다 — 버전이 다르면
     옛 서버를 내리고 새 버전으로 교체 기동해야 한다.
+    한 번의 스캔(scan_running_servers)으로 같은 버전·옛 버전을 모두 판별한다.
     """
-    for candidate in range(port, port + span):
-        info = health_info(candidate)
-        if not info:
-            continue
+    servers = scan_running_servers(port, span)
+    for candidate in sorted(servers):
+        info = servers[candidate]
         if version is not None and str(info.get("version") or "") != str(version):
             continue
         return candidate
@@ -355,7 +407,11 @@ def run(args) -> int:
         return 0
     # v2.1.3 — 포트를 잡고 있는 서버가 옛 버전이면 정상 종료시킨 뒤 새 버전을 띄운다.
     # (재설치·업데이트 후 옛 서버가 남아 '없는 주소입니다 (404)'가 계속되던 문제)
-    stale = find_running(args.port)
+    # 위 find_running 이 방금 스캔한 결과를 그대로 쓴다(같은 포트 범위를 두 번 훑지 않는다).
+    servers = recent_scan(args.port, 12)
+    if servers is None:
+        servers = scan_running_servers(args.port, 12)
+    stale = min(servers) if servers else None
     if stale is not None:
         cur = cur_ver or "?"
         old = server_version(stale) or "?"

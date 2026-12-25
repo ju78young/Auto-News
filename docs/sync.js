@@ -1224,6 +1224,7 @@
         if (patch.audio !== undefined && Object.prototype.hasOwnProperty.call(AUDIO_TEXT, patch.audio)) it.audio = patch.audio;
         if (patch.prompter !== undefined) it.prompter = !!patch.prompter;
         if (patch.slate !== undefined) it.slate = String(patch.slate || '').slice(0, 6);
+        if (patch.symbols !== undefined) it.symbols = Array.isArray(patch.symbols) ? patch.symbols.slice(0, 12).map(k => String(k).slice(0, 20)) : [];
         c.updated_at = nowISO(); c.rev++; save(d); return normalizeCue(c);
       },
       async cuePresets() {

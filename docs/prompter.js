@@ -17,6 +17,10 @@
   let API = null;
   let news = qs.get('news') || '';
   let date = qs.get('date') || '';
+  // v2.1.6 — 큐시트의 ▷ 프롬프터 버튼에서 바로 넘어오면(autostart=1) 그 큐시트로 즉시 실행한다
+  const autostart = qs.get('autostart') === '1';
+  let startItem = qs.get('item') || qs.get('start') || '';
+  let autoStarted = false;
   let script = null;
   let playing = false;
   let speed = Number(localStorage.getItem('nd.p.speed') || 40);
@@ -207,6 +211,34 @@
     initTts();
     watchEvents();
     startPolling();
+    setTimeout(applyAutoStart, 80);
+  }
+
+  /* 큐시트에서 넘어온 즉시 실행: 선택한 행부터 보여 주고 autostart=1 이면 자동 스크롤을 바로 시작 */
+  function applyAutoStart() {
+    if (autoStarted) return;
+    autoStarted = true;
+    const items = shownItems || [];
+    if (startItem) {
+      let idx = items.findIndex(it => String(it.item_id || it.id || '') === String(startItem));
+      if (idx < 0) idx = items.findIndex(it => String(it.article_id || '') === String(startItem));
+      if (idx >= 0) {
+        const el = document.getElementById('it-' + idx);
+        if (el) {
+          document.querySelectorAll('.item.start-focus').forEach(x => x.classList.remove('start-focus'));
+          el.classList.add('start-focus');
+          window.scrollTo(0, Math.max(0, el.getBoundingClientRect().top + window.scrollY - 108));
+          activeIndex = idx;
+          document.body.dataset.activeIndex = String(idx);
+          document.querySelectorAll('#jump button').forEach((b, i) => b.classList.toggle('on', i === idx));
+          window.__activeIndex = idx;
+        }
+      }
+    }
+    if (autostart && items.length && voiceMode === 'off') {
+      play();
+      toast('큐시트에서 바로 왔습니다 — 자동 스크롤 실행 중');
+    }
   }
 
   function bind() {
@@ -375,6 +407,9 @@
     u.searchParams.set('date', date);
     u.searchParams.set('news', news);
     history.replaceState(null, '', u.toString());
+    // '← 큐시트로' — 보던 날짜·뉴스의 큐시트로 정확히 돌아간다
+    const bk = $('#pback');
+    if (bk) bk.href = 'index.html?view=cuesheet&date=' + encodeURIComponent(date) + '&news=' + encodeURIComponent(news);
   }
 
   async function loadBranding() {

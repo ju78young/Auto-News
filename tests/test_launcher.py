@@ -222,6 +222,86 @@ class LauncherTest(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(opened, [f"http://127.0.0.1:{self.port}/"])   # 상태 창이 아니라 본 화면
 
+    def test_13_cold_scan_single_fast_pass(self):
+        """닫힌 포트 12개 콜드 스캔 — 1초 미만, /api/health 는 열린 포트에만 호출."""
+        # 연속 12개가 모두 닫힌 포트 구간을 찾는다
+        base = None
+        for cand in range(24000, 60000, 37):
+            if all(not launcher.port_open(cand + i) for i in range(12)):
+                base = cand
+                break
+        self.assertIsNotNone(base, "닫힌 포트 구간을 찾지 못했습니다")
+        start = time.perf_counter()
+        servers = launcher.scan_running_servers(base, 12)
+        elapsed = time.perf_counter() - start
+        self.assertEqual(servers, {})
+        self.assertLess(elapsed, 1.0, f"콜드 스캔이 {elapsed:.2f}s 걸렸습니다")
+        # Windows 처럼 닫힌 포트 health 호출이 1.2초씩 멈추는 상황을 흉내내도
+        # 열린 포트가 없으면 health_info 는 한 번도 불리지 않는다(예전: 12 x 2 x 1.2 = 28.8초)
+        calls = []
+        orig = launcher.health_info
+
+        def slow_health(port, timeout=1.2):
+            calls.append(port)
+            time.sleep(1.2)
+            return None
+
+        launcher.health_info = slow_health
+        try:
+            start = time.perf_counter()
+            self.assertIsNone(launcher.find_running(base, 12, version="9.9.9"))
+            self.assertIsNone(launcher.find_running(base, 12))
+            elapsed2 = time.perf_counter() - start
+        finally:
+            launcher.health_info = orig
+        self.assertEqual(calls, [])
+        self.assertLess(elapsed2, 0.5, f"느린 환경 흉내에서도 {elapsed2:.2f}s")
+        # 한 번 스캔한 결과를 recent_scan 이 그대로 재사용한다(run() 의 옛 버전 판정 — 두 번째 스캔 없음)
+        self.assertEqual(launcher.recent_scan(base, 12), {})
+
+    def test_14_scan_finds_open_server_with_version(self):
+        """열린 포트의 /api/health 만 불러 버전까지 한 번에 판별한다."""
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        class H(BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = json.dumps({"app": "NewsDesk", "version": "2.1.5"}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *a):
+                pass
+
+        port = free_port()
+        srv = ThreadingHTTPServer(("127.0.0.1", port), H)
+        th = threading.Thread(target=srv.serve_forever, daemon=True)
+        th.start()
+        try:
+            call = {"n": 0}
+            orig = launcher.health_info
+
+            def counting(port_, timeout=1.2):
+                call["n"] += 1
+                return orig(port_, timeout)
+
+            launcher.health_info = counting
+            try:
+                servers = launcher.scan_running_servers(port, 3)
+                self.assertIn(port, servers)
+                self.assertEqual(servers[port]["version"], "2.1.5")
+                self.assertEqual(call["n"], 1, "열린 포트 1개에만 health 를 불러야 한다")
+                self.assertEqual(launcher.find_running(port, 3, version="2.1.5"), port)
+                self.assertIsNone(launcher.find_running(port, 3, version="0.0.1"))
+            finally:
+                launcher.health_info = orig
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
     def test_99_shutdown_stops_server(self):
         """/api/shutdown 은 서버를 정상 종료한다(창 닫기와 다르다)."""
         req = urllib.request.Request(self.base + "/api/shutdown", data=b"{}", method="POST",
