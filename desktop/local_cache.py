@@ -57,6 +57,11 @@ class LocalCache:
                     "CREATE TABLE IF NOT EXISTS docs ("
                     " key TEXT PRIMARY KEY, kind TEXT, updated_at TEXT, rev INTEGER, body TEXT)")
                 conn.execute("CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT)")
+                # v2.1.9 — 자주 쓰는 조회(종류별·최신순·판번호)에 맞춘 인덱스. 이미 있는 DB에도 IF NOT EXISTS 로 추가된다.
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_docs_kind ON docs(kind)")
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_docs_kind_updated ON docs(kind, updated_at DESC)")
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_docs_updated ON docs(updated_at DESC)")
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_docs_rev ON docs(rev DESC)")
                 conn.commit()
             finally:
                 conn.close()

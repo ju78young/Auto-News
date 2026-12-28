@@ -75,6 +75,16 @@
   };
   const pad2 = (n) => String(n).padStart(2, '0');
   const splitList = (v, sep) => String(v || '').split(sep || /[,\s#]+/).map(x => x.trim().replace(/^#/, '')).filter(Boolean);
+  /* v2.1.9 — 고빈도 input(검색·필터·미리보기·방송시간 계산)을 한 번에 묶어 DOM 재렌더를 줄이는 공용 debounce */
+  function debounce(fn, ms) {
+    let timer = null;
+    function wrapped(...args) {
+      clearTimeout(timer);
+      timer = setTimeout(() => { timer = null; fn.apply(this, args); }, Math.max(0, Number(ms) || 0));
+    }
+    wrapped.cancel = () => { clearTimeout(timer); timer = null; };
+    return wrapped;
+  }
 
   function todayStr() {
     const d = new Date();
@@ -1026,11 +1036,7 @@
   });
 
   function bindArticleFilters() {
-    let t = null;
-    $('#f-q').addEventListener('input', (e) => {
-      clearTimeout(t);
-      t = setTimeout(() => { S.filters.q = e.target.value.trim(); loadArticles(); }, 260);
-    });
+    $('#f-q').addEventListener('input', debounce((e) => { S.filters.q = e.target.value.trim(); loadArticles(); }, 260));
     $('#f-type').addEventListener('change', (e) => { S.filters.type = e.target.value; loadArticles(); });
     $('#f-date').addEventListener('change', (e) => { S.filters.date = e.target.value; loadArticles(); });
     $('#status-chips').addEventListener('click', (e) => {
@@ -3621,11 +3627,7 @@
     $('#ap-close').addEventListener('click', closeArticlePicker);
     $('#ap-close2').addEventListener('click', closeArticlePicker);
     ap.addEventListener('click', (e) => { if (e.target === ap) closeArticlePicker(); });
-    let apTimer = null;
-    $('#ap-q').addEventListener('input', (e) => {
-      clearTimeout(apTimer);
-      apTimer = setTimeout(() => { S.apQ = e.target.value.trim(); loadApList(); }, 220);
-    });
+    $('#ap-q').addEventListener('input', debounce((e) => { S.apQ = e.target.value.trim(); loadApList(); }, 220));
     $('#ap-status').addEventListener('change', (e) => { S.apStatus = e.target.value; loadApList(); });
     $('#ap-type').addEventListener('change', (e) => { S.apType = e.target.value; loadApList(); });
     $('#ap-custom').addEventListener('click', () => {
@@ -3840,7 +3842,7 @@
     $('#evcr-close2').addEventListener('click', close);
     modal.addEventListener('click', (e) => { if (e.target === modal) close(); });
     modal.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } });
-    $('#evcr-search').addEventListener('input', (e) => { S.evcrQ = e.target.value || ''; renderEvcrPicker(); });
+    $('#evcr-search').addEventListener('input', debounce((e) => { S.evcrQ = e.target.value || ''; renderEvcrPicker(); }, 150));
     $('#evcr-refresh').addEventListener('click', guard(async () => {
       await loadEvcrClipsForPicker(true);
       const E = S.evcr || {};
@@ -3919,11 +3921,7 @@
       if (S.cue && (S.cue.locked || S.cue.status === 'confirmed')) return toast('확정된 큐시트입니다. 먼저 잠금을 해제하세요.');
       openArticlePicker(null, 'append');
     });
-    let pickTimer = null;
-    $('#pick-q').addEventListener('input', (e) => {
-      clearTimeout(pickTimer);
-      pickTimer = setTimeout(() => { S.pickQ = e.target.value.trim(); loadPicker(); }, 240);
-    });
+    $('#pick-q').addEventListener('input', debounce((e) => { S.pickQ = e.target.value.trim(); loadPicker(); }, 240));
     $('#pick-status').addEventListener('change', (e) => { S.pickStatus = e.target.value; loadPicker(); });
 
     $('#rundown-list').addEventListener('click', guard(async (e) => {
@@ -4591,12 +4589,12 @@
         renderBrkArticles();
       }
     });
-    let qTimer = null;
     const q = $('#brk-q');
-    if (q) q.addEventListener('input', () => { clearTimeout(qTimer); qTimer = setTimeout(() => { S.brk.q = q.value.trim(); loadBrkArticles(); }, 220); });
+    if (q) q.addEventListener('input', debounce(() => { S.brk.q = q.value.trim(); loadBrkArticles(); }, 220));
     const st = $('#brk-status');
     if (st) st.addEventListener('change', () => { S.brk.status = st.value; loadBrkArticles(); });
-    ['#brk-anchor', '#brk-body'].forEach(sel => { const el = $(sel); if (el) el.addEventListener('input', updateBrkEst); });
+    const brkEstDebounced = debounce(updateBrkEst, 120);
+    ['#brk-anchor', '#brk-body'].forEach(sel => { const el = $(sel); if (el) el.addEventListener('input', brkEstDebounced); });
     const banner = $('#cue-breaking-banner');
     if (banner) banner.addEventListener('click', (e) => { if (e.target.closest('[data-brk-clear]')) clearBreakingAll(); });
   }
@@ -4764,6 +4762,7 @@
         uploadEditorFiles(e.dataTransfer.files);
       });
     }
+    const attCapPreview = debounce(() => { renderEditorPreviewAtts(); updateSavedIndicators(); }, 180);
     document.addEventListener('input', (e) => {
       const inp = e.target.closest('[data-att-cap-input]');
       if (!inp || !$('#editor') || $('#editor').classList.contains('hidden')) return;
@@ -4773,8 +4772,7 @@
       const card = inp.closest('.att-card');
       const th = card && card.querySelector('.att-thumb');
       if (th) th.dataset.attCap = a.caption;   // 확대 보기 캡션을 바로 맞춘다(입력 중 재렌더 없이)
-      renderEditorPreviewAtts();
-      updateSavedIndicators();
+      attCapPreview();
     });
     document.addEventListener('click', guard(async (e) => {
       const del = e.target.closest('[data-att-del]');
@@ -4898,12 +4896,8 @@
   function bindCgBoard() {
     const view = $('#view-cgrequests');
     if (!view) return;
-    let qTimer = null;
     const q = $('#cg-q');
-    if (q) q.addEventListener('input', () => {
-      clearTimeout(qTimer);
-      qTimer = setTimeout(() => { S.cgFilter.q = q.value.trim(); loadCgRequests(); }, 220);
-    });
+    if (q) q.addEventListener('input', debounce(() => { S.cgFilter.q = q.value.trim(); loadCgRequests(); }, 220));
     const ad = $('#cg-air-date');
     if (ad) ad.addEventListener('change', () => { S.cgFilter.air_date = ad.value || ''; loadCgRequests(); });
     const chips = $('#cg-status-chips');

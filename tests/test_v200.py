@@ -544,7 +544,7 @@ class ApiV200Test(unittest.TestCase):
         s, cue = self.call("/api/cuesheets/2026-12-22/news1/items", "POST", {"article_id": aid}, desk)
         self.assertEqual(s, 201)
         iid = cue["cuesheet"]["items"][0]["id"]
-        s, cue = self.call("/api/cuesheets/2026-12-22/news1", "PUT", {"target_sec": 360, "staff": {"writer": "박데스크", "anchor": "최앵커", "td": "장주영", "pd": "박PD"}}, desk)
+        s, cue = self.call("/api/cuesheets/2026-12-22/news1", "PUT", {"target_sec": 360, "staff": {"writer": "박데스크", "anchor": "최앵커", "td": "박기술", "pd": "박PD"}}, desk)
         self.assertEqual(s, 200)
         # 편집/송출은 큐시트 편집 불가(403), 데스크는 가능
         s, _ = self.call(f"/api/cuesheets/2026-12-22/news1/items/{iid}/icons", "POST", {"icons": ["af", "lte"]}, editor)

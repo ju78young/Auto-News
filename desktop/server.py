@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import argparse
+import gzip
 import json
 import os
 import platform
@@ -46,6 +47,59 @@ APP_NAME = "NewsDesk"
 KST = timezone(timedelta(hours=9))
 DATE_RX = r"\d{4}-\d{2}-\d{2}"
 NEWS_RX = r"[a-z0-9_]{1,24}"
+
+# v2.1.9 (1단계 최적화) — 정적 자산·JSON 응답 gzip 압축과 ETag/304 캐시 검증
+GZIP_MIN_BYTES = 1024
+GZIP_MIME_EXACT = {
+    "application/json", "application/javascript", "application/x-javascript",
+    "image/svg+xml", "application/manifest+json", "application/xml", "text/xml",
+}
+
+
+def is_compressible_mime(content_type: str) -> bool:
+    """gzip 으로 줄일 수 있는 글자 기반 MIME 인가(PNG·JPEG·ZIP·SSE 등은 제외)."""
+    mt = str(content_type or "").split(";")[0].strip().lower()
+    if not mt:
+        return False
+    if mt.startswith("text/"):
+        return True
+    if mt in GZIP_MIME_EXACT:
+        return True
+    return mt.endswith("+json") or mt.endswith("+xml")
+
+
+def accepts_gzip(header_value: str) -> bool:
+    """Accept-Encoding 헤더에 gzip(또는 *)이 q=0 이 아니게 들어 있는지."""
+    for part in str(header_value or "").split(","):
+        bits = [b.strip() for b in part.split(";") if b.strip()]
+        if not bits or bits[0].lower() not in ("gzip", "*"):
+            continue
+        zero = False
+        for b in bits[1:]:
+            if b.replace(" ", "").lower().startswith("q="):
+                try:
+                    zero = float(b.split("=", 1)[1]) <= 0
+                except ValueError:
+                    zero = False
+        if not zero:
+            return True
+    return False
+
+
+def etag_matches(header_value: str, etag: str) -> bool:
+    """If-None-Match 헤더가 ETag 와 일치하는지(약한 비교 W/ 지원, 목록·* 허용)."""
+    if not header_value:
+        return False
+    want = etag[2:] if etag.startswith("W/") else etag
+    for token in str(header_value).split(","):
+        t = token.strip()
+        if t == "*":
+            return True
+        if t.startswith("W/"):
+            t = t[2:]
+        if t == want:
+            return True
+    return False
 
 
 def log(*args) -> None:
@@ -588,18 +642,34 @@ class Handler(BaseHTTPRequestHandler):
 
     def _json(self, status: int, payload) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        # v2.1.9 — 큰 JSON 응답도 gzip(SSE /api/events 는 _json 을 거치지 않아 압축·버퍼링하지 않는다)
+        if accepts_gzip(self.headers.get("Accept-Encoding", "")) and len(body) >= GZIP_MIN_BYTES:
+            body = gzip.compress(body, compresslevel=6)
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Vary", "Accept-Encoding")
+        else:
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Vary", "Accept-Encoding")
         self.end_headers()
         self.wfile.write(body)
 
     def _binary(self, status: int, body: bytes, content_type: str, extra: dict | None = None) -> None:
+        headers = {"Content-Type": content_type, "Vary": "Accept-Encoding"}
+        if (accepts_gzip(self.headers.get("Accept-Encoding", "")) and is_compressible_mime(content_type)
+                and len(body) >= GZIP_MIN_BYTES):
+            body = gzip.compress(body, compresslevel=6)
+            headers["Content-Encoding"] = "gzip"
+        headers["Content-Length"] = str(len(body))
+        headers.update(extra or {})
         self.send_response(status)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(body)))
-        for k, v in (extra or {}).items():
+        for k, v in headers.items():
             self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
@@ -775,12 +845,36 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(404, {"error": "not_found", "message": "파일이 없습니다."})
         ext = os.path.splitext(target)[1].lower()
         ctype = self.CONTENT_TYPES.get(ext, "application/octet-stream")
+        try:
+            st = os.stat(target)
+        except OSError:
+            return self._json(404, {"error": "not_found", "message": "파일이 없습니다."})
+        base_etag = f'"{st.st_size:x}-{st.st_mtime_ns:x}"'
+        use_gzip = (accepts_gzip(self.headers.get("Accept-Encoding", ""))
+                    and is_compressible_mime(ctype) and st.st_size >= GZIP_MIN_BYTES)
+        etag = base_etag[:-1] + '-gz"' if use_gzip else base_etag
+        inm = self.headers.get("If-None-Match", "")
+        if etag_matches(inm, etag) or etag_matches(inm, base_etag):
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Vary", "Accept-Encoding")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         with open(target, "rb") as f:
             body = f.read()
+        if use_gzip:
+            body = gzip.compress(body, compresslevel=6)
         self.send_response(200)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        # no-cache + ETag → 브라우저가 매번 재검증(바뀌면 새로, 그대로면 304)해 항상 최신을 본다
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("ETag", etag)
+        self.send_header("Vary", "Accept-Encoding")
+        if use_gzip:
+            self.send_header("Content-Encoding", "gzip")
         self.end_headers()
         self.wfile.write(body)
 

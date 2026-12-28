@@ -201,7 +201,7 @@ def seed(c: Client):
     ]
     st, cue = c.call(f"/api/cuesheets/{DATE}/{NEWS}", "PUT", {
         "title": "오늘의 주요 뉴스", "target_sec": 390, "items": items,
-        "staff": {"writer": "박데스크", "anchor": "최앵커", "td": "장주영", "pd": "박PD"},
+        "staff": {"writer": "박데스크", "anchor": "최앵커", "td": "박기술", "pd": "박PD"},
     }, desk)
     # 기사 길이는 원고 분량으로 자동 계산되므로, 실제 실방송 누적보다 목표를 10초 짧게 잡아 +00:10 오버로 맞춘다
     used_sec = cue["cuesheet"].get("used_duration_sec") or 0
