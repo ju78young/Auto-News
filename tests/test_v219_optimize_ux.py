@@ -926,6 +926,18 @@ class V219BrowserTest(unittest.TestCase):
                 page.click('#cue-mode-toggle button[data-cue-mode="basic"]')
                 page.wait_for_selector("#rundown-list .ritem", timeout=8000)
                 page.wait_for_timeout(300)
+                # 시간 오차 바가 스크롤 중 상단(BACK-TIMING 바 아래)에 고정되는지
+                page.evaluate("() => window.scrollTo(0, 900)")
+                page.wait_for_timeout(250)
+                sticky = page.evaluate("""() => { const r = document.querySelector('#cue-delta-bar').getBoundingClientRect();
+                  const b = document.querySelector('#bt-bar').getBoundingClientRect();
+                  return { top: r.top, bottom: r.bottom, btBottom: b.bottom, vh: innerHeight }; }""")
+                self.assertGreaterEqual(sticky["top"], 150, sticky)
+                self.assertLessEqual(sticky["top"], 180, sticky)
+                self.assertGreaterEqual(sticky["top"], sticky["btBottom"] - 2, sticky)
+                self.assertLess(sticky["bottom"], sticky["vh"], sticky)
+                page.evaluate("() => window.scrollTo(0, 0)")
+                page.wait_for_timeout(250)
                 self.clear_selection(page)
                 # <input> 안 우클릭 → 기본 메뉴 유지
                 inp = page.locator("#cue-title")
