@@ -248,3 +248,12 @@
 - `docs/styles_v2.css`: `.clipbadge`·`.b4s-evcr-*`·`.evcr-*` + 다크 테마 규칙.
 - 버전 2.1.8 (Android versionCode 18) · 캐시 버스팅 `?v=2.1.8` (index·prompter·viewer·print 전부).
 - 테스트: `tests/test_v218_evcr_bridge.py` 신규(정적 · 가짜 E-VCR HTTP 서버 API · 오프라인 폴백 · Playwright 스크린샷 `an_evcr_settings.png`·`an_evcr_b4_panel.png`(+dark)·`an_evcr_picker.png`·`an_evcr_picker_offline.png`) — 전체 pytest 통과.
+
+## 12. v2.1.9 Auto-News 적용 기록 (참고)
+
+- 사용자 요청: "오토뉴스 최적화한번하자" → 카드 선택 `⚡ 1단계: 체감 속도·경량화(gzip·ETag·DB 인덱스·icon.svg·debounce·실명 제거)` + "큐시트작성 하는데. 마우스오른쪽버튼 안먹어 삭제. 추가 버튼같은거".
+- 1단계 최적화(`desktop/server.py`·`desktop/local_cache.py`·`docs/app.js`·`docs/icon.svg`): 정적 자산·JSON 응답 `gzip`(>=1 KB, `Accept-Encoding: gzip` 협상, SSE `/api/events`·PNG·ZIP 등 비압축 MIME 제외 — 전송량 `app.js` −75% · `styles_v2.css` −81% · `index.html` −77%) · 정적 파일 `ETag`/`If-None-Match` → `304`(`Cache-Control: no-cache`, `Vary: Accept-Encoding`) · SQLite `idx_docs_kind`·`idx_docs_kind_updated`·`idx_docs_updated`·`idx_docs_rev` 4개(`IF NOT EXISTS`, 기존 DB에도 추가) · `icon.svg` 경량화(300 KB → 14.6 KB, −95%) · 공용 `debounce()` 로 검색·필터·미리보기·방송시간 계산 `input` 8곳 묶음 · 테스트 표본의 실명을 중립 이름으로 교체.
+- 우클릭 컨텍스트 메뉴(`docs/app.js` `bindContextMenu`·`openCtxMenu`·`contextItemsFor`): `#nd-ctx-menu` 하나를 뷰포트 안으로 클램프해 띄우고 바깥 클릭·`Escape`·스크롤·창 blur 시 닫음(키보드 포커스 이동). 기본 편집·B4 큐시트 행(빈 줄 위/아래·복제·위/아래 이동·SKIP·기사 선택·행 상세·기사 수정·E-VCR 클립·삭제) · 큐시트 빈 여백(되돌리기·빈 줄·기사 추가·비기사 항목·새 기사·저장·새로고침·B4 인쇄 미리보기) · 기사 풀 · 기사함 · CG 의뢰 카드 · 수신함 · 공지 · 알림 · 기획 카드 · 화면 공통 빠른 메뉴. 입력칸·`contenteditable`·글자 드래그 선택은 브라우저 기본 메뉴 유지.
+- PD/TD 큐시트 편의 5종: `Ctrl+Z`/`Ctrl+Y` 실행 취소·다시 실행(`CUE_UNDO_MAX = 25`) · 단축키 `Alt+↑/↓`·`Ctrl+D`·`Delete`·`Ctrl+S`(입력칸·모달 열림 시 비활성) · `SKIP(보류)` 비파괴 플래그(`item.skipped` — 상태 `SKIP` 와 별개로 누적 시작·실방송 시간·BACK-TIMING·초과/여유 계산에서 제외, 인쇄·프롬프터·뷰어·내보내기 반영) · 왼쪽 기사 풀 `.pk-used` `편성됨` 배지(편성 즉시 반영, 미편성 기사를 위로) · `#cue-delta-bar` 상단 고정 시간 오차 바(`+MM:SS 초과` 빨강 · `-MM:SS 여유` 파랑 · `딱 맞음` 초록, `SKIP N건 제외`·`되돌리기` 버튼).
+- 버전 2.1.9 (Android versionCode 19) · 캐시 버스팅 `?v=2.1.9` (index·prompter·viewer·print 전부).
+- 테스트: `tests/test_v219_optimize_ux.py` 신규(gzip·ETag/304·인덱스·debounce·우클릭 메뉴·단축키·SKIP·오차 바·편성됨 배지) — 전체 pytest 통과.

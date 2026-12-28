@@ -6,6 +6,11 @@
 기사·큐시트·공지는 **Supabase 클라우드 DB(메인)** 또는 **구글 드라이브**와 양방향 동기화되고,
 전산실 중계서버에는 **로컬 SQLite 캐시**(기본 12초 주기, 5~300초 설정)를 두어 오프라인에서도 그대로 동작합니다.
 
+> **v2.1.9 새 기능 — 1단계 최적화 · 우클릭 컨텍스트 메뉴 · PD/TD 큐시트 편의 5종**
+> · **1단계 최적화** — 정적 자산·JSON 응답 **gzip 압축**(전송량 `app.js` −75% · `styles_v2.css` −81% · `index.html` −77%) · `ETag`/`304` 재검증(`Cache-Control: no-cache`) · SQLite 인덱스 4개(`idx_docs_kind`·`idx_docs_kind_updated`·`idx_docs_updated`·`idx_docs_rev`) · `icon.svg` 경량화(−95%, 300 KB → 14.6 KB) · 고빈도 검색·미리보기 입력 **debounce 8곳** · 테스트 표본의 실명 제거.
+> · **앱 전반 우클릭 컨텍스트 메뉴** — 기본 편집·B4 큐시트(행: 빈 줄 위/아래 추가·복제·위/아래 이동·SKIP(보류)·기사 선택·행 상세 편집·기사 수정·E-VCR 클립 지정/해제·삭제 / 빈 여백: 되돌리기·맨 아래 빈 줄·기사 추가·비기사 항목 추가·새 기사 작성·저장·새로고침·B4 인쇄 미리보기) · 기사함 · 기사 풀 · CG 의뢰 · 수신함 · 공지 · 알림 · 기획 카드. 입력칸·글자 드래그 선택 상태에서는 브라우저 기본 메뉴를 그대로 씁니다.
+> · **PD/TD 큐시트 편의 5종** — `Ctrl+Z`/`Ctrl+Y` **실행 취소·다시 실행(25단계)** · 단축키 `Alt+↑/↓`(위/아래 이동) `Ctrl+D`(복제) `Delete`(삭제) `Ctrl+S`(저장) · **SKIP(보류)** 비파괴 플래그(상태를 바꾸지 않고 누적 방송 시간·실방송·초과/여유 계산에서 제외, 저장·인쇄·프롬프터·뷰어·내보내기에 그대로 반영) · 왼쪽 기사 풀 **`편성됨`** 배지(편성 즉시 반영, 아직 안 쓴 기사를 위로) · 상단 고정 **목표 시간 초과/여유 바**(`+MM:SS 초과` 빨강 / `-MM:SS 여유` 파랑 / `딱 맞음`, `SKIP N건 제외`·`되돌리기` 버튼 포함).
+
 > **v2.1.8 새 기능 — E-VCR(Play-Recoder) 클립 사전 지정 연동 · 빈 슬롯 브리지**
 > · **설정 탭 `E-VCR (Play-Recoder) 클립 연동`** — `E-VCR 서버 주소` 를 저장하고 `[연결 테스트 / 클립 목록 새로고침]` 으로 연결 상태(`연결됨 · 클립 N개` / `미연결` / `오프라인`)를 확인합니다. 백엔드 프록시 `GET /api/evcr/clips` 가 설정된 E-VCR 서버의 `GET /api/clips` 를 조회·캐시(기본 30초, `?refresh=1`)하며, 미설정·오프라인도 200 JSON 상태로 답합니다.
 > · **큐시트 항목 `evcr_clip`** — 항목마다 `{id, name, path, duration_s, status:'assigned'}` 를 보관하고 비우면 `null`(빈 슬롯)로 둡니다. `POST /api/cuesheets/<날짜>/<뉴스>/items/<항목>/evcr-clip` 로 지정·비우기, 기존 `clip_id`·`title_match_key` 는 그대로 유지합니다.
@@ -500,13 +505,13 @@ Playwright 실행에는 브라우저 라이브러리가 필요합니다(Linux �
 
 ```bash
 # 포터블 ZIP (파이썬 런타임 포함)
-python3 desktop/build_pc.py --version 2.1.8
+python3 desktop/build_pc.py --version 2.1.9
 
 # 개인용(로고 미리 적용) — 공개 배포물에는 절대 포함하지 않음
-python3 desktop/build_pc.py --version 2.1.8 --brand-logo path/to/logo.png --personal
+python3 desktop/build_pc.py --version 2.1.9 --brand-logo path/to/logo.png --personal
 
 # Windows 설치파일 (NSIS 필요)
-python3 desktop/build_setup.py --version 2.1.8
+python3 desktop/build_setup.py --version 2.1.9
 ```
 
 릴리즈 자산 이름 규칙: `NewsDesk_Portable_v<버전>.zip`, `NewsDesk_Setup_v<버전>.exe`
