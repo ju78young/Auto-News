@@ -552,6 +552,17 @@ class V219BrowserTest(unittest.TestCase):
                 self.assertEqual(page.inner_text("#cd-target").strip(), used0_text)
                 self.assertEqual(page.get_attribute("#cue-delta-bar", "data-state"), "exact")
                 self.assertEqual(self.cue()["target_sec"], used0_sec)
+                # 목표를 20초 낮추면 빨간 초과(+00:20) → 다시 맞추면 딱 맞음
+                page.fill("#cue-target", mmss(used0_sec - 20))
+                page.press("#cue-target", "Tab")
+                page.wait_for_function("() => document.querySelector('#cue-delta-bar').dataset.state === 'over'", timeout=6000)
+                self.assertEqual(page.inner_text("#cd-val").strip(), "+00:20 초과")
+                over_bg = page.evaluate("() => getComputedStyle(document.querySelector('#cue-delta-bar')).backgroundColor")
+                self.assertEqual(over_bg, "rgb(254, 226, 226)")
+                page.fill("#cue-target", used0_text)
+                page.press("#cue-target", "Tab")
+                page.wait_for_function("() => document.querySelector('#cue-delta-bar').dataset.state === 'exact'", timeout=6000)
+                self.assertEqual(page.inner_text("#cd-val").strip(), "딱 맞음")
 
                 # ② 기본 편집 행 우클릭 메뉴 — 항목·색·뷰포트 안쪽·기본 동작 막음
                 self.clear_selection(page)
@@ -1018,6 +1029,10 @@ class V219BrowserTest(unittest.TestCase):
                 self.menu_click(page, page.locator(f'#article-list .acard[data-id="{cand["id"]}"]'), "큐시트에 추가", 0.5, 0.35)
                 page.wait_for_timeout(600)
                 self.assertIn(cand["id"], {it.get("article_id") for it in self.cue()["items"]})
+                # 왼쪽 기사 풀에 '편성됨' 배지가 즉시 붙는다
+                self.assertTrue(page.evaluate(f"""() => {{
+                  const el = document.querySelector('#pick-list .pickitem[data-id="{cand['id']}"]');
+                  return !!(el && el.classList.contains('used') && el.querySelector('.pk-used')); }}"""))
                 page.click('#mainnav button[data-view="cuesheet"]')
                 page.wait_for_selector("#rundown-list .ritem", timeout=10000)
                 page.wait_for_timeout(400)
@@ -1025,6 +1040,10 @@ class V219BrowserTest(unittest.TestCase):
                 page.keyboard.press("Control+z")
                 page.wait_for_timeout(650)
                 self.assertNotIn(cand["id"], {it.get("article_id") for it in self.cue()["items"]})
+                # 되돌리면 '편성됨' 배지도 사라진다
+                self.assertTrue(page.evaluate(f"""() => {{
+                  const el = document.querySelector('#pick-list .pickitem[data-id="{cand['id']}"]');
+                  return !!(el && !el.classList.contains('used') && !el.querySelector('.pk-used')); }}"""))
                 page.click('#mainnav button[data-view="articles"]')
                 page.wait_for_selector("#article-list .acard", timeout=10000)
                 page.wait_for_timeout(900)
