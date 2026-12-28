@@ -67,6 +67,9 @@ body {
 .loading { color: var(--dim); font-size: 20px; text-align: center; margin-top: 18vh; }
 .item { margin: 0 0 10px; scroll-margin-top: 116px; }
 .item.skip { opacity: .38; }
+.item.skipped { opacity: .5; }
+.item.skipped .ititle { text-decoration: line-through; }
+.item .skipbrk { background: #475569; color: #fff; }
 .item.onair .ihead { border-color: var(--onair); }
 .ihead {
   display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;

@@ -353,8 +353,8 @@ def render_maxnine(doc: dict, air_time: str | None = None, board: int | None = N
 
     num = 0
     for it in doc.get("items") or []:
-        if str(it.get("status") or "대기") == "SKIP" or it.get("float"):
-            continue  # 큐시트 XML 에 SKIP·FLOAT 필드가 없다 → 빼고 내보낸다
+        if str(it.get("status") or "대기") == "SKIP" or it.get("float") or it.get("skipped"):
+            continue  # 큐시트 XML 에 SKIP·FLOAT 필드가 없다 → SKIP(보류) 행도 빼고 내보낸다
         num += 1
         article_id = str(it.get("article_id") or "").strip()
         title = str(it.get("title") or "")
@@ -572,6 +572,7 @@ def render_evcr_payload(doc: dict) -> dict:
             "custom": bool(it.get("custom")),
             "float": bool(it.get("float")),
             "break": bool(it.get("break")),
+            "skipped": bool(it.get("skipped")),
             "slot_status": "assigned" if clip else "empty",
             "evcr_clip": clip,
         })

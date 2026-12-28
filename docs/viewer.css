@@ -110,6 +110,9 @@ body.viewer.light .btheader.under .val { color: #1d4ed8; }
 .vrow.onair { background: var(--onair-bg); border: 1.5px solid var(--onair); box-shadow: inset 5px 0 0 var(--onair); min-height: 68px; opacity: 1; }
 .vrow.next { border: 1.5px solid var(--amber); }
 .vrow.float { border-style: dashed; opacity: .78; }
+.vrow.skipped { opacity: .55; }
+.vrow.skipped .ttl { text-decoration: line-through; }
+.vrow .tag.skp { background: #475569; color: #fff; }
 .vrow.break { background: var(--panel2); }
 .vrow .no { font-size: 16px; font-weight: 900; color: var(--muted); text-align: center; }
 .vrow.onair .no { color: var(--onair-ink); }

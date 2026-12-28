@@ -251,11 +251,11 @@
     let nextIdx = -1;
     if (nowIdx >= 0) {
       for (let i = nowIdx + 1; i < items.length; i++) {
-        if (items[i].status !== 'SKIP' && !items[i].float) { nextIdx = i; break; }
+        if (items[i].status !== 'SKIP' && !items[i].float && !items[i].skipped) { nextIdx = i; break; }
       }
     } else {
       for (let i = 0; i < items.length; i++) {
-        if (!isDone(items[i]) && items[i].status !== 'SKIP') { nextIdx = i; break; }
+        if (!isDone(items[i]) && items[i].status !== 'SKIP' && !items[i].skipped) { nextIdx = i; break; }
       }
     }
 
@@ -296,7 +296,7 @@
       list.innerHTML = items.map((it, i) => {
         const done = isDone(it);
         const cls = [done ? 'done' : '', i === nowIdx ? 'onair' : '', i === nextIdx && i !== nowIdx ? 'next' : '',
-                     it.float ? 'float' : '', it.break ? 'break' : ''].join(' ');
+                     it.float ? 'float' : '', it.break ? 'break' : '', it.skipped ? 'skipped' : ''].join(' ');
         const ck = V.checks[it.id] || {};
         const memo = ck.memo || it.note || '';
         const nsub = it.subtitle_count !== undefined ? it.subtitle_count : (it.subtitles || []).length;
@@ -305,6 +305,7 @@
         else if (i === nextIdx) sub = 'NEXT' + (it.author ? ' · ' + it.author : '') + (it.note ? ' · ' + it.note : '');
         else sub = [it.author || (it.custom ? '비기사 프리셋' : ''), memo, nsub ? `자막 ${nsub}건` : ''].filter(Boolean).join(' · ');
         const tags = (it.breaking ? '<span class="tag on">속보</span>' : '')
+          + (it.skipped ? '<span class="tag skp">SKIP</span>' : '')
           + (it.float ? '<span class="tag fx">FLOAT</span>' : '')
           + (it.break ? '<span class="tag brk">BREAK</span>' : '')
           + (it.fmt ? `<span class="tag fmt">${esc(it.fmt)}</span>` : '')

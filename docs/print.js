@@ -255,9 +255,10 @@
     const ro = !!opts.readonly;
     const idx = opts.idx !== undefined ? opts.idx : '';
     const cls = [it.status === 'SKIP' ? 'skip' : '', it.status === 'ON AIR' ? 'onair' : '',
-                 it.float ? 'float' : '', it.break ? 'break' : '', edit ? 'b4-row' : ''].join(' ').replace(/\s+/g, ' ').trim();
+                 it.float ? 'float' : '', it.break ? 'break' : '', it.skipped ? 'skipped' : '',
+                 edit ? 'b4-row' : ''].join(' ').replace(/\s+/g, ' ').trim();
     const durText = esc(it.duration_text || mmss(it.duration_sec));
-    const cumText = esc(mmss((it.start_offset || 0) + (it.duration_sec || 0)));
+    const cumText = esc(mmss((it.start_offset || 0) + (it.skipped ? 0 : (it.duration_sec || 0))));
     const trAttr = edit ? ` data-item="${escAttr(it.id || '')}" data-idx="${idx}"` : '';
     const stt = it.status || '대기';
     const sttKey = STATUS_CLASS[stt] || 'wait';
@@ -290,7 +291,7 @@
       <td class="c no">${String(it.order).padStart(2, '0')}</td>
       <td class="c mono">${durText}</td>
       <td class="c mono">${cumText}</td>
-      <td class="t title">${it.breaking ? '<b class="brk">속보</b> ' : ''}${it.float ? '<b class="brk">FLOAT</b> ' : ''}${it.break ? '<b class="brk brk-b">BREAK</b> ' : ''}${esc(it.title || '')}</td>
+      <td class="t title">${it.breaking ? '<b class="brk">속보</b> ' : ''}${it.float ? '<b class="brk">FLOAT</b> ' : ''}${it.break ? '<b class="brk brk-b">BREAK</b> ' : ''}${it.skipped ? '<b class="brk brk-skip">SKIP</b> ' : ''}${esc(it.title || '')}</td>
       <td class="c vid">${videoCell(it)}</td>
       <td class="c aud">${audioCell(it)}</td>
       <td class="c wr">${esc(it.author || '')}</td>
@@ -304,7 +305,7 @@
       <td class="c no"><span class="no-num">${String(it.order).padStart(2, '0')}</span></td>
       <td class="c mono dur"><span class="b4-inline b4-dur" data-b4-edit="dur" contenteditable="true" spellcheck="false" title="클릭해 소요 시간(분:초) 수정 — 예 01:30">${durText}</span></td>
       <td class="c mono cum">${cumText}</td>
-      <td class="t title">${it.breaking ? '<b class="brk brk-live">🚨 속보</b> ' : ''}${it.float ? '<b class="brk">FLOAT</b> ' : ''}${it.break ? '<b class="brk brk-b">BREAK</b> ' : ''}${titleEdit}</td>
+      <td class="t title">${it.breaking ? '<b class="brk brk-live">🚨 속보</b> ' : ''}${it.float ? '<b class="brk">FLOAT</b> ' : ''}${it.break ? '<b class="brk brk-b">BREAK</b> ' : ''}${it.skipped ? '<b class="brk brk-skip">SKIP</b> ' : ''}${titleEdit}</td>
       <td class="${vidCls}" data-b4-cell="video">${videoCell(it)}</td>
       <td class="${audCls}" data-b4-cell="audio">${audioCell(it)}</td>
       <td class="c wr">${wrBody}</td>

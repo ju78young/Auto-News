@@ -357,7 +357,7 @@ def compute_back_timing(doc: dict, program: dict | None = None, now: datetime | 
     for idx, it in enumerate(items):
         dur = int(it.get("duration_sec") or 0)
         total += dur
-        is_skip = it.get("status") == "SKIP"
+        is_skip = it.get("status") == "SKIP" or bool(it.get("skipped"))
         is_float = bool(it.get("float"))
         is_break = bool(it.get("break"))
         if is_float:
@@ -375,7 +375,8 @@ def compute_back_timing(doc: dict, program: dict | None = None, now: datetime | 
             remaining += dur
     if on_air_idx is None:
         remaining = sum(int(it.get("duration_sec") or 0) for it in items
-                        if it.get("status") not in ("완료", "SKIP") and not it.get("float"))
+                        if it.get("status") not in ("완료", "SKIP") and not it.get("float")
+                        and not it.get("skipped"))
     air = "".join(ch for ch in str(program.get("air_time") or doc.get("air_time") or "") if ch.isdigit())
     start_sec, start_text = _hm_to_sec(air[:4]) if len(air) >= 4 else (None, "")
     end_sec, end_text = _hm_to_sec(air[4:8]) if len(air) >= 8 else (None, "")
@@ -767,6 +768,7 @@ def cue_content_signature(items: list[dict]) -> str:
             bool(it.get("placeholder")), int(it.get("duration_sec") or 0),
             int(it.get("start_offset") or 0), it.get("note", ""),
             it.get("article_status", ""), bool(it.get("article_missing")),
+            bool(it.get("skipped")),
         ])
     raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
@@ -2833,6 +2835,8 @@ class Store:
     def _normalize_cue(self, doc: dict) -> dict:
         items = []
         total = 0
+        live_total = 0
+        skipped_sec = 0
         used = 0
         est_total = 0
         est_used = 0
@@ -2862,6 +2866,8 @@ class Store:
             it["prompter"] = marks["prompter"] if raw_prompter is None else bool(raw_prompter)
             it["slate"] = str(it.get("slate") or "").strip()[:SLATE_MAX]
             it["breaking"] = bool(it.get("breaking"))
+            # v2.1.9 — SKIP(보류) 토글: 상태(status)를 건드리지 않는 비파괴 플래그
+            it["skipped"] = bool(it.get("skipped"))
             it["subtitles"] = _clean_subtitles(it.get("subtitles")) if not it["custom"] else []
             it["subtitle_count"] = len(it["subtitles"])
             it["embargo_at"] = str(it.get("embargo_at") or "")
@@ -2924,8 +2930,9 @@ class Store:
             except (TypeError, ValueError):
                 it["duration_sec"] = 0
             it["duration_text"] = mmss(it["duration_sec"])
-            it["start_offset"] = total
-            it["start_text"] = mmss(total)
+            # v2.1.9 — SKIP(보류) 행은 누적 방송 시간에서 빠진다(다음 행의 누적 시작이 늘어나지 않음)
+            it["start_offset"] = live_total
+            it["start_text"] = mmss(live_total)
             # v2.2 — 한국어 낭독 속도 기준 실시간 예상 낭독 시간(공백 제외 글자 수 ÷ 분당 속도)
             try:
                 est = calc_duration_sec(it.get("anchor") or "", it.get("body") or "", self.read_cps)
@@ -2935,7 +2942,11 @@ class Store:
             it["est_read_text"] = mmss(est)
             it["char_count"] = char_count((it.get("anchor") or "") + (it.get("body") or ""))
             total += it["duration_sec"]
-            if it["status"] != "SKIP" and not it["float"]:
+            if it["skipped"]:
+                skipped_sec += it["duration_sec"]
+            else:
+                live_total += it["duration_sec"]
+            if it["status"] != "SKIP" and not it["float"] and not it["skipped"]:
                 used += it["duration_sec"]
                 est_used += est
             est_total += est
@@ -2945,6 +2956,8 @@ class Store:
         doc["total_duration_text"] = mmss(total)
         doc["used_duration_sec"] = used
         doc["used_duration_text"] = mmss(used)
+        doc["skipped_count"] = sum(1 for it in items if it["skipped"])
+        doc["skipped_sec"] = skipped_sec
         doc["float_count"] = sum(1 for it in items if it["float"])
         doc["break_count"] = sum(1 for it in items if it["break"])
         doc["article_count"] = sum(1 for it in items if not it["custom"])
@@ -3059,6 +3072,8 @@ class Store:
             out["symbols"] = [str(k)[:20] for k in (base.get("symbols") or []) if isinstance(k, str)][:12]
         if "evcr_clip" in base:
             out["evcr_clip"] = evcr_bridge.clean_cue_clip(base.get("evcr_clip"))
+        if "skipped" in base:
+            out["skipped"] = bool(base.get("skipped"))
         return out
 
     def _cue_custom_item(self, raw: dict, base: dict | None = None) -> dict:
@@ -3099,7 +3114,8 @@ class Store:
                                 **({"float": raw["float"]} if "float" in raw else {}),
                                 **({"break": raw["break"]} if "break" in raw else {}),
                                 **({"row_kind": raw["row_kind"]} if "row_kind" in raw else {}),
-                                **({"symbols": raw["symbols"]} if "symbols" in raw else {})}),
+                                **({"symbols": raw["symbols"]} if "symbols" in raw else {}),
+                                **({"skipped": raw["skipped"]} if "skipped" in raw else {})}),
         }
 
     def save_cuesheet(self, date: str, news_id: str | None, payload: dict, actor: dict) -> dict:
@@ -3126,22 +3142,29 @@ class Store:
                         if not article_id:
                             if not str(raw.get("title") or "").strip():
                                 raise ValidationError("비기사 항목은 제목을 입력해 주세요.")
-                            base = old_by_id.get(raw.get("id")) or {}
+                            rid = str(raw.get("id") or "").strip()
+                            base = old_by_id.get(rid) or {}
                             merged = dict(base)
                             for k in ("title", "type", "duration_sec", "status", "note",
                                       "breaking", "author", "clip_id", "read", "audio",
                                       "prompter", "slate", "icons", "float", "break", "row_kind",
-                                      "fmt", "placeholder", "mic", "anchor", "body", "symbols", "evcr_clip"):
+                                      "fmt", "placeholder", "mic", "anchor", "body", "symbols", "evcr_clip",
+                                      "skipped"):
                                 if k in raw:
                                     merged[k] = raw[k]
                             if "mic" not in raw:
                                 merged["mic"] = base.get("mic_override") or ""
-                            items.append(self._cue_custom_item(merged, base))
+                            item = self._cue_custom_item(merged, base)
+                            if rid and rid != item.get("id"):
+                                item["id"] = rid   # v2.1.9 — 복제 시 새 id 보존
+                            items.append(item)
                         continue  # 이미 지워진 기사는 조용히 제외
-                    base = old_by_id.get(raw.get("id")) or old_by_article.get(article_id) or {}
+                    rid = str(raw.get("id") or "").strip()
+                    base = old_by_id.get(rid) or old_by_article.get(article_id) or {}
                     merged = dict(base)
                     for k in ("status", "note", "breaking", "read", "audio", "prompter", "slate",
-                              "icons", "float", "break", "row_kind", "fmt", "mic", "symbols", "evcr_clip"):
+                              "icons", "float", "break", "row_kind", "fmt", "mic", "symbols", "evcr_clip",
+                              "skipped"):
                         if k in raw:
                             merged[k] = raw[k]
                     if "mic" not in raw:
@@ -3155,7 +3178,10 @@ class Store:
                             art = {**art, "duration_sec": int(raw["duration_sec"])}
                         except (TypeError, ValueError):
                             pass
-                    items.append(self._cue_snapshot_item(art, merged))
+                    item = self._cue_snapshot_item(art, merged)
+                    if rid and rid != item.get("id"):
+                        item["id"] = rid   # v2.1.9 — 복제 시 새 id 보존
+                    items.append(item)
             staff = normalize_staff(current)
             staff_in = payload.get("staff")
             if isinstance(staff_in, dict):
@@ -3540,8 +3566,8 @@ class Store:
             raise ValidationError("VIDEO 아이콘은 " + "/".join(k or "없음" for k in READ_OPTIONS) + " 중 하나입니다.")
         if audio is not None and audio not in AUDIO_OPTIONS:
             raise ValidationError("AUDIO 표시는 " + "/".join(k or "없음" for k in AUDIO_OPTIONS) + " 중 하나입니다.")
-        if not any(k in patch for k in ("read", "audio", "prompter", "slate", "icons", "float", "break", "row_kind", "mic", "symbols")):
-            raise ValidationError("바꿀 표시(read·audio·prompter·slate·icons·float·break·mic)가 없습니다.")
+        if not any(k in patch for k in ("read", "audio", "prompter", "slate", "icons", "float", "break", "row_kind", "mic", "symbols", "skipped")):
+            raise ValidationError("바꿀 표시(read·audio·prompter·slate·icons·float·break·mic·skipped)가 없습니다.")
         with self.lock:
             doc = self.get_cuesheet(date, news_id, create=True)
             self._cue_writable(doc, actor)
@@ -3561,6 +3587,8 @@ class Store:
                     it["icons"] = patch.get("icons")
                 if "symbols" in patch:
                     it["symbols"] = [str(k)[:20] for k in (patch.get("symbols") or []) if isinstance(k, str) and str(k).strip()][:12]
+                if "skipped" in patch:
+                    it["skipped"] = bool(patch.get("skipped"))
                 if "mic" in patch:
                     mv = patch.get("mic")
                     if isinstance(mv, bool):
@@ -3605,9 +3633,9 @@ class Store:
         """FLOAT(보류·건너뛰기) · BREAK(광고/브레이크) 행 표시를 바꾼다."""
         if not isinstance(patch, dict):
             raise ValidationError("표시 값은 객체여야 합니다.")
-        sub = {k: patch[k] for k in ("float", "break", "row_kind") if k in patch}
+        sub = {k: patch[k] for k in ("float", "break", "row_kind", "skipped") if k in patch}
         if not sub:
-            raise ValidationError("바꿀 행 종류(float·break)가 없습니다.")
+            raise ValidationError("바꿀 행 종류(float·break·skipped)가 없습니다.")
         return self.set_item_marks(date, news_id, item_id, sub, actor)
 
     def set_item_evcr_clip(self, date: str, news_id: str | None, item_id: str, clip, actor: dict) -> dict:
@@ -3727,6 +3755,7 @@ class Store:
         cue = self.get_cuesheet(date, news_id, create=False)
         items = []
         offset = 0
+        total_all = 0
         for it in cue["items"]:
             art_id = str(it.get("article_id") or "")
             art = self.find_article_or_none(art_id) if art_id else None
@@ -3781,6 +3810,7 @@ class Store:
                 "icons": it.get("icons") or [], "icon_badges": it.get("icon_badges") or [],
                 "symbols": it.get("symbols") or [],
                 "float": bool(it.get("float")), "break": bool(it.get("break")),
+                "skipped": bool(it.get("skipped")),
                 "row_kind": it.get("row_kind", ""), "row_kind_label": it.get("row_kind_label", ""),
                 "fmt": it.get("fmt", ""), "fmt_label": it.get("fmt_label", ""),
                 "placeholder": bool(it.get("placeholder")),
@@ -3797,7 +3827,9 @@ class Store:
                 "est_read_text": it.get("est_read_text", ""),
                 "char_count": int(it.get("char_count") or 0),
             })
-            offset += dur
+            total_all += dur
+            if not it.get("skipped"):
+                offset += dur
         prog = self.get_program(cue.get("news_id") or "") or {}
         return {
             "date": cue["date"], "news_id": cue.get("news_id", ""), "news_name": cue.get("news_name", ""),
@@ -3807,7 +3839,7 @@ class Store:
             "board": int(prog.get("board") or 90),
             "staff": cue.get("staff") or normalize_staff(cue),
             "locked": cue.get("locked"), "channel": self._settings["channel_title"],
-            "total_duration_sec": offset, "total_duration_text": mmss(offset),
+            "total_duration_sec": total_all, "total_duration_text": mmss(total_all),
             "used_duration_sec": cue.get("used_duration_sec", offset),
             "used_duration_text": cue.get("used_duration_text", mmss(offset)),
             "article_count": cue.get("article_count", 0),

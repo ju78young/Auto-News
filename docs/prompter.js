@@ -681,7 +681,7 @@
         : (it.article_status && it.article_status !== 'approved'
           ? `<span class="stchip st-${esc(it.article_status)}" title="기사 상태">${esc(it.article_status_label || STATUS_LABEL_P[it.article_status] || it.article_status)}</span>` : '');
       return `
-      <section class="item ${it.status === 'SKIP' ? 'skip' : ''} ${it.status === 'ON AIR' ? 'onair' : ''}" data-idx="${i}" id="it-${i}" data-item-id="${esc(it.item_id || it.id || '')}" data-article-id="${esc(it.article_id || '')}" data-title="${esc(it.title || '')}">
+      <section class="item ${it.status === 'SKIP' ? 'skip' : ''} ${it.skipped ? 'skipped' : ''} ${it.status === 'ON AIR' ? 'onair' : ''}" data-idx="${i}" id="it-${i}" data-item-id="${esc(it.item_id || it.id || '')}" data-article-id="${esc(it.article_id || '')}" data-title="${esc(it.title || '')}">
         <div class="ihead">
           <span class="onum">${String(it.order).padStart(2, '0')}</span>
           ${aimg}
@@ -692,6 +692,7 @@
           ${it.custom && !it.placeholder && it.type && it.type !== it.title && !(it.type === '기타' && fmt) ? `<span class="kindchip">${esc(it.type || '비기사')}</span>` : ''}
           <span class="ititle">${esc(it.title)}</span>
           ${it.breaking ? '<span class="brk">속보</span>' : ''}
+          ${it.skipped ? '<span class="brk skipbrk">SKIP</span>' : ''}
           ${stChip}
           <span class="idur">${esc(it.duration_text)} · ${esc(it.start_text)}</span>
           <span class="ist">${esc(it.status)}</span>
