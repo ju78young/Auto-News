@@ -3426,7 +3426,8 @@ class Store:
             base = {"id": it["id"], "status": it.get("status") or "대기",
                     "note": "" if it.get("note") == PLACEHOLDER_NOTE else (it.get("note") or ""),
                     "breaking": bool(it.get("breaking")), "float": bool(it.get("float")),
-                    "break": bool(it.get("break")), "row_kind": it.get("row_kind") or ""}
+                    "break": bool(it.get("break")), "row_kind": it.get("row_kind") or "",
+                    "skipped": bool(it.get("skipped"))}
             if it.get("icons"):
                 base["icons"] = list(it["icons"])
             if it.get("placeholder") and it.get("read") in READ_OPTIONS:

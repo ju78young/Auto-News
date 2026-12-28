@@ -268,6 +268,7 @@
         <div class="cue-actions">
           <span id="cue-status" class="chip"></span>
           <span id="cue-live-chip" class="chip live-chip hidden" title="실시간 동기화 연결됨">● 실시간</span>
+          <button type="button" class="btn tiny cd-undo-btn" id="cue-undo-btn" title="실행 취소 (Ctrl+Z)" disabled><span aria-hidden="true">↩</span> 되돌리기</button>
           <button type="button" class="btn tiny breaking-btn" id="cue-breaking-open" title="속보 삽입 · 온에어 긴급 교체 (프롬프터·뷰어·CG 보드에 즉시 전파)">🚨 속보 삽입</button>
           <button type="button" class="btn tiny" id="cue-tts" title="TTS 미리듣기 — 큐시트 전체를 순차 낭독"><span aria-hidden="true">🔊</span> 미리듣기</button>
           <button type="button" class="btn cue-main-btn add-article" id="cue-add-article" title="기사를 골라 큐시트에 추가합니다 (기사 선택 창)"><svg class="ic"><use href="#i-plus"/></svg>기사 추가</button>
@@ -322,6 +323,15 @@
         <span class="bt-lbl">BACK-TIMING</span><span class="bt-val">—</span>
         <span class="bt-meta">목표 종료 —</span><span class="spacer"></span>
         <span class="bt-tag">FLOAT 0</span><span class="bt-tag">BREAK 0</span>
+      </div>
+      <div id="cue-delta-bar" class="cuedelta none" role="status" aria-live="polite" data-state="none">
+        <span class="cd-lbl">시간 오차</span>
+        <span class="cd-meta">목표 <b id="cd-target">—</b></span>
+        <span class="cd-meta">현재 합계 <b id="cd-sum">00:00</b></span>
+        <span class="cd-val" id="cd-val">목표 미설정</span>
+        <span class="cd-skip" id="cd-skip">SKIP 0건</span>
+        <span class="spacer"></span>
+        <button type="button" class="btn tiny cd-undo" id="cue-delta-undo" title="실행 취소 (Ctrl+Z)" disabled><span aria-hidden="true">↩</span> <span class="cd-undo-lbl">되돌리기</span> <kbd>Ctrl+Z</kbd></button>
       </div>
       <div id="cue-tts-bar" class="ttsbar cue-ttsbar hidden" aria-label="TTS 오디오 초안 미리듣기"></div>
 

@@ -434,7 +434,7 @@ main { flex: 1; max-width: 1860px; width: 100%; margin: 0 auto; padding: 16px 22
 
 /* 인쇄 시 상단바 숨김 (기존 규칙 유지) */
 @media print {
-  .topbar, .mainnav, .statusbar, .toolbar, .picker, .btbar, .icon-palette-card { display: none !important; }
+  .topbar, .mainnav, .statusbar, .toolbar, .picker, .btbar, .cuedelta, .icon-palette-card { display: none !important; }
 }
 
 /* ═══════════════ v2.0.2 — 행 클릭 기사 선택 · 아이콘 팝업 · MIC · 기본 틀 · 서버 배지 ═══════════════ */
@@ -2834,3 +2834,91 @@ html[data-theme="dark"] .evcr-notice.off { background: #2a1218; border-color: #7
 html[data-theme="dark"] .evcr-manual { background: #0f1826; border-color: #22304a; }
 html[data-theme="dark"] .evcr-manual-label { color: #cbd5e1; }
 html[data-theme="dark"] .evcr-manual-row input { background: #16233a; border-color: #334155; color: #e2e8f0; }
+
+/* ═══════════════ v2.1.9 — 목표 대비 초과/여유 바 · SKIP(보류) · 우클릭 컨텍스트 메뉴 ═══════════════ */
+.cuedelta {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 6px 12px; margin-bottom: 9px;
+  border-radius: 11px; background: #f8fafc; border: 1.5px solid #cbd5e1; font-size: 12.5px; font-weight: 800;
+  color: #334155; position: sticky; top: 164px; z-index: 14;
+}
+.cuedelta .cd-lbl { letter-spacing: .3px; color: #64748b; font-size: 11px; }
+.cuedelta .cd-meta { font-weight: 600; color: #475569; }
+.cuedelta .cd-meta b { font-weight: 900; color: #0f172a; font-variant-numeric: tabular-nums; }
+.cuedelta .cd-val { font-size: 17px; font-weight: 900; letter-spacing: -.2px; font-variant-numeric: tabular-nums; padding: 1px 9px; border-radius: 8px; background: #e2e8f0; color: #334155; }
+.cuedelta .cd-skip { font-size: 11px; font-weight: 800; color: #64748b; background: #f1f5f9; border: 1px solid #e2e8f0; border-radius: 999px; padding: 1px 8px; }
+.cuedelta .spacer { flex: 1; }
+.cuedelta .cd-undo { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.cuedelta .cd-undo kbd { font-size: 10px; font-weight: 800; color: #64748b; background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 4px; padding: 0 4px; }
+.cuedelta.over { background: #fee2e2; border-color: #fca5a5; color: #991b1b; }
+.cuedelta.over .cd-val { background: #dc2626; color: #fff; }
+.cuedelta.over .cd-meta b { color: #7f1d1d; }
+.cuedelta.under { background: #dbeafe; border-color: #93c5fd; color: #1e40af; }
+.cuedelta.under .cd-val { background: #2563eb; color: #fff; }
+.cuedelta.under .cd-meta b { color: #1e3a8a; }
+.cuedelta.exact { background: #dcfce7; border-color: #86efac; color: #166534; }
+.cuedelta.exact .cd-val { background: #15803d; color: #fff; }
+.cuedelta.exact .cd-meta b { color: #14532d; }
+.cuedelta.none { background: #f8fafc; border-color: #cbd5e1; color: #475569; }
+.cuedelta.none .cd-val { background: #e2e8f0; color: #475569; }
+
+/* SKIP(보류) — 기본 편집 행 + B4 인쇄지 편집 행 공용 */
+.ritem.skipped { opacity: .62; background: #f1f5f9; }
+.ritem.skipped .rtitle, .ritem.skipped .slot-title { text-decoration: line-through; text-decoration-thickness: 2px; text-decoration-color: #64748b; color: #64748b; }
+.chip.skipchip { background: #475569; color: #fff; font-size: 10.5px; padding: 1px 7px; font-weight: 900; letter-spacing: .2px; }
+.cs-scope tr.skipped td { background: #f1f5f9; color: #64748b; }
+.cs-scope tr.skipped td.title { text-decoration: line-through; text-decoration-thickness: 1.5px; }
+.cs-scope b.brk-skip { background: #475569 !important; color: #fff !important; padding: 0 calc(.9mm * var(--k)); border-radius: .8mm; font-style: normal; }
+
+/* 우클릭 컨텍스트 메뉴 (앱 전반 공용) */
+.nd-ctx-menu { position: fixed; z-index: 130; min-width: 218px; max-width: min(360px, calc(100vw - 16px)); max-height: calc(100vh - 16px); overflow-y: auto; padding: 5px; background: #ffffff; color: #0f172a; border: 1px solid #cbd5e1; border-radius: 11px; box-shadow: 0 14px 36px rgba(15, 23, 42, .22), 0 2px 6px rgba(15, 23, 42, .10); font-size: 13px; font-weight: 700; user-select: none; }
+.nd-ctx-menu.hidden { display: none; }
+.nd-ctx-head { padding: 5px 9px 6px; font-size: 11px; font-weight: 800; color: #64748b; border-bottom: 1px solid #e2e8f0; margin-bottom: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nd-ctx-sep { height: 1px; background: #e2e8f0; margin: 4px 2px; }
+.nd-ctx-item { display: flex; align-items: center; gap: 7px; width: 100%; border: 0; background: transparent; color: #0f172a; padding: 7px 8px; border-radius: 7px; font-size: 13px; font-weight: 700; text-align: left; cursor: pointer; white-space: nowrap; }
+.nd-ctx-item:hover, .nd-ctx-item:focus-visible, .nd-ctx-item:focus { background: #eff6ff; color: #1d4ed8; outline: none; }
+.nd-ctx-item:disabled { opacity: .42; cursor: default; background: transparent; color: #64748b; }
+.nd-ctx-item .ci-ico { flex: 0 0 18px; width: 18px; text-align: center; font-size: 13px; line-height: 1; opacity: .9; }
+.nd-ctx-item .ci-lbl { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.nd-ctx-item .ci-kbd { flex: none; font: inherit; font-size: 10.5px; font-weight: 800; color: #64748b; background: #f1f5f9; border: 1px solid #d5dce5; border-radius: 4px; padding: 0 5px; }
+.nd-ctx-item.danger { color: #b91c1c; }
+.nd-ctx-item.danger:hover, .nd-ctx-item.danger:focus { background: #fef2f2; color: #991b1b; }
+.nd-ctx-item.danger .ci-kbd { color: #b91c1c; background: #fef2f2; border-color: #fecaca; }
+.nd-ctx-item.checked { color: #1d4ed8; }
+
+/* 다크 테마 */
+html[data-theme="dark"] .cuedelta { background: #111a2a; border-color: #334155; color: #cbd5e1; }
+html[data-theme="dark"] .cuedelta .cd-lbl, html[data-theme="dark"] .cuedelta .cd-meta { color: #94a3b8; }
+html[data-theme="dark"] .cuedelta .cd-meta b { color: #e2e8f0; }
+html[data-theme="dark"] .cuedelta .cd-val { background: #1e293b; color: #cbd5e1; }
+html[data-theme="dark"] .cuedelta .cd-skip { background: #16233a; border-color: #334155; color: #94a3b8; }
+html[data-theme="dark"] .cuedelta .cd-undo kbd { background: #16233a; border-color: #334155; color: #94a3b8; }
+html[data-theme="dark"] .cuedelta.over { background: #3a1518; border-color: #b91c1c; color: #fca5a5; }
+html[data-theme="dark"] .cuedelta.over .cd-val { background: #dc2626; color: #fff; }
+html[data-theme="dark"] .cuedelta.over .cd-meta b { color: #fecaca; }
+html[data-theme="dark"] .cuedelta.under { background: #142646; border-color: #2563eb; color: #93c5fd; }
+html[data-theme="dark"] .cuedelta.under .cd-val { background: #2563eb; color: #fff; }
+html[data-theme="dark"] .cuedelta.under .cd-meta b { color: #bfdbfe; }
+html[data-theme="dark"] .cuedelta.exact { background: #103021; border-color: #15803d; color: #86efac; }
+html[data-theme="dark"] .cuedelta.exact .cd-val { background: #15803d; color: #fff; }
+html[data-theme="dark"] .cuedelta.exact .cd-meta b { color: #bbf7d0; }
+html[data-theme="dark"] .cuedelta.none { background: #111a2a; border-color: #334155; color: #94a3b8; }
+html[data-theme="dark"] .cuedelta.none .cd-val { background: #1e293b; color: #cbd5e1; }
+html[data-theme="dark"] .ritem.skipped { background: #16233a; opacity: .68; }
+html[data-theme="dark"] .ritem.skipped .rtitle, html[data-theme="dark"] .ritem.skipped .slot-title { color: #94a3b8; text-decoration-color: #94a3b8; }
+html[data-theme="dark"] .chip.skipchip { background: #475569; color: #f8fafc; }
+html[data-theme="dark"] .cs-scope tr.skipped td { background: #1b2536; color: #94a3b8; }
+html[data-theme="dark"] .nd-ctx-menu { background: #121b2a; color: #e8eef7; border-color: #334155; box-shadow: 0 18px 44px rgba(0, 0, 0, .65); }
+html[data-theme="dark"] .nd-ctx-head { color: #94a3b8; border-bottom-color: #263349; }
+html[data-theme="dark"] .nd-ctx-sep { background: #263349; }
+html[data-theme="dark"] .nd-ctx-item { color: #e8eef7; }
+html[data-theme="dark"] .nd-ctx-item:hover, html[data-theme="dark"] .nd-ctx-item:focus { background: #1c3358; color: #bfdbfe; }
+html[data-theme="dark"] .nd-ctx-item:disabled { color: #65758b; }
+html[data-theme="dark"] .nd-ctx-item .ci-kbd { background: #16233a; border-color: #334155; color: #94a3b8; }
+html[data-theme="dark"] .nd-ctx-item.danger { color: #fca5a5; }
+html[data-theme="dark"] .nd-ctx-item.danger:hover, html[data-theme="dark"] .nd-ctx-item.danger:focus { background: #3a1518; color: #fecaca; }
+html[data-theme="dark"] .nd-ctx-item.danger .ci-kbd { color: #fca5a5; background: #3a1518; border-color: #7f1d1d; }
+html[data-theme="dark"] .nd-ctx-item.checked { color: #93c5fd; }
+@media (max-width: 900px) {
+  .cuedelta { top: 144px; font-size: 11.5px; padding: 5px 9px; gap: 6px; }
+  .cuedelta .cd-val { font-size: 15px; }
+}

@@ -28,6 +28,9 @@
 }
 .cs-scope tr.float td { background: #fff5e8; }
 .cs-scope tr.float td.title { color: #7c2d12; }
+.cs-scope tr.skipped td { background: #f1f5f9; color: #64748b; }
+.cs-scope tr.skipped td.title { text-decoration: line-through; text-decoration-thickness: 1.5px; }
+.cs-scope b.brk-skip { background: #475569 !important; color: #fff !important; padding: 0 calc(.9mm * var(--k)); border-radius: .8mm; font-style: normal; }
 .cs-scope tr.break td { background: #eef2f7; }
 .cs-scope b.brk-b { background: #334155 !important; color: #fff !important; padding: 0 calc(.9mm * var(--k)); border-radius: .8mm; }
 /* 남앵커·여앵커·투샷 캐릭터 이미지 (VIDEO 칸 · 아이콘 배지) */
@@ -52,6 +55,6 @@
 .cs-scope .cs-table td.title .syms .sym { font-size: calc(9.6pt * var(--k)); }
 @media print {
   .cs-scope .cs-table td.aud .pmic.on, .cs-scope .vtag.fmt, .cs-scope .vtag.src,
-  .cs-scope .cs-brand, .cs-scope .cs-bt, .cs-scope .cs-table td.title .pb, .cs-scope .cs-table td.title .pbi, .cs-scope b.brk-b,
+  .cs-scope .cs-brand, .cs-scope .cs-bt, .cs-scope .cs-table td.title .pb, .cs-scope .cs-table td.title .pbi, .cs-scope b.brk-b, .cs-scope b.brk-skip,
   .cs-scope .syms .sym { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }

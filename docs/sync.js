@@ -415,14 +415,14 @@
     }
 
     function normalizeCue(doc) {
-      let total = 0, used = 0;
+      let total = 0, live = 0, used = 0;
       const cps = Number((db().settings && db().settings.read_cps) || 5.5);
       doc.items = (doc.items || []).map((it, i) => {
         const custom = !it.article_id;
         const hasRead = Object.prototype.hasOwnProperty.call(it, 'read') && Object.prototype.hasOwnProperty.call(READ_LABELS, it.read);
         const hasAudio = Object.prototype.hasOwnProperty.call(it, 'audio') && Object.prototype.hasOwnProperty.call(AUDIO_TEXT, it.audio);
         const marks = defaultMarks(it.type, custom, hasRead ? it.read : undefined, hasAudio ? it.audio : undefined);
-        const o = { ...it, order: i + 1, article_id: it.article_id || '', custom,
+        const o = { ...it, order: i + 1, article_id: it.article_id || '', custom, skipped: !!it.skipped,
           badge: custom ? '–' : (BADGE[it.type] || '–'),
           read: marks.read, audio: marks.audio,
           prompter: it.prompter === undefined || it.prompter === null ? marks.prompter : !!it.prompter,
@@ -431,7 +431,7 @@
           embargo_at: it.embargo_at || '', clip_id: it.clip_id || '', note: it.note || '',
           evcr_clip: cleanCueClip(it.evcr_clip), evcr_slot: cleanCueClip(it.evcr_clip) ? 'assigned' : 'empty',
           anchor: it.anchor || '', body: it.body || '', breaking: !!it.breaking,
-          duration_sec: Number(it.duration_sec) || 0, start_offset: total };
+          duration_sec: Number(it.duration_sec) || 0, start_offset: live };
         o.subtitle_count = o.subtitles.length;
         o.read_label = READ_LABELS[o.read]; o.read_short = READ_SHORT[o.read];
         o.video_anchor = READ_ANCHOR[o.read] || ''; o.video_vcr = /vcr/.test(o.read);
@@ -439,12 +439,14 @@
         const ch = (o.anchor + o.body).replace(/\s/g, '').length;
         o.char_count = ch; o.est_read_sec = ch ? Math.max(1, Math.ceil(ch / cps)) : 0;
         o.est_read_text = mmss(o.est_read_sec);
-        o.start_text = mmss(total); o.duration_text = mmss(o.duration_sec); total += o.duration_sec;
-        if (o.status !== 'SKIP' && !o.float) used += o.duration_sec;
+        o.start_text = mmss(live); o.duration_text = mmss(o.duration_sec); total += o.duration_sec;
+        if (!o.skipped) live += o.duration_sec;
+        if (o.status !== 'SKIP' && !o.float && !o.skipped) used += o.duration_sec;
         return o;
       });
       doc.total_duration_sec = total; doc.total_duration_text = mmss(total);
       doc.used_duration_sec = used; doc.used_duration_text = mmss(used);
+      doc.skipped_count = doc.items.filter(i => i.skipped).length;
       doc.est_read_sec = doc.items.reduce((s, i) => s + (i.est_read_sec || 0), 0);
       doc.est_read_text = mmss(doc.est_read_sec);
       doc.read_cps = cps; doc.read_cpm = Math.round(cps * 60);
@@ -1178,8 +1180,9 @@
                          audio: AUDIO_TEXT.hasOwnProperty(raw.audio) ? raw.audio : base.audio,
                          prompter: raw.prompter !== undefined ? !!raw.prompter : base.prompter,
                          slate: raw.slate !== undefined ? String(raw.slate || '').slice(0, 6) : base.slate,
-                         evcr_clip: cleanCueClip(raw.evcr_clip !== undefined ? raw.evcr_clip : base.evcr_clip),
-                         fmt: raw.fmt !== undefined ? raw.fmt : (base.fmt || ''), placeholder: !!(raw.placeholder !== undefined ? raw.placeholder : base.placeholder) };
+                        evcr_clip: cleanCueClip(raw.evcr_clip !== undefined ? raw.evcr_clip : base.evcr_clip),
+                         fmt: raw.fmt !== undefined ? raw.fmt : (base.fmt || ''), placeholder: !!(raw.placeholder !== undefined ? raw.placeholder : base.placeholder),
+                         skipped: raw.skipped !== undefined ? !!raw.skipped : !!base.skipped };
               }
               return null;
             }
@@ -1193,7 +1196,8 @@
                      audio: AUDIO_TEXT.hasOwnProperty(raw.audio) ? raw.audio : base.audio,
                      prompter: raw.prompter !== undefined ? !!raw.prompter : base.prompter,
                      evcr_clip: cleanCueClip(raw.evcr_clip !== undefined ? raw.evcr_clip : base.evcr_clip),
-                     slate: raw.slate !== undefined ? String(raw.slate || '').slice(0, 6) : base.slate };
+                     slate: raw.slate !== undefined ? String(raw.slate || '').slice(0, 6) : base.slate,
+                     skipped: raw.skipped !== undefined ? !!raw.skipped : !!base.skipped };
           }).filter(Boolean);
         }
         c.status = 'draft'; c.locked = false; c.updated_at = nowISO(); c.rev++;
@@ -1623,7 +1627,10 @@
       async fetchInbox() { throw new ApiError('데모에서는 메일함을 읽을 수 없습니다.', 400); },
       async cacheSync() { return { ok: true, docs: 0 }; },
       async setCueIcons(date, news, itemId, iconsList) { const cue = await api.getCuesheet(date, news); const it = ((cue || {}).items || []).find(x => x.id === itemId); if (it) { it.icons = iconsList; it.icon_badges = iconsList; } return cue; },
-      async setCueFlags(date, news, itemId, patch) { const cue = await api.getCuesheet(date, news); const it = ((cue || {}).items || []).find(x => x.id === itemId); if (it) Object.assign(it, patch); return cue; },
+      async setCueFlags(date, news, itemId, patch) { mustAdmin(); const d = db(); const c = await this._cue(date, news, true);
+        const it = (c.items || []).find(x => x.id === itemId);
+        if (it) { Object.assign(it, patch); if ('skipped' in patch) it.skipped = !!patch.skipped; }
+        c.updated_at = nowISO(); c.rev++; save(d); return normalizeCue(c); },
       async applyCueSkeleton(date, news) {
         mustAdmin(); const d = db(); const c = await this._cue(date, news, true);
         if ((c.items || []).length) throw new ApiError('이미 편성된 항목이 있어 기본 틀을 덮어쓰지 않습니다.', 409);
@@ -1660,7 +1667,7 @@
           duration_sec: a.duration_sec, status: old.status || '대기', breaking: !!a.breaking, note: old.note || '',
           subtitles: cleanSubtitles(a.subtitles), embargo_at: a.embargo_at || '', clip_id: a.clip_id || '',
           anchor: a.anchor || '', body: a.body || '', article_rev: Number(a.rev) || 0,
-          article_updated_at: a.updated_at || '', article_breaking: !!a.breaking,
+          article_updated_at: a.updated_at || '', article_breaking: !!a.breaking, skipped: !!old.skipped,
           fmt: ['리포트', '단신'].includes(a.type) ? a.type : (old.fmt || ''), placeholder: false };
         c.updated_at = nowISO(); c.rev++; save(d); return normalizeCue(c);
       },
@@ -1768,7 +1775,7 @@
           clip_id: String(it.clip_id || ''), duration_sec: Number(it.duration_sec) || 0,
           item_type: String(it.type || (it.article_id ? '' : '비기사')), status: String(it.status || '대기'),
           title_match_key: key(it.title), start_sec: Number(it.start_offset) || 0, start_text: mmss(it.start_offset),
-          fmt: String(it.fmt || ''), custom: !it.article_id, float: !!it.float, break: !!it.break,
+          fmt: String(it.fmt || ''), custom: !it.article_id, float: !!it.float, break: !!it.break, skipped: !!it.skipped,
           slot_status: clip ? 'assigned' : 'empty', evcr_clip: clip,
         };
       });
