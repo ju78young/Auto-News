@@ -338,11 +338,11 @@ class AttachCgTest(unittest.TestCase):
         self.assertEqual(b["request"]["article_id"], "")
 
         # 상태 전환 — 기자는 못 바꾸고, CG 담당(편집/송출, cg.work)은 바꿀 수 있다
-        st, b = self.api.call(f"/api/cg-requests/{cg_id}/status", "POST", {"status": "제작중"}, self.kim)
+        st, b = self.api.call(f"/api/cg-requests/{cg_id}/status", "POST", {"status": "작업중"}, self.kim)
         self.assertEqual(st, 403, b)
-        st, b = self.api.call(f"/api/cg-requests/{cg_id}/status", "POST", {"status": "제작중"}, self.editor)
+        st, b = self.api.call(f"/api/cg-requests/{cg_id}/status", "POST", {"status": "작업중"}, self.editor)
         self.assertEqual(st, 200, b)
-        self.assertEqual(b["request"]["status"], "제작중")
+        self.assertEqual(b["request"]["status"], "작업중")
 
         # 완료 파일 첨부 + 결과 메모
         st, b = self.upload(self.editor, "완성도표.png", PNG_B64, "image/png", "최종 도표")
@@ -359,7 +359,7 @@ class AttachCgTest(unittest.TestCase):
         self.assertEqual(b["request"]["status"], "완료")
         self.assertTrue(b["request"]["completed_at"])
         self.assertEqual([h["status"] for h in b["request"]["status_history"]],
-                         ["요청", "제작중", "완료"])
+                         ["요청", "작업중", "완료"])
 
         # 필터·검색·카운터
         st, b = self.api.call("/api/cg-requests?status=완료", token=self.kim)
@@ -457,7 +457,7 @@ class AttachCgTest(unittest.TestCase):
         self.assertIn("수정", revs[0]["message"])
 
         # ⑤ 완료 → 요청자·뉴스 PD(박피디)·데스크 알림 (제목·기사·완료시각·담당자·완료메모·링크)
-        self.api.call(f"/api/cg-requests/{cg_id}/status", "POST", {"status": "제작중"}, self.editor)
+        self.api.call(f"/api/cg-requests/{cg_id}/status", "POST", {"status": "작업중"}, self.editor)
         st, b = self.api.call(f"/api/cg-requests/{cg_id}", "PATCH",
                               {"result_note": "통계 도표 완성", "assignee": "이송출"}, self.editor)
         self.assertEqual(st, 200, b)

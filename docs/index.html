@@ -13,9 +13,9 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="stylesheet" href="styles.css">
-<link rel="stylesheet" href="styles_v2.css?v=2.1.9">
-<link rel="stylesheet" href="print.css?v=2.1.9">
-<link rel="stylesheet" href="print_v2.css?v=2.1.9">
+<link rel="stylesheet" href="styles_v2.css?v=2.2.0">
+<link rel="stylesheet" href="print.css?v=2.2.0">
+<link rel="stylesheet" href="print_v2.css?v=2.2.0">
 </head>
 <body>
 
@@ -155,6 +155,7 @@
   <nav class="mainnav" id="mainnav">
     <button type="button" data-view="articles" class="on"><svg class="ic"><use href="#i-articles"/></svg><span>기사</span></button>
     <button type="button" data-view="cuesheet"><svg class="ic"><use href="#i-cuesheet"/></svg><span>큐시트</span></button>
+    <button type="button" data-view="cghome" id="nav-cghome"><svg class="ic"><use href="#i-cg"/></svg><span>CG 홈</span></button>
     <button type="button" data-view="cgrequests" id="nav-cg"><svg class="ic"><use href="#i-cg"/></svg><span>CG 의뢰</span><span id="cg-dot" class="dot hidden"></span></button>
     <button type="button" data-view="planning"><svg class="ic"><use href="#i-plan"/></svg><span>기획</span></button>
     <button type="button" data-view="inbox"><svg class="ic"><use href="#i-doc"/></svg><span>수신함</span></button>
@@ -172,8 +173,10 @@
       <div class="articles-grid">
         <div class="articles-main">
           <div class="toolbar wrap">
-            <div class="search">
-              <input id="f-q" type="search" placeholder="제목·본문·키워드·작성자 검색">
+            <div class="search search-ai">
+              <input id="f-q" type="search" placeholder="제목·본문·키워드·작성자 · 문단 검색">
+              <button type="button" class="ai-toggle on" id="f-q-ai" aria-pressed="true" title="AI·문단 검색 켜기/끄기 — Ollama 로컬 AI 의미 검색 + SQLite FTS5 문단 검색"><span aria-hidden="true">✨</span> AI·문단</button>
+              <span id="f-q-engine" class="chip ai-engine" title="검색 엔진 상태 — AI 연결됨(Ollama+FTS5) 또는 스마트 FTS5 검색">확인 중…</span>
             </div>
             <div class="menu-wrap">
               <button type="button" class="btn tiny" id="tpl-toggle">템플릿 ▾</button>
@@ -349,9 +352,14 @@
                 <option value="">전체 기사</option>
               </select>
             </div>
-            <p class="pick-hint">기사를 끌어다 큐시트 원하는 줄에 놓으면 <b>바로 편성</b>됩니다. <span class="pk-add-demo">＋</span> 는 맨 끝에 바로 넣기.</p>
+            <p class="pick-hint">기사를 <b>→</b> 버튼(또는 더블클릭)으로 <b>선택한 줄 바로 아래</b>에 바로 넣습니다. 끌어다 놓아 파란 선 자리에 넣거나, 체크해서 <b>일괄 편성</b>할 수 있습니다.</p>
           </div>
           <div id="pick-list" class="picklist"></div>
+          <div id="pick-batch-bar" class="pick-batch hidden" role="region" aria-label="선택한 기사 일괄 편성">
+            <span id="pick-batch-count" class="pick-batch-lbl">선택 0건</span>
+            <button type="button" class="btn tiny primary" id="pick-batch-go">선택 0건 큐시트에 넣기</button>
+            <button type="button" class="btn tiny ghost" id="pick-batch-clear">선택 해제</button>
+          </div>
         </aside>
         <div class="rundown">
           <div class="rundown-head">
@@ -441,6 +449,60 @@
       </div>
     </section>
 
+    <!-- v2.2 — CG 담당자 전용 첫 화면(CG 홈 대시보드): KPI + 작업 의뢰 큐 + 오늘 방송 큐시트 요약 -->
+    <section id="view-cghome" class="view hidden">
+      <div class="cgh-wrap">
+        <div class="cgh-head">
+          <div class="cgh-title">
+            <h2 class="h2">CG 작업 홈</h2>
+            <p class="hint tiny">CG 담당자 첫 화면 — 신규 의뢰 큐와 오늘 방송 큐시트를 한눈에 봅니다.</p>
+          </div>
+          <div class="cgh-head-actions">
+            <button type="button" class="btn tiny" id="cgh-refresh"><svg class="ic"><use href="#i-refresh"/></svg>새로고침</button>
+            <button type="button" class="btn tiny primary" id="cgh-new"><svg class="ic"><use href="#i-plus"/></svg>CG 작업 의뢰</button>
+          </div>
+        </div>
+        <div class="cgh-kpis" id="cgh-kpis" role="group" aria-label="CG 작업 현황 요약">
+          <button type="button" class="cgh-kpi k-req" data-cgh-filter="new">
+            <span class="k-lbl">신규 요청</span><b id="cgh-kpi-new">0</b><i>작업 시작을 기다리는 의뢰</i>
+          </button>
+          <button type="button" class="cgh-kpi k-work" data-cgh-filter="working">
+            <span class="k-lbl">작업중</span><b id="cgh-kpi-work">0</b><i>CG실에서 만드는 중</i>
+          </button>
+          <button type="button" class="cgh-kpi k-done" data-cgh-filter="done">
+            <span class="k-lbl">완료</span><b id="cgh-kpi-done">0</b><i>기자 확인 대기</i>
+          </button>
+          <button type="button" class="cgh-kpi k-today" data-cgh-filter="today">
+            <span class="k-lbl">방송 임박(오늘)</span><b id="cgh-kpi-today">0</b><i>오늘 방송분 · 아직 확인 전</i>
+          </button>
+        </div>
+        <div class="cgh-grid">
+          <div class="cgh-col cgh-queue-col">
+            <div class="cgh-col-head">
+              <h3>CG 작업 의뢰 큐 <span id="cgh-filter-chip" class="chip hidden"></span></h3>
+              <div class="cgh-tools">
+                <input id="cgh-q" type="search" placeholder="의뢰 검색 (제목·기사·요청자)" autocomplete="off">
+              </div>
+            </div>
+            <div id="cgh-queue" class="cgh-queue"></div>
+            <p id="cgh-queue-empty" class="empty hidden">조건에 맞는 CG 의뢰가 없습니다.</p>
+          </div>
+          <div class="cgh-col cgh-cue-col">
+            <div class="cgh-col-head">
+              <h3>오늘 방송 큐시트 요약 <span class="chip cgh-ro-chip">읽기 전용</span></h3>
+              <div class="cgh-tools">
+                <input id="cgh-cue-date" type="date" aria-label="큐시트 날짜">
+                <select id="cgh-cue-news" aria-label="뉴스 선택"></select>
+              </div>
+            </div>
+            <div id="cgh-cue-summary" class="cgh-cue-summary"></div>
+            <div id="cgh-cue-list" class="cgh-cue-list"></div>
+            <p id="cgh-cue-empty" class="empty hidden">오늘 방송 큐시트가 없습니다.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- CG실 작업 의뢰 -->
     <section id="view-cgrequests" class="view hidden">
       <div class="toolbar wrap">
@@ -448,9 +510,9 @@
         <div class="chips" id="cg-status-chips">
           <button type="button" class="chipbtn on" data-cg-status="">전체 <b id="cg-count-all">0</b></button>
           <button type="button" class="chipbtn" data-cg-status="요청">요청 <b id="cg-count-req">0</b></button>
-          <button type="button" class="chipbtn" data-cg-status="제작중">제작중 <b id="cg-count-work">0</b></button>
+          <button type="button" class="chipbtn" data-cg-status="작업중">작업중 <b id="cg-count-work">0</b></button>
           <button type="button" class="chipbtn" data-cg-status="완료">완료 <b id="cg-count-done">0</b></button>
-          <button type="button" class="chipbtn" data-cg-status="보류">보류 <b id="cg-count-hold">0</b></button>
+          <button type="button" class="chipbtn" data-cg-status="확인">확인 <b id="cg-count-confirm">0</b></button>
         </div>
         <div class="search"><input id="cg-q" type="search" placeholder="의뢰 제목·내용·기사·담당자 검색"></div>
         <input id="cg-air-date" type="date" aria-label="방송일 필터">
@@ -741,6 +803,7 @@
               <option value="reporter">기자</option>
               <option value="desk">데스크</option>
               <option value="editor">편집/송출</option>
+              <option value="cg">CG 담당</option>
               <option value="anchor">아나운서</option>
               <option value="viewer">보기 전용</option>
               <option value="admin">관리자</option>
@@ -1227,6 +1290,41 @@
 </div>
 
 <div id="toast" class="toast"></div>
+
+<!-- v2.2 — 기사 저장·송고 직후 원클릭 CG 의뢰 알림(비차단 토스트) -->
+<div id="cg-prompt-toast" class="cg-prompt hidden" role="status" aria-live="polite">
+  <div class="cgp-head">
+    <span class="cgp-ico" aria-hidden="true">🎨</span>
+    <div class="cgp-text">
+      <b>방금 저장한 기사에 필요한 CG 작업이 있나요?</b>
+      <small id="cgp-sub">제목·기자·방송일·본문 발췌가 채워진 CG 의뢰서를 바로 보낼 수 있습니다.</small>
+    </div>
+  </div>
+  <div class="cgp-actions">
+    <button type="button" class="btn tiny primary" id="cgp-send">CG 의뢰서 바로 보내기</button>
+    <button type="button" class="btn tiny ghost" id="cgp-skip">건너뛰기</button>
+    <button type="button" class="btn tiny ghost" id="cgp-mute">오늘 다시 묻지 않기</button>
+  </div>
+</div>
+
+<!-- v2.2 — CG 수정 요청 메모(양방향) -->
+<div id="cg-note-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="cgn-title">
+  <div class="modal-card cgn-card">
+    <header class="picker-head-row">
+      <div class="picker-title"><span id="cgn-title">수정 메모</span><span id="cgn-sub" class="hint tiny"></span></div>
+      <button type="button" class="btn tiny ghost" id="cgn-close">✕</button>
+    </header>
+    <div class="cgn-body">
+      <p class="hint tiny" id="cgn-hint">요청자는 수정할 내용을, CG 담당자는 답메모를 남깁니다. 요청자 메모는 CG실로 알림이 가고, 완료·확인 뒤에 보내면 재요청(요청)으로 올라갑니다.</p>
+      <textarea id="cgn-text" rows="4" placeholder="예: 표 제목을 '청년 정착 지원'으로 바꾸고 수치를 올해 기준으로 잡아 주세요"></textarea>
+    </div>
+    <footer class="picker-foot">
+      <span class="spacer"></span>
+      <button type="button" class="btn tiny ghost" id="cgn-cancel">취소</button>
+      <button type="button" class="btn tiny primary" id="cgn-save">메모 보내기</button>
+    </footer>
+  </div>
+</div>
 <div id="live-toast" class="live-toast hidden" role="status" aria-live="polite"></div>
 
 <!-- v2.1 인앱 알림함 -->
@@ -1402,6 +1500,7 @@
           <option value="reporter">기자</option>
           <option value="desk">데스크</option>
           <option value="editor">편집/송출</option>
+          <option value="cg">CG 담당</option>
           <option value="anchor">아나운서</option>
           <option value="viewer">보기 전용</option>
           <option value="admin">관리자</option>
@@ -1466,12 +1565,12 @@
   <button type="button" class="btn tiny danger" id="modal-ok">확인</button></div></div></div>
 
 <script src="icons_palette.js"></script>
-<script src="demo_samples.js?v=2.1.9"></script>
+<script src="demo_samples.js?v=2.2.0"></script>
 <script src="cloud.js"></script>
-<script src="sync.js?v=2.1.9"></script>
-<script src="tts.js?v=2.1.9"></script>
-<script src="print.js?v=2.1.9"></script>
-<script src="app.js?v=2.1.9"></script>
+<script src="sync.js?v=2.2.0"></script>
+<script src="tts.js?v=2.2.0"></script>
+<script src="print.js?v=2.2.0"></script>
+<script src="app.js?v=2.2.0"></script>
 <script src="native.js"></script>
 </body>
 </html>

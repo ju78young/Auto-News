@@ -36,8 +36,9 @@ def _read_json(path: str):
 
 
 class LocalCache:
-    def __init__(self, store):
+    def __init__(self, store, ai_search=None):
         self.store = store
+        self.ai_search = ai_search      # v2.2 — 같은 SQLite DB의 기사 FTS5 인덱스·임베딩 캐시(선택)
         self.path = os.path.join(store.data_dir, "local_cache.sqlite3")
         self.lock = threading.RLock()
         self._last_sync = ""
@@ -131,6 +132,12 @@ class LocalCache:
                 conn.close()
             self._last_sync = stamp
             self._last_count = len(docs)
+        # v2.2 — 문서 캐시를 비춘 김에 기사 FTS5 검색 인덱스·임베딩 캐시도 증분 동기화한다
+        if self.ai_search is not None:
+            try:
+                self.ai_search.sync()
+            except Exception:
+                pass
         return {"ok": True, "docs": len(docs), "last_sync": self._last_sync, "interval_sec": self.interval_sec}
 
     def status(self) -> dict:
@@ -153,4 +160,5 @@ class LocalCache:
             "enabled": self.enabled, "sqlite": True, "interval_sec": self.interval_sec,
             "docs": count, "last_sync": last, "size_bytes": size,
             "path": os.path.basename(self.path),
+            "fts5": bool(getattr(self.ai_search, "_fts_ok", False)) if self.ai_search is not None else False,
         }

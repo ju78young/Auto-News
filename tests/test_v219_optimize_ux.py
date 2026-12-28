@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""v2.1.9 — 1단계 최적화(gzip·ETag·SQLite 인덱스·icon.svg·debounce·PII) +
+"""v2.2.0 — 1단계 최적화(gzip·ETag·SQLite 인덱스·icon.svg·debounce·PII) +
 큐시트/앱 전반 우클릭 컨텍스트 메뉴 · 실행 취소(Ctrl+Z) · SKIP(보류) · 편성됨 배지 · 시간 오차 바.
 
 실행:
@@ -779,7 +779,7 @@ class V219BrowserTest(unittest.TestCase):
                 self.assertFalse(klog["prevented"], "입력칸 안 Ctrl+Z 는 가로채면 안 됩니다")
                 page.fill("#pick-q", "")
                 page.wait_for_timeout(300)
-                page.fill("#cue-title", "v2.1.9 저장 시험")
+                page.fill("#cue-title", "v2.2.0 저장 시험")
                 page.click("#cue-headline")   # 편집칸 밖으로 포커스 (blur change 저장 토스트가 먼저 뜸)
                 page.wait_for_timeout(450)
                 self.assertEqual(self.cue()["target_sec"], used0_sec, "after-title-change target input=" + page.input_value("#cue-target"))
@@ -787,7 +787,7 @@ class V219BrowserTest(unittest.TestCase):
                 page.wait_for_function("() => { const t = document.querySelector('#toast'); return t && t.textContent.trim() === '큐시트를 저장했습니다.'; }", timeout=5000)
                 klog = page.evaluate("() => window.__keyLog[window.__keyLog.length - 1]")
                 self.assertTrue(klog["prevented"])
-                self.assertEqual(self.cue()["title"], "v2.1.9 저장 시험")
+                self.assertEqual(self.cue()["title"], "v2.2.0 저장 시험")
                 self.assertEqual(self.cue()["target_sec"], used0_sec, page.input_value("#cue-target"))
 
                 # ⑫ 새로고침 뒤에도 SKIP·목표·여유 유지 + 스크린샷 (b)
@@ -1078,7 +1078,7 @@ class V219BrowserTest(unittest.TestCase):
                     page.click("#modal-cancel")
 
                 # ⑤b 공지 · 수신함 · CG 의뢰 목록 우클릭 메뉴
-                self.api.call("/api/notices", "POST", {"title": "v2.1.9 공지 시험", "body": "공지 내용", "pinned": False}, self.adm)
+                self.api.call("/api/notices", "POST", {"title": "v2.2.0 공지 시험", "body": "공지 내용", "pinned": False}, self.adm)
                 page.click('#mainnav button[data-view="notices"]')
                 page.wait_for_selector("#notice-list .ncard", timeout=8000)
                 page.wait_for_timeout(200)
@@ -1090,7 +1090,7 @@ class V219BrowserTest(unittest.TestCase):
                 page.keyboard.press("Escape")
                 page.wait_for_selector("#nd-ctx-menu.hidden", state="attached", timeout=2000)
 
-                self.api.call("/api/inbox", "POST", {"title": "v2.1.9 보도자료 시험", "body": "자료 내용", "sender": "시험처"}, self.adm)
+                self.api.call("/api/inbox", "POST", {"title": "v2.2.0 보도자료 시험", "body": "자료 내용", "sender": "시험처"}, self.adm)
                 page.click('#mainnav button[data-view="inbox"]')
                 page.wait_for_selector("#inbox-list .inbox-card", timeout=8000)
                 page.wait_for_timeout(200)
@@ -1102,7 +1102,7 @@ class V219BrowserTest(unittest.TestCase):
                 page.keyboard.press("Escape")
                 page.wait_for_selector("#nd-ctx-menu.hidden", state="attached", timeout=2000)
 
-                self.api.call("/api/cg-requests", "POST", {"title": "v2.1.9 CG 시험", "type": "그래픽", "body": "그래픽 의뢰 내용"}, self.adm)
+                self.api.call("/api/cg-requests", "POST", {"title": "v2.2.0 CG 시험", "type": "그래픽", "body": "그래픽 의뢰 내용"}, self.adm)
                 page.click('#mainnav button[data-view="cgrequests"]')
                 page.wait_for_selector("#cg-list .cg-card", timeout=8000)
                 page.wait_for_timeout(300)

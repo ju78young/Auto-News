@@ -4,7 +4,7 @@
 확인 범위
   · 데이터: desktop/demo_samples.py = 50건(유형·상태 다양), 대표 10건 긴 원고(앵커 6~10줄 · 본문 10~15줄),
     docs/demo_samples.js 와 완전 동일(정적·클라우드 폴백용), 민감 정보 없음
-  · 서버 API: 50건 생성 · 오늘 news1 큐시트 10건 · CG 의뢰 7건(요청·제작중·완료·보류) ·
+  · 서버 API: 50건 생성 · 오늘 news1 큐시트 10건 · CG 의뢰 7건(요청·작업중·완료·확인) ·
     기존 기사 보존 · 멱등 · v2.1.1의 6건 데이터에서 50건으로 이어 채우기 · clear
   · 설치형(서버 모드) 브라우저: 상단 [예시 기사 넣기](#demo-sample-seed) 클릭이 실제로 동작 ·
     카드 목록 즉시 갱신 · '시연' 배지 없음 · 일반 삭제 버튼으로 삭제 가능
@@ -157,7 +157,7 @@ class V212DataTest(unittest.TestCase):
         for idx, typ, title, body, status in cg:
             self.assertLess(idx, 50)
             self.assertIn(typ, ("자막", "그래픽", "도표", "인포그래픽", "사진 보정", "기타"))
-            self.assertIn(status, ("요청", "제작중", "완료", "보류"))
+            self.assertIn(status, ("요청", "작업중", "완료", "확인"))
             self.assertTrue(title and body)
 
     def test_04_js_fallback_parity(self):
@@ -228,7 +228,7 @@ class V212ApiTest(unittest.TestCase):
         # CG 7건 상태
         cgs = call(self.base, "/api/cg-requests", token=self.adm)[1]
         self.assertEqual(cgs["counts"]["all"], 7)
-        self.assertEqual({k: v for k, v in cgs["counts"].items() if k != "all"}, {"요청": 2, "제작중": 2, "완료": 2, "보류": 1})
+        self.assertEqual({k: v for k, v in cgs["counts"].items() if k != "all"}, {"요청": 2, "작업중": 2, "완료": 2, "확인": 1})
         # 지우기 — 예시 기사만 지우고 기존 기사 보존
         st, cl = call(self.base, "/api/demo/samples/clear", "POST", {}, self.adm)
         self.assertEqual(st, 200, cl)

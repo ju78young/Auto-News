@@ -4,7 +4,7 @@
 확인 범위
   · 기사 작성 화면(TV 원고): 사진 첨부(파일 선택) → 썸네일 미리보기 → 캡션 → 저장 → 재열기 유지
   · 기사에서 [CG 작업 의뢰] → 자막·수퍼·첨부 사진 요약이 채워진 모달 → 생성
-  · CG 의뢰 탭: 카드·카운터·상태 원클릭 전환(요청 → 제작중 → 완료)
+  · CG 의뢰 탭: 카드·카운터·상태 원클릭 전환(요청 → 작업중 → 완료)
   · 큐시트 우측 미리보기: 첨부 사진 + CG 완료 배지 · 기사 편집기 배지
   · 알림함: 미확인 배지 · 새 알림 토스트 · 읽음 처리 · 바로 열기
   · 큐시트 [⋯ 더보기] → E-VCR 재생목록 JSON 내보내기
@@ -229,7 +229,7 @@ class FeatV21UiTest(unittest.TestCase):
             if rp.locator("#modal").is_visible():
                 rp.click("#modal-ok")
 
-            # 3) 데스크(관리자) — CG 의뢰 보드: 상태 전환 요청 → 제작중 → 완료
+            # 3) 데스크(관리자) — CG 의뢰 보드: 상태 전환 요청 → 작업중 → 완료
             actx = browser.new_context(viewport={"width": 1440, "height": 900}, locale="ko-KR")
             ap = actx.new_page()
             ap.on("pageerror", lambda e: errors.append(f"desk pageerror: {e}"))
@@ -244,8 +244,8 @@ class FeatV21UiTest(unittest.TestCase):
             expect(ap.locator("#cg-list .cg-card")).to_contain_text("시내버스 노선 개편 현장")
             expect(ap.locator("#cg-count-req")).to_have_text("1")
             shot(ap, "an_feat_cg_board.png")
-            ap.locator("#cg-list [data-cg-status-set=\"제작중\"]").first.click()
-            expect(ap.locator("#cg-list .cg-card")).to_contain_text("제작중", timeout=10000)
+            ap.locator("#cg-list [data-cg-status-set=\"작업중\"]").first.click()
+            expect(ap.locator("#cg-list .cg-card")).to_contain_text("작업중", timeout=10000)
             expect(ap.locator("#cg-count-work")).to_have_text("1")
             ap.locator("#cg-list [data-cg-status-set=\"완료\"]").first.click()
             expect(ap.locator("#modal")).to_be_visible()

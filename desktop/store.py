@@ -70,6 +70,7 @@ ROLES = {
     "desk": {"label": "데스크", "desc": "기사 승인 · 큐시트 편성/확정 · 송출 · 공지 관리"},
     "reporter": {"label": "기자", "desc": "기사 작성·송고 · 본인 글 수정/삭제 · 공지"},
     "editor": {"label": "편집/송출", "desc": "큐시트 열람 · 송출 내보내기 · LiveCG/UBC 송출"},
+    "cg": {"label": "CG 담당", "desc": "CG 작업 의뢰 처리 · 작업 시작/완료 · 큐시트·기사 열람 (전용 CG 홈)"},
     "anchor": {"label": "아나운서", "desc": "큐시트 보기 · 프롬프터 · 태블릿 뷰어 (읽기 전용)"},
     "viewer": {"label": "보기 전용", "desc": "기사·큐시트 읽기 전용"},
 }
@@ -110,6 +111,7 @@ ROLE_PERMS = {
                  "cg.view", "cg.create"},
     "editor": {"articles.view", "cues.view", "prompter.open", "viewer.open", "export", "hooks",
                "ubc", "ubc.export", "viewer", "cg.view", "cg.work"},
+    "cg": {"cg.view", "cg.create", "cg.work", "articles.view", "cues.view", "prompter.open", "viewer.open"},
     "anchor": {"cues.view", "prompter.open", "viewer.open", "viewer"},
     "viewer": {"articles.view", "cues.view", "prompter.open", "viewer.open", "cg.view"},
 }
@@ -193,20 +195,36 @@ ATTACHMENT_CAPTION_MAX = 300
 ATTACHMENT_ID_RE = re.compile(r"^att_[a-f0-9]{8,32}$")
 # CG실 작업 의뢰
 CG_TYPES = ["자막", "그래픽", "도표", "인포그래픽", "사진 보정", "기타"]
-CG_STATUSES = ["요청", "제작중", "완료", "보류"]
+# v2.2 — CG 의뢰 절차: 요청 → 작업중 → 완료 → 확인
+# 기존 저장본의 옛 상태 문자열('제작중'·'보류')은 아래 별칭으로 읽어 준다(backward compatibility).
+CG_STATUSES = ["요청", "작업중", "완료", "확인"]
+CG_LEGACY_STATUS = {"제작중": "작업중", "보류": "요청"}
 CG_ID_RE = re.compile(r"^cg_[0-9A-Za-z_\-]{4,64}$")
+
+
+def normalize_cg_status(value) -> str:
+    """옛 저장본('제작중'→'작업중', '보류'→'요청')은 새 4단계 절차로 매핑한다."""
+    s = str(value or "").strip()
+    if s in CG_STATUSES:
+        return s
+    return CG_LEGACY_STATUS.get(s, "요청")
+
 # 인앱 알림 이벤트
 #   article_submitted  기사 송고(승인 요청) → 뉴스 PD·작성자·데스크
 #   article_approved   기사 승인 완료        → 작성자·뉴스 PD·데스크
-#   cg_completed       CG 의뢰 완료          → 요청자·뉴스 PD·데스크
 #   cg_requested       CG 의뢰 신규 생성     → CG 담당자·CG실
-#   cg_revision_requested  CG 수정 의뢰(내용 변경·재요청) → CG 담당자·CG실
+#   cg_revision_requested  CG 수정 의뢰·수정 메모 → CG 담당자·CG실
+#   cg_started         CG 작업 시작          → 요청자·뉴스 PD·데스크
+#   cg_completed       CG 작업 완료          → 요청자·뉴스 PD·데스크
+#   cg_confirmed       CG 완료 확인          → CG 담당자·CG실
 NOTIFICATION_KINDS = {
     "article_submitted": "기사 송고",
     "article_approved": "기사 승인",
     "cg_completed": "CG 작업 완료",
     "cg_requested": "CG 작업 신규 의뢰",
     "cg_revision_requested": "CG 수정 의뢰",
+    "cg_started": "CG 작업 시작",
+    "cg_confirmed": "CG 확인 완료",
 }
 PLAN_STATUS = ["아이디어", "취재중", "기사화", "보류"]
 PLAN_PRIORITY = ["보통", "중요", "긴급"]
@@ -258,6 +276,8 @@ DEFAULT_SETTINGS = {
             "program_map": {}, "maxnine_names": {}},
     "inbox": {"imap_host": "", "imap_port": 993, "imap_user": "", "imap_enabled": False},
     # v2.1.8 — E-VCR(Play-Recoder) 클립 연동: 서버 주소·조회 타임아웃·캐시 TTL(초)
+    # v2.2 — AI 문단·의미 검색: Ollama 로컬 AI 우선 + SQLite FTS5 자동 폴백
+    "ai": {"enabled": True, "ollama_url": "http://127.0.0.1:11434", "model": "bge-m3", "timeout_sec": 1.5},
     "evcr": {"server_url": "", "timeout_sec": 3, "cache_sec": 30},
 }
 
@@ -818,7 +838,7 @@ class Store:
         saved = _read_json(self.settings_path, {})
         if isinstance(saved, dict):
             data.update({k: v for k, v in saved.items() if k in DEFAULT_SETTINGS})
-            for block in ("drive", "supabase", "local_cache", "hooks", "ubc", "inbox", "evcr"):
+            for block in ("drive", "supabase", "local_cache", "hooks", "ubc", "inbox", "evcr", "ai"):
                 if isinstance(saved.get(block), dict):
                     merged = dict(DEFAULT_SETTINGS[block])
                     merged.update(saved[block])
@@ -856,6 +876,7 @@ class Store:
         ubc = s.get("ubc") or {}
         cache = s.get("local_cache") or {}
         evcr = s.get("evcr") or {}
+        ai_cfg = s.get("ai") or {}
         return {
             "channel_title": s["channel_title"],
             "read_cps": self.read_cps,
@@ -885,6 +906,10 @@ class Store:
                          "auto_sync_sec": int(sb.get("auto_sync_sec") or 12)},
             "evcr": {"server_url": evcr_bridge.normalize_server_url(evcr.get("server_url")),
                      "configured": bool(evcr.get("server_url"))},
+            "ai": {"enabled": bool(ai_cfg.get("enabled", True)),
+                   "ollama_url": str(ai_cfg.get("ollama_url") or "http://127.0.0.1:11434"),
+                   "model": str(ai_cfg.get("model") or "bge-m3"),
+                   "timeout_sec": float(ai_cfg.get("timeout_sec") or 1.5)},
         }
 
     def update_settings(self, patch: dict, actor: dict) -> dict:
@@ -1002,6 +1027,27 @@ class Store:
                             block[key] = max(lo, min(hi, int(patch["evcr"][key])))
                         except (TypeError, ValueError):
                             pass
+            # v2.2 — AI 문단·의미 검색(Ollama) 설정
+            if isinstance(patch.get("ai"), dict):
+                block = self._settings.setdefault("ai", dict(DEFAULT_SETTINGS["ai"]))
+                if "enabled" in patch["ai"]:
+                    block["enabled"] = bool(patch["ai"]["enabled"])
+                if "ollama_url" in patch["ai"]:
+                    raw = str(patch["ai"]["ollama_url"] or "").strip()
+                    if raw and not re.match(r"^[a-z][a-z0-9+.\-]*://", raw, re.I):
+                        raw = "http://" + raw
+                    if raw and not re.match(r"^https?://", raw, re.I):
+                        raise ValidationError("Ollama 주소는 http:// 또는 https:// 로 시작해야 합니다.")
+                    if " " in raw:
+                        raise ValidationError("Ollama 주소에는 공백이 없어야 합니다.")
+                    block["ollama_url"] = raw.rstrip("/")[:300] or DEFAULT_SETTINGS["ai"]["ollama_url"]
+                if "model" in patch["ai"]:
+                    block["model"] = str(patch["ai"]["model"] or "").strip()[:80] or DEFAULT_SETTINGS["ai"]["model"]
+                if "timeout_sec" in patch["ai"]:
+                    try:
+                        block["timeout_sec"] = max(0.2, min(10.0, float(patch["ai"]["timeout_sec"])))
+                    except (TypeError, ValueError):
+                        pass
             self._save_settings()
         return self.settings_public()
 
@@ -1981,9 +2027,16 @@ class Store:
         out = dict(doc)
         out["attachments"] = self._public_attachments(doc.get("attachments"))
         out["result_files"] = self._public_attachments(doc.get("result_files"))
-        out["status"] = doc.get("status") if doc.get("status") in CG_STATUSES else "요청"
+        # v2.2 — 옛 저장본('제작중'·'보류')도 새 4단계 상태로 읽어 준다
+        out["status"] = normalize_cg_status(doc.get("status"))
         out["type"] = doc.get("type") if doc.get("type") in CG_TYPES else "기타"
-        out["status_history"] = list(doc.get("status_history") or [])
+        out["status_history"] = [
+            ({**h, "status": normalize_cg_status(h.get("status"))} if isinstance(h, dict) else h)
+            for h in (doc.get("status_history") or [])]
+        out["revision_note"] = str(doc.get("revision_note") or "")
+        out["revision_log"] = list(doc.get("revision_log") or [])
+        out["confirmed_at"] = str(doc.get("confirmed_at") or "")
+        out["confirmed_by"] = str(doc.get("confirmed_by") or "")
         return out
 
     def list_cg_requests(self, q: str = "", status: str = "", air_date: str = "", article_id: str = "",
@@ -1991,13 +2044,13 @@ class Store:
         if actor is not None:
             self._require_perm(actor, "cg.view", "CG 의뢰 보기 권한이 없습니다.")
         q = (q or "").strip().lower()
-        status = (status or "").strip()
+        status = normalize_cg_status(status) if (status or "").strip() else ""
         air_date = (air_date or "").strip()
         article_id = (article_id or "").strip()
         if air_date:
             parse_date(air_date)
         items: list[dict] = []
-        counts = {"all": 0, "요청": 0, "제작중": 0, "완료": 0, "보류": 0}
+        counts = {"all": 0, "요청": 0, "작업중": 0, "완료": 0, "확인": 0}
         for doc in self._iter_cg():
             d = self._public_cg(doc)
             counts["all"] += 1
@@ -2011,7 +2064,7 @@ class Store:
             if q:
                 hay = " ".join([d.get("title", ""), d.get("body", ""), d.get("article_title", ""),
                                 d.get("requester", ""), d.get("assignee", ""), d.get("news_name", ""),
-                                d.get("type", "")]).lower()
+                                d.get("type", ""), d.get("revision_note", "")]).lower()
                 if not all(tok in hay for tok in q.split()):
                     continue
             items.append(d)
@@ -2064,9 +2117,10 @@ class Store:
                 "deadline": deadline, "requester": requester_name, "requester_id": requester_id,
                 "assignee": assignee, "news_pd": news_pd,
                 "status": "요청", "result_note": "", "result_files": [],
+                "revision_note": "", "revision_log": [],
                 "created_at": at, "updated_at": at, "rev": 1,
                 "status_history": [{"status": "요청", "at": at, "by": actor.get("name", "")}],
-                "completed_at": "", "completed_by": "",
+                "completed_at": "", "completed_by": "", "confirmed_at": "", "confirmed_by": "",
             }
             _atomic_write(self._cg_path(cg_id), _dump(doc))
             self._changed(f"cg_requests/{cg_id}.json")
@@ -2074,8 +2128,9 @@ class Store:
         return self._public_cg(doc)
 
     def _cg_status_entry(self, doc: dict, new_status: str, actor: dict) -> bool:
-        """상태 전환 + 이력. '완료'로 새로 들어가면 True."""
-        old = doc.get("status") or "요청"
+        """상태 전환 + 이력. '완료'로 새로 들어가면 True(완료 알림 발송 신호)."""
+        old = normalize_cg_status(doc.get("status"))
+        new_status = normalize_cg_status(new_status)
         if new_status == old:
             return False
         doc["status"] = new_status
@@ -2085,12 +2140,19 @@ class Store:
             doc["completed_at"] = now_iso()
             doc["completed_by"] = actor.get("name", "")
             return True
+        if new_status == "확인":
+            doc["confirmed_at"] = now_iso()
+            doc["confirmed_by"] = actor.get("name", "")
         return False
 
     def update_cg_request(self, cg_id: str, patch: dict, actor: dict) -> dict:
-        """CG 의뢰 수정 — 작성자(요청자)의 내용 변경·재요청, CG 담당·관리자의 작업 내용·상태."""
+        """CG 의뢰 수정 — 요청자의 내용 변경·수정 메모, CG 담당·관리자의 작업 내용·상태·메모."""
         patch = patch if isinstance(patch, dict) else {}
         just_completed = False
+        just_started = False
+        just_confirmed = False
+        owner_note_added = False
+        content_changed = False
         with self.lock:
             doc = self.get_cg_request(cg_id)
             is_manager = has_perm(actor, "cg.manage")
@@ -2099,10 +2161,23 @@ class Store:
                             or (not doc.get("requester_id") and actor.get("name") == doc.get("requester")))
             if not (is_manager or is_worker or (is_owner and has_perm(actor, "cg.create"))):
                 raise PermissionDenied("이 CG 의뢰를 수정할 권한이 없습니다.")
-            old_status = doc.get("status") or "요청"
+            old_status = normalize_cg_status(doc.get("status"))
             old_att_ids = [a.get("id") for a in (doc.get("attachments") or []) if isinstance(a, dict)]
             old_field_vals = {k: doc.get(k) for k in ("title", "type", "body", "deadline", "assignee",
                                                       "air_date", "news_id", "article_id", "news_pd")}
+            # ── 수정 요청 메모(양방향 주고받기) — revision_note + revision_log
+            if "revision_note" in patch:
+                text = str(patch["revision_note"] or "").strip()[:2000]
+                doc["revision_note"] = text
+                if text:
+                    requester_side = bool(is_owner and not (is_manager or is_worker))
+                    doc.setdefault("revision_log", []).append({
+                        "id": id_from_time("cgn_"), "at": now_iso(), "by": actor.get("name", ""),
+                        "by_id": actor.get("id", ""),
+                        "role": "requester" if requester_side else "cg",
+                        "kind": "revision" if requester_side else "reply", "text": text})
+                    if requester_side:
+                        owner_note_added = True
             # ── 공통 내용(관리자 또는 요청자)
             if is_manager or (is_owner and has_perm(actor, "cg.create")):
                 for key, limit in (("title", 200), ("body", 5000), ("assignee", 40), ("news_pd", 40), ("requester", 40)):
@@ -2142,8 +2217,13 @@ class Store:
                     doc["result_note"] = str(patch["result_note"] or "").strip()[:2000]
                 if "result_files" in patch:
                     doc["result_files"] = self._clean_attachments(patch["result_files"], ATTACHMENT_MAX_PER_CG, "CG 결과")
-                if "status" in patch and str(patch["status"] or "").strip() in CG_STATUSES:
-                    just_completed = self._cg_status_entry(doc, str(patch["status"]).strip(), actor) or just_completed
+                if "status" in patch:
+                    raw_status = str(patch["status"] or "").strip()
+                    if raw_status in CG_STATUSES or raw_status in CG_LEGACY_STATUS:
+                        just_completed = self._cg_status_entry(doc, raw_status, actor) or just_completed
+            new_status = normalize_cg_status(doc.get("status"))
+            just_started = new_status == "작업중" and old_status != "작업중"
+            just_confirmed = new_status == "확인" and old_status != "확인"
             # ── 내용이 바뀌었는지(수정 의뢰) — 담당자·PD 변경은 관리/담당 작업이므로 제외
             new_att_ids = [a.get("id") for a in (doc.get("attachments") or []) if isinstance(a, dict)]
             compare_keys = ["title", "type", "body", "deadline", "air_date", "news_id", "article_id"]
@@ -2151,41 +2231,65 @@ class Store:
                 compare_keys.append("assignee")
             content_changed = old_att_ids != new_att_ids or any(
                 old_field_vals.get(k) != doc.get(k) for k in compare_keys)
-            if content_changed and old_status != "요청":
-                if old_status in ("보류", "완료") and not (is_manager or is_worker):
+            if (content_changed or owner_note_added) and old_status != "요청":
+                if old_status in ("완료", "확인") and not (is_manager or is_worker):
                     # 요청자가 다시 손보면 재요청(요청 상태)으로 올린다
                     self._cg_status_entry(doc, "요청", actor)
+                    new_status = "요청"
             doc["updated_at"] = now_iso()
             doc["rev"] = int(doc.get("rev", 1)) + 1
             _atomic_write(self._cg_path(cg_id), _dump(doc))
             self._changed(f"cg_requests/{cg_id}.json")
-        if content_changed and doc.get("status") != "완료":
+        final_status = normalize_cg_status(doc.get("status"))
+        if (content_changed or owner_note_added) and final_status != "완료":
             self._notify_cg(doc, "cg_revision_requested", actor, "CG 작업 내용을 수정해 다시 의뢰했습니다")
+        if just_started:
+            self._notify_cg(doc, "cg_started", actor, "CG 작업을 시작했습니다")
         if just_completed:
             self._notify_cg(doc, "cg_completed", actor, "CG 작업을 완료했습니다")
+        if just_confirmed:
+            self._notify_cg(doc, "cg_confirmed", actor, "CG 완료를 확인했습니다")
         return self._public_cg(doc)
 
     def set_cg_status(self, cg_id: str, status: str, actor: dict) -> dict:
-        status = str(status or "").strip()
-        if status not in CG_STATUSES:
+        """CG 의뢰 상태 전환 — 요청 → 작업중 → 완료 → 확인.
+
+        · 작업중/완료: CG 담당(cg.work)·관리자(cg.manage)
+        · 확인: 완료된 작업을 요청자가 확인(요청자·관리자, 완료 상태에서만)
+        · 요청: 요청자 재요청 또는 담당/관리자 되돌리기
+        """
+        raw_status = str(status or "").strip()
+        if raw_status not in CG_STATUSES and raw_status not in CG_LEGACY_STATUS:
             raise ValidationError("상태는 " + ", ".join(CG_STATUSES) + " 중 하나입니다.")
+        status = normalize_cg_status(raw_status)
         just_completed = False
+        just_started = False
+        just_confirmed = False
         with self.lock:
             doc = self.get_cg_request(cg_id)
-            allowed = has_perm(actor, "cg.manage") or has_perm(actor, "cg.work")
-            if not allowed and status == "요청" and (
-                    (actor.get("id") and actor.get("id") == doc.get("requester_id"))
-                    or (not doc.get("requester_id") and actor.get("name") == doc.get("requester"))):
-                allowed = True  # 요청자 본인의 재요청
+            old_status = normalize_cg_status(doc.get("status"))
+            is_worker = has_perm(actor, "cg.manage") or has_perm(actor, "cg.work")
+            is_owner = bool((actor.get("id") and actor.get("id") == doc.get("requester_id"))
+                            or (not doc.get("requester_id") and actor.get("name") == doc.get("requester")))
+            allowed = is_worker or (is_owner and status in ("확인", "요청"))
             if not allowed:
                 raise PermissionDenied("CG 의뢰 상태를 바꿀 권한이 없습니다.")
+            if status == "확인" and old_status != "완료" and old_status != "확인" \
+                    and not has_perm(actor, "cg.manage"):
+                raise Conflict("CG 담당자가 [완료]로 처리한 뒤에 확인할 수 있습니다.", code="not_completed")
             just_completed = self._cg_status_entry(doc, status, actor)
+            just_started = status == "작업중" and old_status != "작업중"
+            just_confirmed = status == "확인" and old_status != "확인"
             doc["updated_at"] = now_iso()
             doc["rev"] = int(doc.get("rev", 1)) + 1
             _atomic_write(self._cg_path(cg_id), _dump(doc))
             self._changed(f"cg_requests/{cg_id}.json")
+        if just_started:
+            self._notify_cg(doc, "cg_started", actor, "CG 작업을 시작했습니다")
         if just_completed:
             self._notify_cg(doc, "cg_completed", actor, "CG 작업을 완료했습니다")
+        if just_confirmed:
+            self._notify_cg(doc, "cg_confirmed", actor, "CG 완료를 확인했습니다")
         return self._public_cg(doc)
 
     def delete_cg_request(self, cg_id: str, actor: dict) -> dict:
@@ -2345,7 +2449,7 @@ class Store:
     def _notify_cg(self, cg: dict, kind: str, actor: dict, action_word: str) -> dict:
         try:
             at = now_iso()
-            is_cg_side = kind in ("cg_requested", "cg_revision_requested")
+            is_cg_side = kind in ("cg_requested", "cg_revision_requested", "cg_confirmed")
             assignees = [str(cg.get("assignee") or "").strip()] if str(cg.get("assignee") or "").strip() else []
             pd_name = str(cg.get("news_pd") or "").strip() or self._cue_pd_name(
                 str(cg.get("air_date") or ""), str(cg.get("news_id") or ""))
@@ -2363,7 +2467,9 @@ class Store:
                 "audience": ["cg"] if is_cg_side else ["requester", "pd", "desk"],
                 "completed_at": str(cg.get("completed_at") or "") if kind == "cg_completed" else "",
                 "result_note": str(cg.get("result_note") or "") if kind == "cg_completed" else "",
+                "revision_note": str(cg.get("revision_note") or "") if kind == "cg_revision_requested" else "",
                 "request_type": str(cg.get("type") or ""),
+                "status": normalize_cg_status(cg.get("status")),
                 "message": f"{actor.get('name', '')} 님이 {action_word}",
                 "at": at, "created_at": at, "read_by": [],
                 "link": "cg:" + str(cg.get("id") or ""),
@@ -2504,7 +2610,7 @@ class Store:
                 cue_added += 1
             except Exception:
                 pass
-        # CG 의뢰 보드 예시(요청·제작중·완료·보류)
+        # CG 의뢰 보드 예시(요청·작업중·완료·확인)
         cg_added = 0
         existing_cg_titles = {str(c.get("title") or "") for c in self._iter_cg()}
         samples_by_title = {}
@@ -3392,6 +3498,39 @@ class Store:
                 doc["items"].append(item)
             else:
                 doc["items"].insert(max(0, min(len(doc["items"]), int(position))), item)
+            return self._write_cue(doc, actor)
+
+    def add_cue_items(self, date: str, news_id: str | None, article_ids: list[str], actor: dict,
+                      position: int | None = None) -> dict:
+        """v2.2 — 선택한 여러 기사를 한 번에 순서대로 편성한다(한 번의 저장·한 번의 되돌리기).
+
+        이미 편성된 기사·없는 기사는 건너뛰고, 남은 기사가 없으면 409(duplicate_item).
+        """
+        ids = [str(x or "").strip() for x in (article_ids or []) if str(x or "").strip()]
+        if not ids:
+            raise ValidationError("편성할 기사를 선택해 주세요.")
+        with self.lock:
+            doc = self.get_cuesheet(date, news_id, create=True)
+            self._cue_writable(doc, actor)
+            existing = {it.get("article_id") for it in doc.get("items", []) if it.get("article_id")}
+            new_items: list[dict] = []
+            seen: set[str] = set()
+            for aid in ids:
+                if aid in seen or aid in existing:
+                    continue
+                seen.add(aid)
+                try:
+                    art = self.get_article(aid)
+                except NotFound:
+                    continue
+                new_items.append(self._cue_snapshot_item(art))
+            if not new_items:
+                raise Conflict("이미 큐시트에 담긴 기사입니다.", code="duplicate_item")
+            if position is None or not str(position).isdigit():
+                pos = len(doc["items"])
+            else:
+                pos = max(0, min(len(doc["items"]), int(position)))
+            doc["items"][pos:pos] = new_items
             return self._write_cue(doc, actor)
 
     def apply_cue_skeleton(self, date: str, news_id: str | None, actor: dict) -> dict:

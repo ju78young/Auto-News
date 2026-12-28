@@ -31,6 +31,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, BASE_DIR)
 
 import auth          # noqa: E402
+import ai_search as ai_search_mod   # noqa: E402
 import drive as drive_mod   # noqa: E402
 import evcr_bridge   # noqa: E402
 import exporters     # noqa: E402
@@ -42,13 +43,13 @@ import supabase as supabase_mod   # noqa: E402
 import ubc_adapter   # noqa: E402
 import updater       # noqa: E402
 
-VERSION = "2.1.9"
+VERSION = "2.2.0"
 APP_NAME = "NewsDesk"
 KST = timezone(timedelta(hours=9))
 DATE_RX = r"\d{4}-\d{2}-\d{2}"
 NEWS_RX = r"[a-z0-9_]{1,24}"
 
-# v2.1.9 (1단계 최적화) — 정적 자산·JSON 응답 gzip 압축과 ETag/304 캐시 검증
+# v2.2.0 (1단계 최적화) — 정적 자산·JSON 응답 gzip 압축과 ETag/304 캐시 검증
 GZIP_MIN_BYTES = 1024
 GZIP_MIME_EXACT = {
     "application/json", "application/javascript", "application/x-javascript",
@@ -231,7 +232,9 @@ class App:
             except Exception as exc:  # pragma: no cover
                 log(f"[sample] 예시 기사 자동 채우기 실패: {exc!r}")
         self.ubc = ubc_adapter.UbcAdapter(self.store)
-        self.local_cache = local_cache_mod.LocalCache(self.store)
+        # v2.2 — AI 문단·의미 검색: SQLite FTS5 인덱스 + Ollama 임베딩 캐시(local_cache.sqlite3)
+        self.ai_search = ai_search_mod.AISearch(self.store)
+        self.local_cache = local_cache_mod.LocalCache(self.store, ai_search=self.ai_search)
         self.throttle = auth.LoginThrottle()
         self.demo = demo
         root_name = self.store.settings.get("drive", {}).get("folder_name") or "NewsDesk_Shared"
@@ -642,7 +645,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _json(self, status: int, payload) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        # v2.1.9 — 큰 JSON 응답도 gzip(SSE /api/events 는 _json 을 거치지 않아 압축·버퍼링하지 않는다)
+        # v2.2.0 — 큰 JSON 응답도 gzip(SSE /api/events 는 _json 을 거치지 않아 압축·버퍼링하지 않는다)
         if accepts_gzip(self.headers.get("Accept-Encoding", "")) and len(body) >= GZIP_MIN_BYTES:
             body = gzip.compress(body, compresslevel=6)
             self.send_response(status)
@@ -1057,6 +1060,23 @@ class Handler(BaseHTTPRequestHandler):
             type_=q.get("type", ""), status=q.get("status", ""), actor=actor,
             date_from=q.get("date_from", ""), date_to=q.get("date_to", ""))}
 
+    @route("GET", r"/api/articles/search/smart")
+    def api_articles_search_smart(self, ctx):
+        """v2.2 — AI 문단·의미 검색(Ollama 우선 + FTS5 자동 폴백). 문단 스니펫·점수·engine 반환."""
+        actor = need_perm(ctx, "articles.view", "기사 보기 권한이 없습니다.")
+        q = ctx["query"]
+        filters = {"status": q.get("status", ""), "type": q.get("type", ""),
+                   "date": q.get("date", ""), "author": q.get("author", "")}
+        return ctx["app"].ai_search.search(
+            q.get("q", ""), mode=q.get("mode", "auto"), limit=q.get("limit", 20),
+            actor=actor, filters=filters)
+
+    @route("GET", r"/api/ai/status")
+    def api_ai_status(self, ctx):
+        """Ollama 연결·모델·FTS5 인덱스·임베딩 캐시 현황 — 솔직한 상태(가짜 성공 없음)."""
+        need_auth(ctx)
+        return ctx["app"].ai_search.status(probe=True, use_cache=False)
+
     @route("POST", r"/api/articles")
     def api_article_create(self, ctx):
         actor = need_auth(ctx)
@@ -1162,6 +1182,17 @@ class Handler(BaseHTTPRequestHandler):
         actor = need_desk(ctx)
         ctx["app"].store.delete_cuesheet(ctx["params"]["date"], ctx["params"]["news"], actor)
         return {"ok": True}
+
+    @route("POST", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")/items/batch")
+    def api_cue_add_batch(self, ctx):
+        """v2.2 — 선택한 여러 기사를 한 번에(선택한 줄 아래/맨 끝) 순서대로 편성한다(한 번의 되돌리기)."""
+        actor = need_desk(ctx)
+        body = ctx["body"]
+        ids = body.get("article_ids")
+        if not isinstance(ids, list):
+            ids = []
+        return 201, {"cuesheet": ctx["app"].store.add_cue_items(
+            ctx["params"]["date"], ctx["params"]["news"], [str(x) for x in ids], actor, body.get("position"))}
 
     @route("POST", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")/items")
     def api_cue_add(self, ctx):

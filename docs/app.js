@@ -44,7 +44,7 @@
     edBaseline: '', apDetail: null,
     // v2.1 — 사진 첨부 · CG 작업 의뢰 · 알림함 · E-VCR
     edAttachments: [], edAttBusy: false, cgByArticle: {},
-    cg: [], cgCounts: { all: 0, '요청': 0, '제작중': 0, '완료': 0, '보류': 0 },
+    cg: [], cgCounts: { all: 0, '요청': 0, '작업중': 0, '완료': 0, '확인': 0 },
     cgFilter: { q: '', status: '', air_date: '' },
     cgRefAtts: [], cgEditingId: null, cgHighlight: null,
     notifications: [], notifUnread: 0, notifSeen: {}, notifBooted: false, notifTimer: null, notifOpen: false,
@@ -59,8 +59,15 @@
     // v2.1.8 — E-VCR(Play-Recoder) 클립 목록·선택 모달
     evcr: { loaded: false, status: 'unconfigured', clips: [], count: 0, message: '', fetchedAt: '', serverUrl: '' },
     evcrItemId: null, evcrQ: '',
-    // v2.1.9 — 큐시트 실행 취소/재실행(시트별 메모리 스택, 최대 25) · 우클릭 컨텍스트 메뉴
+    // v2.2.0 — 큐시트 실행 취소/재실행(시트별 메모리 스택, 최대 25) · 우클릭 컨텍스트 메뉴
     cueUndo: [], cueRedo: [], cueUndoSheet: '', ctxMenu: null,
+    // v2.2 — AI·문단 검색(Ollama+FTS5) · CG 홈 대시보드 · 저장 직후 CG 의뢰 알림 · 큐시트 원클릭/일괄 편성
+    aiSearchOn: true, aiEngine: '', aiStatus: null, articleSeq: 0,
+    cgPrompt: { article: null, timer: null },
+    cgHome: { filter: '', q: '', requests: [], counts: {}, cue: null, cueDate: '', cueNews: '',
+              cueSummaries: [], selReq: null, selItem: null, loading: false },
+    cgNote: { id: null, requesterSide: false },
+    pickSel: new Set(), cghTimer: null,
   };
   const isDesk = () => {
     const role = (S.me || {}).role || '';
@@ -77,7 +84,7 @@
   };
   const pad2 = (n) => String(n).padStart(2, '0');
   const splitList = (v, sep) => String(v || '').split(sep || /[,\s#]+/).map(x => x.trim().replace(/^#/, '')).filter(Boolean);
-  /* v2.1.9 — 고빈도 input(검색·필터·미리보기·방송시간 계산)을 한 번에 묶어 DOM 재렌더를 줄이는 공용 debounce */
+  /* v2.2.0 — 고빈도 input(검색·필터·미리보기·방송시간 계산)을 한 번에 묶어 DOM 재렌더를 줄이는 공용 debounce */
   function debounce(fn, ms) {
     let timer = null;
     function wrapped(...args) {
@@ -107,6 +114,11 @@
     return same ? t : (d.getMonth() + 1) + '/' + d.getDate() + ' ' + t;
   }
   const isAdmin = () => (S.me || {}).role === 'admin';
+  /* v2.2 — CG 의뢰 상태 별칭: 옛 저장본('제작중'·'보류')도 새 4단계로 읽는다 */
+  const CG_STATUS_LIST = ['요청', '작업중', '완료', '확인'];
+  const CG_LEGACY_STATUS = { '제작중': '작업중', '보류': '요청' };
+  const normCgStatus = (s) => (CG_STATUS_LIST.includes(s) ? s : (CG_LEGACY_STATUS[s] || '요청'));
+  const isCgRole = () => ((S.me || {}).role || '') === 'cg';
   const currentNews = () => S.news || (S.programs[0] || {}).id || '';
   const newsName = (id) => { const p = S.programs.find(x => x.id === id); return p ? p.name : ''; };
 
@@ -469,7 +481,7 @@
     const cls = mode === 'drive' ? 'mode-drive' : isCloud ? 'mode-cloud'
       : mode === 'demo' ? 'mode-demo' : 'mode-local';
     [chip, chip2].forEach(el => { if (el) { el.textContent = label; el.className = 'chip ' + cls; } });
-    const ver = (S.status && S.status.version) || '2.1.9';
+    const ver = (S.status && S.status.version) || '2.2.0';
     if ($('#app-ver')) $('#app-ver').textContent = 'v' + ver;
     if ($('#server-chip')) {
       const okServer = API.mode === 'server';
@@ -629,6 +641,7 @@
     const tabs = {
       articles: can('articles.view') || can('article.create'),
       cuesheet: can('cues.view'),
+      cghome: can('cg.view'),
       cgrequests: can('cg.view'),
       planning: can('planning.view'),
       inbox: can('inbox.view'),
@@ -643,15 +656,18 @@
     const np = $('#nav-prompter'); if (np) np.classList.toggle('hidden', !(can('prompter.open') || can('cues.view')));
     const nv = $('#nav-viewer'); if (nv) nv.classList.toggle('hidden', !(can('viewer.open') || can('cues.view') || can('viewer')));
     if (!tabs[S.view] || S.view === 'articles' && !tabs.articles) {
-      S.view = tabs.cuesheet ? 'cuesheet' : (tabs.articles ? 'articles' : 'cuesheet');
+      S.view = tabs.cghome && isCgRole() ? 'cghome' : (tabs.cuesheet ? 'cuesheet' : (tabs.articles ? 'articles' : 'cuesheet'));
     }
     $$('#mainnav button[data-view]').forEach(b => b.classList.toggle('on', b.dataset.view === S.view));
     document.body.classList.toggle('role-anchor', ((S.me || {}).role || '') === 'anchor');
-    ['articles', 'cuesheet', 'cgrequests', 'planning', 'inbox', 'notices', 'settings'].forEach(v => {
+    document.body.classList.toggle('role-cg', isCgRole());
+    VIEW_IDS.forEach(v => {
       const el = $('#view-' + v);
       if (el) el.classList.toggle('hidden', v !== S.view);
     });
   }
+
+  const VIEW_IDS = ['articles', 'cuesheet', 'cghome', 'cgrequests', 'planning', 'inbox', 'notices', 'settings'];
 
   async function enterApp() {
     S.me = API.me;
@@ -661,7 +677,9 @@
     $('#who').textContent = S.me ? (S.me.name + (roleLabel ? ' · ' + roleLabel : '')) : '';
     $('#nav-settings').classList.toggle('hidden', false);
     // v2.0.2 — 역할/개별 권한에 따라 탭·버튼을 먼저 갈라 둔다(아나운서는 큐시트·프롬프터·뷰어만)
-    S.view = (can('articles.view') || can('article.create')) ? 'articles' : 'cuesheet';
+    // v2.2 — CG 담당(cg 역할)은 로그인하면 바로 전용 CG 홈 대시보드로 들어간다
+    S.view = isCgRole() && can('cg.view') ? 'cghome'
+      : ((can('articles.view') || can('article.create')) ? 'articles' : 'cuesheet');
     // v2.1.6 — 프롬프터의 '← 큐시트로' 복귀 주소(?view=cuesheet&date=…&news=…&item=…)를 그대로 이어받는다
     try {
       const qp = new URLSearchParams(location.search);
@@ -689,6 +707,7 @@
     await refreshStatus();
     updateMePerm();
     startBtTimer();
+    if (can('articles.view')) loadAiStatus();
     await switchView(S.view);
     // v2.1 — 알림함(미확인 배지 + 새 알림 토스트)
     await loadNotifications(false);
@@ -780,18 +799,20 @@
   function switchView(view) {
     const allowed = {
       articles: can('articles.view') || can('article.create'),
-      cuesheet: can('cues.view'), cgrequests: can('cg.view'), planning: can('planning.view'), inbox: can('inbox.view'),
+      cuesheet: can('cues.view'), cghome: can('cg.view'), cgrequests: can('cg.view'), planning: can('planning.view'),
+      inbox: can('inbox.view'),
       notices: can('notice.own') || can('articles.view'), settings: isAdmin() || can('settings.view'),
     };
     if (allowed[view] === false) return;
     S.view = view;
     $$('#mainnav button').forEach(b => b.classList.toggle('on', b.dataset.view === view));
-    ['articles', 'cuesheet', 'cgrequests', 'planning', 'inbox', 'notices', 'settings'].forEach(v => {
+    VIEW_IDS.forEach(v => {
       const el = $('#view-' + v);
       if (el) el.classList.toggle('hidden', v !== view);
     });
-    if (view === 'articles') { loadTodayPlan(); }
+    if (view === 'articles') { loadTodayPlan(); if (!S.aiStatus) loadAiStatus(); }
     if (view === 'cuesheet') loadCue();
+    if (view === 'cghome') loadCgHome();
     if (view === 'cgrequests') loadCgRequests();
     if (view === 'planning') loadPlan();
     if (view === 'inbox') loadInbox();
@@ -800,10 +821,54 @@
   }
 
   /* ─────────────────────────── 기사 ─────────────────────────── */
+  const AI_FIELD_LABELS = { title: '제목', keywords: '키워드', anchor: '앵커', body: '본문', author: '기자', date: '방송일', semantic: '의미' };
+  const aiFieldLabel = (f) => AI_FIELD_LABELS[f] || f;
+
+  function setAiEngineBadge(engine, st) {
+    S.aiEngine = engine === 'ollama+fts5' ? 'ollama+fts5' : 'fts5';
+    const el = $('#f-q-engine');
+    if (!el) return;
+    const online = S.aiEngine === 'ollama+fts5';
+    const o = (st && st.ollama) || ((S.aiStatus && S.aiStatus.ollama) || {});
+    el.textContent = online ? 'AI 연결됨' : '스마트 FTS5 검색';
+    el.classList.toggle('ai-on', online);
+    el.classList.toggle('ai-off', !online);
+    el.title = online
+      ? ('Ollama 연결됨 · ' + (o.model || '로컬 AI') + ' 임베딩 + FTS5 하이브리드 문단 검색')
+      : ('Ollama 미연결 또는 모델 없음 — SQLite FTS5 스마트 문단 검색으로 자동 폴백' + (o.error ? ' (' + o.error + ')' : ''));
+  }
+
+  async function loadAiStatus() {
+    if (!API.aiStatus || !can('articles.view')) return;
+    try { S.aiStatus = await API.aiStatus(); } catch (e) { S.aiStatus = null; }
+    const st = S.aiStatus || {};
+    setAiEngineBadge(st.ai_online ? 'ollama+fts5' : 'fts5', st);
+  }
+
   const loadArticles = guard(async () => {
     const f = S.filters;
+    const seq = ++S.articleSeq;
+    // v2.2 — 검색어가 있고 'AI·문단' 토글이 켜져 있으면 스마트 검색(FTS5 + Ollama)으로 문단 스니펫까지 받는다
+    if (f.q && S.aiSearchOn && API.smartSearch) {
+      try {
+        const r = await API.smartSearch({ q: f.q, mode: 'auto', limit: 100, status: f.status, type: f.type, date: f.date });
+        if (seq !== S.articleSeq) return;
+        const engine = (r && r.engine) || 'fts5';
+        setAiEngineBadge(engine, { ollama: (r && r.ai) || {} });
+        S.articles = ((r && r.results) || []).map(x => Object.assign({}, x.article || {}, {
+          _smart: true, snippet: x.snippet || '', snippet_html: x.snippet_html || '', score: x.score,
+          matched_fields: x.matched_fields || [], similarity: x.similarity,
+        }));
+        S.articlesLoaded = true;
+        renderArticles();
+        return;
+      } catch (e) { /* 옛 서버·오류 → 일반 기사 검색으로 폴백 */ }
+    }
+    if (seq !== S.articleSeq) return;
     S.articles = await API.listArticles({ q: f.q, status: f.status, type: f.type, date: f.date });
+    if (seq !== S.articleSeq) return;
     S.articlesLoaded = true;
+    if (!f.q) setAiEngineBadge(S.aiStatus && S.aiStatus.ai_online ? 'ollama+fts5' : 'fts5', S.aiStatus || {});
     renderArticles();
   });
 
@@ -817,7 +882,7 @@
     }
     empty.classList.add('hidden');
     list.innerHTML = S.articles.map(a => `
-      <article class="acard${a.lock ? ' locked' : ''}${a.id === S.selArticleId ? ' sel' : ''}" data-id="${esc(a.id)}" tabindex="0">
+      <article class="acard${a.lock ? ' locked' : ''}${a.id === S.selArticleId ? ' sel' : ''}${a._smart ? ' smart-hit' : ''}" data-id="${esc(a.id)}" tabindex="0">
         <div class="top">
           <span class="badge ${esc(a.badge)}">${esc(a.badge)}</span>
           <span class="chip ${esc(a.status)}">${esc(a.status_label)}</span>
@@ -825,6 +890,7 @@
           <span class="dur" style="margin-left:auto;font-size:12px;color:#64748b;font-weight:700">${esc(a.duration_text)}</span>
         </div>
         <div class="excerpt">${esc(a.excerpt || '본문 없음')}</div>
+        ${a.snippet_html ? `<div class="acard-snippet"><span class="snip-tag">문단</span><span class="snip-text">${a.snippet_html}</span>${(a.matched_fields || []).length ? `<span class="snip-fields">${(a.matched_fields || []).map(f => esc(aiFieldLabel(f))).join(' · ')}</span>` : ''}</div>` : ''}
         <div class="meta">
           <span><b>${esc(a.author)}</b></span>
           <span>${esc(a.type || '')}</span>
@@ -837,6 +903,7 @@
           ${a.has_sns ? '<span class="chip" style="background:#fce7f3;color:#9d174d">SNS</span>' : ''}
           ${a.embargo_at ? `<span class="chip embargo"><svg class="ic"><use href="#i-clock"/></svg>${esc(embargoText(a.embargo_at))}</span>` : ''}
           ${a.lock ? `<span class="chip lock"><svg class="ic"><use href="#i-lock"/></svg>${esc(a.lock.name)} 편집 중</span>` : ''}
+          ${a._smart && typeof a.score === 'number' ? `<span class="chip smart-score" title="검색 점수">점수 ${a.score.toFixed(2)}</span>` : ''}
           <span>${hhmm(a.updated_at)}</span>
         </div>
       </article>`).join('');
@@ -1039,6 +1106,14 @@
 
   function bindArticleFilters() {
     $('#f-q').addEventListener('input', debounce((e) => { S.filters.q = e.target.value.trim(); loadArticles(); }, 260));
+    const aiBtn = $('#f-q-ai');
+    if (aiBtn) aiBtn.addEventListener('click', () => {
+      S.aiSearchOn = !S.aiSearchOn;
+      aiBtn.classList.toggle('on', S.aiSearchOn);
+      aiBtn.setAttribute('aria-pressed', S.aiSearchOn ? 'true' : 'false');
+      if (S.aiSearchOn) loadAiStatus();
+      loadArticles();
+    });
     $('#f-type').addEventListener('change', (e) => { S.filters.type = e.target.value; loadArticles(); });
     $('#f-date').addEventListener('change', (e) => { S.filters.date = e.target.value; loadArticles(); });
     $('#status-chips').addEventListener('click', (e) => {
@@ -1189,7 +1264,13 @@
     $('#editor').classList.remove('hidden');
     resetEditorView();
     document.body.style.overflow = 'hidden';
-    setTimeout(() => $('#ed-title').focus(), 50);
+    // v2.2 — 50ms 뒤 제목 칸 자동 포커스. 사용자가 이미 다른 칸(앵커·본문 등)에 입력 중이면 포커스를 빼앗지 않는다
+    setTimeout(() => {
+      const t = $('#ed-title');
+      if (!t) return;
+      const ae = document.activeElement;
+      if (!ae || ae === document.body || ae === t || ae === $('#editor')) t.focus();
+    }, 50);
     stopLockTimer();
     if (!S.edNew && owner) {
       await acquireLock();
@@ -1523,6 +1604,8 @@
     }
     stopLockTimer();
     closeEditor();
+    // v2.2 — 저장·송고 직후: “이 기사에 필요한 CG 작업이 있나요?” 원클릭 CG 의뢰 알림(비차단)
+    showCgPromptToast(saved);
     await loadArticles();
     if (S.view === 'cuesheet') {
       await loadCue();
@@ -1731,7 +1814,7 @@
     if (date !== S.cueDate || news !== currentNews()) return;   // 그새 다른 탭·날짜로 바뀌었으면 버린다
     S.cue = cue || { date, news_id: news, news_name: newsName(news), title: '', status: 'draft',
                      locked: false, target_sec: 0, items: [], rev: 1 };
-    // v2.1.9 — 다른 날짜·뉴스 시트로 바꾸면 실행 취소 스택을 비운다(시트별 메모리)
+    // v2.2.0 — 다른 날짜·뉴스 시트로 바꾸면 실행 취소 스택을 비운다(시트별 메모리)
     if (S.cueUndoSheet !== (date + '|' + news)) resetCueUndo(date + '|' + news);
     if (S.lastBreakingSeq === null || S.lastBreakingSeq === undefined) {
       const be0 = S.cue.breaking_event || {};
@@ -2067,7 +2150,7 @@
     box.innerHTML = `<div><b style="color:#111827">${esc(S.me.name)}</b> · ${esc(roleLabelOf(role))}</div><div style="margin-top:3px">${esc(desc)}</div>`;
   }
 
-  /* ═══════════════════ v2.1.9 — 큐시트 SKIP(보류) · 실행 취소 · 시간 오차 바 · 우클릭 메뉴 ═══════════════════ */
+  /* ═══════════════════ v2.2.0 — 큐시트 SKIP(보류) · 실행 취소 · 시간 오차 바 · 우클릭 메뉴 ═══════════════════ */
   const CUE_UNDO_MAX = 25;
   function cueNewId() { return 'it_' + Math.random().toString(36).slice(2, 10); }
   function blankCueItem(title) {
@@ -2214,17 +2297,26 @@
         const isUsed = used.has(id);
         el.classList.toggle('used', isUsed);
         el.setAttribute('draggable', (!isUsed && writable) ? 'true' : 'false');
-        el.title = isUsed ? '이미 큐시트에 편성된 기사' : '끌어다 큐시트 원하는 줄에 놓거나, 눌러서 상세 미리보기';
+        el.title = isUsed ? '이미 큐시트에 편성된 기사' : '→ 또는 더블클릭: 선택한 줄 바로 아래에 넣기 · 끌어다 놓기 · 체크해서 일괄 편성';
+        const chk = el.querySelector('.pk-check');
+        if (chk) {
+          chk.disabled = isUsed;
+          if (isUsed) {
+            chk.checked = false;
+            if (S.pickSel) S.pickSel.delete(id);
+            el.classList.remove('selected');
+          }
+        }
         const side = el.querySelector('.pk-side');
         if (!side) return;
         const hasBadge = !!side.querySelector('.pk-used');
         if (isUsed && !hasBadge) {
-          $$('.pk-grip, .pk-add', side).forEach(x => x.remove());
+          $$('.pk-grip, .pk-add, .pk-btns', side).forEach(x => x.remove());
           side.insertAdjacentHTML('beforeend', '<span class="pk-used">편성됨</span>');
         } else if (!isUsed && hasBadge) {
           $$('.pk-used', side).forEach(x => x.remove());
           side.insertAdjacentHTML('beforeend', '<span class="pk-grip" title="끌어다 큐시트에 놓기">⋮⋮</span>'
-            + (writable ? `<button type="button" class="pk-add" data-add="${escAttr(id)}" title="큐시트 맨 끝에 바로 넣기">＋</button>` : ''));
+            + (writable ? `<span class="pk-btns"><button type="button" class="pk-ins" data-ins="${escAttr(id)}" title="선택한 줄 바로 아래에 넣기 (더블클릭도 가능)" aria-label="선택한 줄 아래에 넣기">→</button><button type="button" class="pk-add" data-add="${escAttr(id)}" title="큐시트 맨 끝에 바로 넣기" aria-label="맨 끝에 넣기">＋</button></span>` : ''));
         }
       });
     }
@@ -2233,6 +2325,7 @@
       const possible = S.pickList.filter(a => !used.has(a.id)).length;
       cnt.textContent = `${possible}건 가능 · 전체 ${S.pickList.length}건`;
     }
+    renderPickBatchBar();
   }
   function renderCueDelta(c, used, target, diff) {
     const bar = $('#cue-delta-bar');
@@ -2364,18 +2457,8 @@
     await loadArticles();
   });
   const openCgModalForArticle = guard(async (a) => {
-    if (!can('cg.create')) return toast('CG 작업을 의뢰할 권한이 없습니다.');
-    await openCgModal(null);
-    const title = a.title || '';
-    S.cgModalArticle = { id: a.id, title };
-    const at = $('#cgm-article-title'); if (at) at.value = title;
-    const ct = $('#cgm-title'); if (ct) ct.value = title;
-    const ad = $('#cgm-air-date'); if (ad) ad.value = a.air_date || todayStr();
-    if ($('#cgm-news') && currentNews()) $('#cgm-news').value = currentNews();
-    await fillArticlePickOptions(a.id);
-    renderCgmRefs();
-    const cgBody = $('#cgm-body');
-    if (cgBody) cgBody.value = '[연결 기사] ' + title + ' (' + a.id + ')\n\n요청 내용을 적어 주세요.';
+    // v2.2 — 기사 카드 우클릭·큐시트 행 우클릭·저장 직후 알림 모두 같은 사전 채움 흐름을 쓴다
+    await openCgModalForArticleData(a);
   });
   function selectCueRow(itemId, b4) {
     if (!itemId) return;
@@ -2543,6 +2626,13 @@
       { label: it.placeholder ? '기사 선택…' : '기사 선택/변경…', icon: '📄', disabled: dis(), hint: writable ? '' : noEdit, action: () => openArticlePicker(itemId, 'replace') },
       { label: '행 상세 편집…', icon: '✎', disabled: dis(), hint: writable ? '' : noEdit, action: () => openB4RowModal(itemId) },
       { label: '기사 수정', icon: '📝', disabled: !it.article_id, action: () => { if (it.article_id) openEditor(it.article_id); } },
+      { label: 'CG 의뢰…', icon: '🎨', disabled: !it.article_id || !can('cg.create'), hint: it.article_id ? '' : '기사 없음', action: guard(async () => {
+        if (!it.article_id) return;
+        let art = S.artCache[it.article_id] || null;
+        if (!art) { try { art = await API.getArticle(it.article_id); S.artCache[it.article_id] = art; } catch (e) { art = null; } }
+        if (!art) return toast('원본 기사를 찾을 수 없습니다.');
+        await openCgModalForArticleData(Object.assign({}, art, { air_date: art.air_date || it.air_date || S.cueDate }));
+      }) },
       { label: evcr ? 'E-VCR 클립 변경…' : 'E-VCR 클립 지정…', icon: '🎞', disabled: dis(), hint: writable ? '' : noEdit, action: () => openEvcrPicker(itemId) },
     ];
     if (evcr) out.push({ label: 'E-VCR 클립 해제', icon: '✖', disabled: dis(), hint: writable ? '' : noEdit, action: () => assignEvcrClip(itemId, null) });
@@ -2578,6 +2668,7 @@
       { label: '큐시트 맨 끝에 추가', icon: '＋', disabled: used || !writable, hint: used ? '이미 편성됨' : (!writable ? '잠김' : ''),
         action: () => dropArticleAt(id, ((S.cue || {}).items || []).length) },
       { label: '기사 수정', icon: '✎', action: () => openEditor(id) },
+      ...(can('cg.create') ? [{ label: 'CG 의뢰…', icon: '🎨', action: () => openCgModalForArticleData(a) }] : []),
     ];
   }
   function articleCtxItems(id) {
@@ -2620,7 +2711,7 @@
     }
     const editBtn = card.querySelector('[data-cg-edit]');
     if (editBtn) out.push({ label: '수정 의뢰…', icon: '✎', action: () => editBtn.click() });
-    ['제작중', '완료', '보류', '요청'].forEach(st => {
+    ['작업중', '완료', '확인', '요청'].forEach(st => {
       const b = card.querySelector(`[data-cg-status-set="${st}"]`);
       if (b) out.push({ label: `상태 → ${st}`, icon: st === '완료' ? '✓' : '•', action: () => b.click() });
     });
@@ -2829,7 +2920,7 @@
       </div>
       <div class="sum"><span class="k">방송 완료</span><strong>${c.finalized ? (c.finalized_by ? esc(c.finalized_by) : '확정') : '—'}</strong></div>`;
 
-    // v2.1.9 — 상단 고정 목표 대비 초과/여유 바 + 되돌리기 버튼
+    // v2.2.0 — 상단 고정 목표 대비 초과/여유 바 + 되돌리기 버튼
     renderCueDelta(c, used, target, diff);
     // BACK-TIMING · 오른쪽 패널 · 팔레트 활성 표시
     renderBtBar(c);
@@ -3232,6 +3323,13 @@
         hideCueDropLine();
       });
       pool.addEventListener('click', guard(async (e) => {
+        const ins = e.target.closest ? e.target.closest('.pk-ins') : null;
+        if (ins) {
+          e.preventDefault();
+          e.stopPropagation();
+          await insertArticleBelowSelected(ins.dataset.ins);
+          return;
+        }
         const b = e.target.closest ? e.target.closest('.pk-add') : null;
         if (!b) return;
         e.preventDefault();
@@ -3239,6 +3337,17 @@
         await dropArticleAt(b.dataset.add, ((S.cue || {}).items || []).length);
       }));
     }
+    const batchGo = $('#pick-batch-go');
+    if (batchGo) batchGo.addEventListener('click', guard(() => insertSelectedBatch()));
+    const batchClear = $('#pick-batch-clear');
+    if (batchClear) batchClear.addEventListener('click', () => {
+      S.pickSel = new Set();
+      $$('#pick-list .pickitem').forEach(el => {
+        el.classList.remove('selected');
+        const c = el.querySelector('.pk-check'); if (c) c.checked = false;
+      });
+      renderPickBatchBar();
+    });
   }
 
   const persistOrder = guard(async (items) => {
@@ -3971,6 +4080,51 @@
     });
   }
 
+  /* ───────────── v2.2 — 큐시트 기사 넘기기 3종: 원클릭 →/더블클릭 · 파란 삽입선 드래그 · 다중 체크 일괄 ───────────── */
+  function renderPickBatchBar() {
+    const bar = $('#pick-batch-bar');
+    if (!bar) return;
+    const sel = S.pickSel || (S.pickSel = new Set());
+    const used = new Set(((S.cue || {}).items || []).map(i => i.article_id).filter(Boolean));
+    sel.forEach(id => { if (used.has(id)) sel.delete(id); });
+    const n = (S.pickList || []).filter(a => sel.has(a.id) && !used.has(a.id)).length;
+    bar.classList.toggle('hidden', n === 0);
+    const cnt = $('#pick-batch-count'); if (cnt) cnt.textContent = '선택 ' + n + '건';
+    const go = $('#pick-batch-go');
+    if (go) { go.textContent = '선택 ' + n + '건 큐시트에 넣기'; go.disabled = !n || !cueWritableNow(); }
+  }
+  const insertArticleBelowSelected = guard(async (articleId) => {
+    if (!cueWritableNow()) return toast('기사 편성은 데스크가 편집 가능한 상태(잠금 해제)에서만 됩니다.');
+    const items = (S.cue || {}).items || [];
+    const selIdx = items.findIndex(x => x.id === S.selItemId);
+    const pos = selIdx >= 0 ? selIdx + 1 : items.length;
+    await dropArticleAt(articleId, pos);
+  });
+  const insertSelectedBatch = guard(async () => {
+    if (!cueWritableNow()) return toast('기사 편성은 데스크가 편집 가능한 상태(잠금 해제)에서만 됩니다.');
+    const items = (S.cue || {}).items || [];
+    const used = new Set(items.map(x => x.article_id).filter(Boolean));
+    const ids = (S.pickList || []).map(a => a.id).filter(id => S.pickSel && S.pickSel.has(id) && !used.has(id));
+    if (!ids.length) return toast('큐시트에 넣을 기사를 먼저 체크하세요.');
+    const selIdx = items.findIndex(x => x.id === S.selItemId);
+    const pos = selIdx >= 0 ? selIdx + 1 : items.length;
+    const prevIds = new Set(items.map(x => x.id));
+    pushCueUndo(ids.length + '건 일괄 편성');
+    let cue = null;
+    if (API.addCueItems) {
+      cue = await API.addCueItems(S.cueDate, currentNews(), ids, pos);
+    } else {
+      for (let i = 0; i < ids.length; i++) cue = await API.addCueItem(S.cueDate, currentNews(), ids[i], pos + i);
+    }
+    S.cue = cue;
+    const added = (((cue && cue.items) || []).filter(it => !prevIds.has(it.id)));
+    if (added.length) S.selItemId = added[0].id;
+    ids.forEach(id => S.pickSel.delete(id));
+    renderCue();
+    await loadPicker();
+    toast(ids.length + '건을 큐시트에 일괄 편성했습니다 · ' + (pos === 0 ? '맨 위' : (pos + 1) + '번째 줄 아래') + ' — Ctrl+Z로 되돌리기');
+  });
+
   async function loadPicker() {
     if (!isDesk()) return;
     const params = { q: S.pickQ };
@@ -3982,18 +4136,24 @@
     // 편성 가능한(아직 안 쓴) 기사를 먼저 보여 주고, 이미 편성된 기사는 '편성됨'으로 아래에 둔다.
     S.pickList = (list || []).slice().sort((a, b) => Number(used.has(a.id)) - Number(used.has(b.id)));
     S.pickUsed = used;
+    const sel = S.pickSel || (S.pickSel = new Set());
+    const availIds = new Set(S.pickList.filter(a => !used.has(a.id)).map(a => a.id));
+    Array.from(sel).forEach(id => { if (!availIds.has(id)) sel.delete(id); });
     const box = $('#pick-list');
     const cnt = $('#pick-count');
     if (cnt) cnt.textContent = `${S.pickList.filter(a => !used.has(a.id)).length}건 가능 · 전체 ${S.pickList.length}건`;
     if (!S.pickList.length) {
       box.innerHTML = `<p class="empty">담을 기사가 없습니다.<br><span class="hint tiny">기사 탭에서 송고하면 여기에 나타납니다.</span></p>`;
+      renderPickBatchBar();
       return;
     }
-    // 기사 풀: 누르면 상세 미리보기, 끌어다 큐시트에 놓으면 원하는 위치에 바로 편성. 이미 편성된 기사는 '편성됨'.
+    // 기사 풀: 체크박스=골라서 일괄 편성, → 버튼/더블클릭=선택한 줄 바로 아래에 넣기, 끌어다 놓기=파란 삽입선 자리, ＋=맨 끝.
     box.innerHTML = S.pickList.map(a => {
       const isUsed = used.has(a.id);
+      const checked = sel.has(a.id) && !isUsed;
       return `
-      <div class="pickitem${isUsed ? ' used' : ''}" data-id="${esc(a.id)}" role="button" tabindex="0" draggable="${(!isUsed && writable) ? 'true' : 'false'}" title="${isUsed ? '이미 큐시트에 편성된 기사' : '끌어다 큐시트 원하는 줄에 놓거나, 눌러서 상세 미리보기'}">
+      <div class="pickitem${isUsed ? ' used' : ''}${checked ? ' selected' : ''}" data-id="${esc(a.id)}" role="button" tabindex="0" draggable="${(!isUsed && writable) ? 'true' : 'false'}" title="${isUsed ? '이미 큐시트에 편성된 기사' : '→ 또는 더블클릭: 선택한 줄 바로 아래에 넣기 · 끌어다 놓기 · 체크해서 일괄 편성'}">
+        <label class="pk-checkwrap" title="골라서 한꺼번에 편성"><input type="checkbox" class="pk-check" data-pick-check="${esc(a.id)}" aria-label="선택" ${isUsed ? 'disabled' : ''} ${checked ? 'checked' : ''}></label>
         <span class="badge ${esc(a.badge)}">${esc(a.badge)}</span>
         <div class="t">
           <b>${esc(a.title)}</b>
@@ -4002,7 +4162,7 @@
         </div>
         <div class="pk-side">
           <span class="pk-dur">${esc(a.duration_text || mmss(a.duration_sec || 0))}</span>
-          ${isUsed ? '<span class="pk-used">편성됨</span>' : `<span class="pk-grip" title="끌어다 큐시트에 놓기">⋮⋮</span>${writable ? `<button type="button" class="pk-add" data-add="${esc(a.id)}" title="큐시트 맨 끝에 바로 넣기">＋</button>` : ''}`}
+          ${isUsed ? '<span class="pk-used">편성됨</span>' : `<span class="pk-grip" title="끌어다 큐시트에 놓기">⋮⋮</span>${writable ? `<span class="pk-btns"><button type="button" class="pk-ins" data-ins="${esc(a.id)}" title="선택한 줄 바로 아래에 넣기 (더블클릭도 가능)" aria-label="선택한 줄 아래에 넣기">→</button><button type="button" class="pk-add" data-add="${esc(a.id)}" title="큐시트 맨 끝에 바로 넣기" aria-label="맨 끝에 넣기">＋</button></span>` : ''}`}
         </div>
       </div>`;
     }).join('');
@@ -4011,15 +4171,37 @@
         if (!can('cue.edit')) return toast('큐시트 편성은 데스크만 할 수 있습니다.');
         openArticlePicker(null, 'append', el.dataset.id);
       };
+      let clickTimer = null;
       el.addEventListener('click', guard((e) => {
-        if (e.target.closest('.pk-add')) return;
-        open();
+        if (e.target.closest('.pk-add') || e.target.closest('.pk-ins')) return;
+        if (e.target.closest('.pk-checkwrap') || e.target.closest('.pk-check')) return;
+        // 더블클릭으로 바로 넣을 때는 미리보기 팝업이 뜨지 않게 잠깐 기다린다
+        clearTimeout(clickTimer);
+        clickTimer = setTimeout(() => { clickTimer = null; open(); }, 230);
+      }));
+      el.addEventListener('dblclick', guard(async (e) => {
+        if (e.target.closest('.pk-checkwrap') || e.target.closest('.pk-check')) return;
+        if (e.target.closest('.pk-add') || e.target.closest('.pk-ins')) return;
+        clearTimeout(clickTimer); clickTimer = null;
+        if (el.classList.contains('used')) return toast('이미 큐시트에 편성된 기사입니다.');
+        await insertArticleBelowSelected(el.dataset.id);
       }));
       el.addEventListener('keydown', (e) => {
-        if (e.target.closest('.pk-add')) return;
+        if (e.target.closest('.pk-add') || e.target.closest('.pk-ins') || e.target.closest('.pk-check')) return;
         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); }
       });
+      const chk = el.querySelector('.pk-check');
+      if (chk) {
+        chk.addEventListener('click', (e) => e.stopPropagation());
+        chk.addEventListener('dblclick', (e) => e.stopPropagation());
+        chk.addEventListener('change', () => {
+          if (chk.checked) S.pickSel.add(el.dataset.id); else S.pickSel.delete(el.dataset.id);
+          el.classList.toggle('selected', chk.checked);
+          renderPickBatchBar();
+        });
+      }
     });
+    renderPickBatchBar();
   }
 
   /* ───────────── v2.0.2 아이콘 선택 팝업 ───────────── */
@@ -5126,11 +5308,20 @@
         return;
       }
       if (sameCue && S.view === 'cuesheet') scheduleCueRealtime(ev);
+      if (S.view === 'cghome') {
+        clearTimeout(S.cghTimer);
+        S.cghTimer = setTimeout(guard(async () => { if (S.me && S.view === 'cghome') await loadCgHome(); }), 300);
+      }
       return;
     }
-    if (ev.type === 'cg_change') { if (S.view === 'cgrequests') loadCgRequests(); return; }
+    if (ev.type === 'cg_change') {
+      if (S.view === 'cgrequests') loadCgRequests();
+      if (S.view === 'cghome') loadCgHome();
+      return;
+    }
     if (ev.type === 'change') {
       if (S.view === 'cuesheet') scheduleCueRealtime(ev);
+      else if (S.view === 'cghome') loadCgHome();
       else if (S.view === 'cgrequests') loadCgRequests();
       else if (S.view === 'articles') loadArticles();
       else if (S.view === 'notices') loadNotices();
@@ -5496,13 +5687,13 @@
   function cgBadgeHtml(reqs) {
     const list = Array.isArray(reqs) ? reqs : [];
     if (!list.length) return '';
-    const cnt = { '요청': 0, '제작중': 0, '완료': 0, '보류': 0 };
-    list.forEach(r => { cnt[r.status] = (cnt[r.status] || 0) + 1; });
+    const cnt = { '요청': 0, '작업중': 0, '완료': 0, '확인': 0 };
+    list.forEach(r => { const st = normCgStatus(r.status); cnt[st] = (cnt[st] || 0) + 1; });
     const parts = [];
     if (cnt['요청']) parts.push(['cg-req', 'CG 요청 ' + cnt['요청']]);
-    if (cnt['제작중']) parts.push(['cg-work', 'CG 제작중 ' + cnt['제작중']]);
-    if (cnt['보류']) parts.push(['cg-hold', 'CG 보류 ' + cnt['보류']]);
+    if (cnt['작업중']) parts.push(['cg-work', 'CG 작업중 ' + cnt['작업중']]);
     if (cnt['완료']) parts.push(['cg-done', 'CG 완료 ' + cnt['완료']]);
+    if (cnt['확인']) parts.push(['cg-confirm', 'CG 확인 ' + cnt['확인']]);
     return parts.map(([cls, text]) => `<span class="chip cg-badge ${cls}" title="CG 작업 의뢰 진행">${esc(text)}</span>`).join(' ');
   }
 
@@ -5528,7 +5719,8 @@
   }
 
   /* ── CG 의뢰 보드 ── */
-  const CG_STATUS_CLS = { '요청': 'cg-req', '제작중': 'cg-work', '완료': 'cg-done', '보류': 'cg-hold' };
+  // v2.2 — 요청 → 작업중 → 완료 → 확인 (옛 '제작중'·'보류'는 normCgStatus 로 읽는다)
+  const CG_STATUS_CLS = { '요청': 'cg-req', '작업중': 'cg-work', '완료': 'cg-done', '확인': 'cg-confirm' };
 
   async function loadCgRequests() {
     if (!API.listCgRequests || !can('cg.view')) return;
@@ -5540,11 +5732,33 @@
     renderCgBoard();
   }
 
+  function cgStatusButtons(r, opts) {
+    // opts: {prefix:'data-cg-status-set'|'data-cgh-status', idAttr:'data-cg-id'}
+    const st = normCgStatus(r.status);
+    const prefix = (opts && opts.prefix) || 'data-cg-status-set';
+    const idAttr = (opts && opts.idAttr) || 'data-cg-id';
+    const canManage = can('cg.manage'), canWork = can('cg.work');
+    const myId = (S.me || {}).id || '', myName = (S.me || {}).name || '';
+    const isOwner = !!((r.requester_id && myId === r.requester_id) || (!r.requester_id && myName === r.requester));
+    const out = [];
+    const btn = (status, cls, label, title) => `<button type="button" class="btn tiny ${cls}" ${prefix}="${status}" ${idAttr}="${esc(r.id)}"${title ? ` title="${escAttr(title)}"` : ''}>${label}</button>`;
+    if (canWork || canManage) {
+      if (st === '요청') out.push(btn('작업중', 'primary', '작업 시작', 'CG 작업을 시작합니다 — 기자에게 작업 시작 알림'));
+      if (st === '작업중') out.push(btn('완료', 'ok', '완료 처리', '작업 완료 — 요청자·뉴스 PD·데스크에 완료 알림'));
+      if (st === '완료') out.push(btn('작업중', 'ghost', '작업중으로', '다시 작업중으로 되돌리기'));
+    }
+    if (st === '완료' && (isOwner || canManage)) out.push(btn('확인', 'ok', '확인', '완료된 CG 작업을 요청자가 확인합니다 — CG실에 확인 알림'));
+    if (st === '확인' && (canWork || canManage)) out.push(btn('작업중', 'ghost', '재작업', '확인된 의뢰를 다시 작업중으로'));
+    if ((isOwner || canManage) && (st === '완료' || st === '확인')) out.push(btn('요청', 'ghost', '재요청', '요청 상태로 되돌리기'));
+    return out;
+  }
+
   function renderCgBoard() {
     const counts = S.cgCounts || {};
     const setT = (id, v) => { const el = $(id); if (el) el.textContent = String(v || 0); };
     setT('#cg-count-all', counts.all); setT('#cg-count-req', counts['요청']);
-    setT('#cg-count-work', counts['제작중']); setT('#cg-count-done', counts['완료']); setT('#cg-count-hold', counts['보류']);
+    setT('#cg-count-work', counts['작업중']); setT('#cg-count-done', counts['완료']);
+    setT('#cg-count-confirm', counts['확인']);
     $$('#cg-status-chips [data-cg-status]').forEach(b => b.classList.toggle('on', (b.dataset.cgStatus || '') === (S.cgFilter.status || '')));
     const list = $('#cg-list'); const empty = $('#cg-empty');
     if (!list) return;
@@ -5553,15 +5767,11 @@
     if (!S.cg.length) { list.innerHTML = ''; if (empty) empty.classList.remove('hidden'); return; }
     if (empty) empty.classList.add('hidden');
     list.innerHTML = S.cg.map(r => {
-      const st = r.status || '요청';
-      const statusBtns = [];
-      if (canWork) {
-        if (st !== '제작중' && st !== '완료') statusBtns.push(`<button type="button" class="btn tiny" data-cg-status-set="제작중" data-cg-id="${esc(r.id)}">제작중으로</button>`);
-        if (st !== '완료') statusBtns.push(`<button type="button" class="btn tiny ok" data-cg-status-set="완료" data-cg-id="${esc(r.id)}">완료</button>`);
-        if (st !== '보류') statusBtns.push(`<button type="button" class="btn tiny warn" data-cg-status-set="보류" data-cg-id="${esc(r.id)}">보류</button>`);
-        if (st === '완료' || st === '보류') statusBtns.push(`<button type="button" class="btn tiny ghost" data-cg-status-set="요청" data-cg-id="${esc(r.id)}">요청으로</button>`);
-      }
-      const canEdit = canManage || (canCreate && r.requester_id && myId === r.requester_id && st !== '완료');
+      const st = normCgStatus(r.status);
+      const isOwner = !!((r.requester_id && myId === r.requester_id) || (!r.requester_id && (S.me || {}).name === r.requester));
+      const statusBtns = cgStatusButtons(r);
+      const canEdit = canManage || (canCreate && isOwner && st !== '완료' && st !== '확인');
+      const canNote = canManage || canWork || isOwner;
       const metaParts = [];
       if (r.air_date) metaParts.push(`방송일 <b>${esc(r.air_date)}</b>`);
       if (r.news_name) metaParts.push(esc(r.news_name));
@@ -5573,6 +5783,12 @@
         ? `<div class="cg-sec"><span class="cg-sec-h">참고 첨부 ${(r.attachments || []).length}</span>${pvAttachmentsHtml(r.attachments, '')}</div>` : '';
       const results = (r.result_files || []).length
         ? `<div class="cg-sec"><span class="cg-sec-h">완료 파일 ${(r.result_files || []).length}</span>${pvAttachmentsHtml(r.result_files, '')}</div>` : '';
+      const revLog = Array.isArray(r.revision_log) ? r.revision_log : [];
+      const revHtml = (r.revision_note || revLog.length)
+        ? `<div class="cg-result cg-revnote"><span class="cg-sec-h">수정 메모${revLog.length > 1 ? ' · ' + revLog.length + '건' : ''}</span>
+            ${r.revision_note ? `<div>${esc(r.revision_note)}</div>` : ''}
+            ${revLog.length > 1 ? `<details class="cg-revlog"><summary>주고받은 메모 ${revLog.length}건</summary>${revLog.map(x => `<div class="cg-revline"><b>${esc(x.by || '')}</b> <i>${x.role === 'requester' ? '요청자' : 'CG'}</i> ${esc(x.text || '')} <span class="muted">${esc(hhmm(x.at))}</span></div>`).join('')}</details>` : ''}
+          </div>` : '';
       return `<article class="cg-card${S.cgHighlight === r.id ? ' hl' : ''}" data-cg-id="${esc(r.id)}">
         <div class="cg-top">
           <span class="chip cg-type">${esc(r.type || '기타')}</span>
@@ -5583,10 +5799,12 @@
         <div class="cg-meta">${metaParts.join(' <i>·</i> ')}</div>
         ${r.article_id ? `<div class="cg-art"><button type="button" class="btn tiny ghost" data-cg-article="${esc(r.article_id)}" ${(can('articles.view') || can('article.create')) ? '' : 'disabled title="기사 보기 권한이 없습니다"'}><svg class="ic"><use href="#i-doc"/></svg>원본 기사 열기: ${esc(r.article_title || r.article_id)}</button></div>` : ''}
         ${r.body ? `<div class="cg-body">${esc(r.body)}</div>` : ''}
+        ${revHtml}
         ${refs}
         ${r.result_note ? `<div class="cg-result"><span class="cg-sec-h">결과 메모</span><div>${esc(r.result_note)}</div></div>` : ''}
         ${results}
         <div class="cg-foot"><div class="cg-actions">${statusBtns.join('')}
+          ${canNote ? `<button type="button" class="btn tiny soft" data-cg-note="${esc(r.id)}" title="수정 요청 메모 · 답메모 (양방향)">수정 메모</button>` : ''}
           ${canEdit ? `<button type="button" class="btn tiny" data-cg-edit="${esc(r.id)}">수정 의뢰</button>` : ''}
           ${canManage ? `<button type="button" class="btn tiny ghost" data-cg-del="${esc(r.id)}">삭제</button>` : ''}
         </div></div>
@@ -5598,6 +5816,19 @@
       setTimeout(() => { S.cgHighlight = null; }, 3000);
     }
   }
+
+  const applyCgStatusChange = guard(async (id, status, opts) => {
+    if (status === '완료' && !(opts && opts.confirmDone === false)) {
+      const ok = await confirmBox('이 CG 의뢰를 [완료]로 바꿀까요?\n요청자·뉴스 PD·데스크에 완료 알림이 갑니다.', '완료');
+      if (!ok) return;
+    }
+    await API.setCgStatus(id, status);
+    toast('CG 의뢰 상태를 [' + status + '](으)로 바꿨습니다.');
+    S.cgByArticle = {};
+    if (S.view === 'cghome') await loadCgHome(true);
+    if (S.view === 'cgrequests') await loadCgRequests();
+    await loadNotifications(true);
+  });
 
   function bindCgBoard() {
     const view = $('#view-cgrequests');
@@ -5620,18 +5851,11 @@
     list.addEventListener('click', guard(async (e) => {
       const stBtn = e.target.closest('[data-cg-status-set]');
       if (stBtn) {
-        const id = stBtn.dataset.cgId; const status = stBtn.dataset.cgStatusSet;
-        if (status === '완료') {
-          const ok = await confirmBox('이 CG 의뢰를 [완료]로 바꿀까요?\n요청자·뉴스 PD·데스크에 완료 알림이 갑니다.', '완료');
-          if (!ok) return;
-        }
-        await API.setCgStatus(id, status);
-        toast('CG 의뢰 상태를 [' + status + '](으)로 바꿨습니다.');
-        S.cgByArticle = {};
-        await loadCgRequests();
-        await loadNotifications(true);
+        await applyCgStatusChange(stBtn.dataset.cgId, stBtn.dataset.cgStatusSet, { confirmDone: true });
         return;
       }
+      const noteBtn = e.target.closest('[data-cg-note]');
+      if (noteBtn) { openCgNoteModal(noteBtn.dataset.cgNote); return; }
       const artBtn = e.target.closest('[data-cg-article]');
       if (artBtn) { switchView('articles'); openEditor(artBtn.dataset.cgArticle); return; }
       const editBtn = e.target.closest('[data-cg-edit]');
@@ -5746,6 +5970,357 @@
     setTimeout(() => { const b = $('#cgm-body'); if (b) b.focus(); }, 60);
   }
 
+  /* v2.2 — 기사 데이터로 CG 의뢰 모달 사전 채움(제목·기자·방송일·본문 발췌·자막·첨부) */
+  function bodyExcerptOf(art, maxLen) {
+    const body = String((art && art.body) || '').replace(/\s+/g, ' ').trim();
+    const anchor = String((art && art.anchor) || '').replace(/\s+/g, ' ').trim();
+    const src = body || anchor;
+    if (!src) return '';
+    const n = Number(maxLen) || 280;
+    return src.length > n ? src.slice(0, n).trim() + '…' : src;
+  }
+
+  async function openCgModalForArticleData(a) {
+    if (!can('cg.create')) return toast('CG 작업을 의뢰할 권한이 없습니다.');
+    if (!a) return;
+    let art = a;
+    if (!art.body && !art.anchor && art.id && API.getArticle) {
+      try { art = Object.assign({}, a, await API.getArticle(a.id)); } catch (e) { /* 요약만으로 진행 */ }
+    } else if (art.id && !art.attachments && API.getArticle) {
+      // 목록 요약은 attachments·subtitles 본문이 없을 수 있다 → 원본을 한 번 읽어 발췌를 채운다
+      try { art = Object.assign({}, await API.getArticle(a.id), a); } catch (e) { /* 무시 */ }
+    }
+    await openCgModal(null);
+    const title = String(art.title || '').trim();
+    const aid = art.id || '';
+    S.cgModalArticle = aid ? { id: aid, title } : null;
+    $('#cgm-article-title').value = title;
+    $('#cgm-title').value = title;
+    $('#cgm-air-date').value = art.air_date || todayStr();
+    if ($('#cgm-requester')) $('#cgm-requester').value = art.author || (S.me || {}).name || '';
+    if ($('#cgm-news') && currentNews()) $('#cgm-news').value = currentNews();
+    const subs = Array.isArray(art.subtitles) ? art.subtitles.map(String)
+      : String(art.subtitles || '').split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+    const atts = Array.isArray(art.attachments) ? art.attachments.map(x => ({ ...x })) : [];
+    const lines = [];
+    lines.push('[연결 기사] ' + title + (aid ? ' (' + aid + ')' : ''));
+    if (art.author) lines.push('기자: ' + art.author + (art.air_date ? ' · 방송일 ' + art.air_date : ''));
+    const ex = bodyExcerptOf(art, 300);
+    if (ex) lines.push('', '[본문 발췌]', ex);
+    if (subs.length) { lines.push('', '[자막·수퍼]'); subs.forEach((s, i) => lines.push((i + 1) + '. ' + s)); }
+    if (atts.length) {
+      lines.push('', '[첨부 사진 ' + atts.length + '장]');
+      atts.forEach((x, i) => lines.push('- ' + (x.filename || ('사진 ' + (i + 1))) + (x.caption ? ' — ' + x.caption : '')));
+    }
+    $('#cgm-body').value = '요청 내용을 적어 주세요.\n\n' + lines.join('\n');
+    S.cgRefAtts = atts;
+    if (aid) await fillArticlePickOptions(aid);
+    renderCgmRefs();
+    setTimeout(() => { const b = $('#cgm-body'); if (b) b.focus(); }, 60);
+  }
+
+  /* ── v2.2 — 기사 저장·송고 직후 원클릭 CG 의뢰 알림(비차단 토스트) ── */
+  function cgPromptMutedToday() {
+    try { return localStorage.getItem('nd.cg.promptMuted') === todayStr(); } catch (e) { return false; }
+  }
+  function hideCgPromptToast() {
+    const el = $('#cg-prompt-toast');
+    if (el) el.classList.add('hidden');
+    if (S.cgPrompt.timer) { clearTimeout(S.cgPrompt.timer); S.cgPrompt.timer = null; }
+  }
+  function showCgPromptToast(article) {
+    if (!article || !can('cg.create') || cgPromptMutedToday()) return;
+    const el = $('#cg-prompt-toast');
+    if (!el) return;
+    S.cgPrompt.article = article;
+    const sub = $('#cgp-sub');
+    if (sub) sub.textContent = '「' + String(article.title || '').slice(0, 40) + '」 · 제목·기자·방송일·본문 발췌가 채워진 CG 의뢰서를 바로 보낼 수 있습니다.';
+    el.classList.remove('hidden');
+    if (S.cgPrompt.timer) clearTimeout(S.cgPrompt.timer);
+    S.cgPrompt.timer = setTimeout(() => { hideCgPromptToast(); }, 15000);
+  }
+  function bindCgPromptToast() {
+    const el = $('#cg-prompt-toast');
+    if (!el) return;
+    const send = $('#cgp-send');
+    if (send) send.addEventListener('click', guard(async () => {
+      const art = S.cgPrompt.article;
+      hideCgPromptToast();
+      if (art) await openCgModalForArticleData(art);
+    }));
+    const skip = $('#cgp-skip');
+    if (skip) skip.addEventListener('click', () => hideCgPromptToast());
+    const mute = $('#cgp-mute');
+    if (mute) mute.addEventListener('click', () => {
+      try { localStorage.setItem('nd.cg.promptMuted', todayStr()); } catch (e) { /* 무시 */ }
+      hideCgPromptToast();
+      toast('오늘은 CG 의뢰 알림을 다시 묻지 않습니다.');
+    });
+  }
+
+  /* ── v2.2 — CG 수정 요청 메모(양방향) 모달 ── */
+  function openCgNoteModal(id) {
+    const r = (S.cg || []).concat(S.cgHome.requests || []).find(x => x.id === id);
+    if (!r) return toast('CG 의뢰를 찾을 수 없습니다.');
+    const myName = (S.me || {}).name || '', myId = (S.me || {}).id || '';
+    const isOwner = !!((r.requester_id && myId === r.requester_id) || (!r.requester_id && myName === r.requester));
+    const requesterSide = isOwner && !(can('cg.work') || can('cg.manage'));
+    S.cgNote = { id, requesterSide };
+    const modal = $('#cg-note-modal');
+    if (!modal) return;
+    const st = normCgStatus(r.status);
+    $('#cgn-title').textContent = requesterSide ? 'CG 수정 요청 메모' : 'CG 답메모';
+    $('#cgn-sub').textContent = (r.type || 'CG') + ' · ' + String(r.title || '').slice(0, 40) + ' · ' + st;
+    $('#cgn-hint').textContent = requesterSide
+      ? ((st === '완료' || st === '확인')
+        ? '완료·확인된 의뢰에 수정 메모를 보내면 [요청]으로 올라가 CG실에 재의뢰 알림이 갑니다.'
+        : '수정할 내용을 적어 주세요. CG실에 수정 의뢰 알림이 갑니다.')
+      : '요청자에게 전달할 답메모를 적어 주세요.';
+    $('#cgn-text').value = '';
+    modal.classList.remove('hidden');
+    setTimeout(() => { const t = $('#cgn-text'); if (t) t.focus(); }, 40);
+  }
+  function closeCgNoteModal() {
+    const m = $('#cg-note-modal'); if (m) m.classList.add('hidden');
+    S.cgNote = { id: null, requesterSide: false };
+  }
+  function bindCgNoteModal() {
+    const modal = $('#cg-note-modal');
+    if (!modal) return;
+    $('#cgn-close').addEventListener('click', closeCgNoteModal);
+    $('#cgn-cancel').addEventListener('click', closeCgNoteModal);
+    modal.addEventListener('click', (e) => { if (e.target === modal) closeCgNoteModal(); });
+    $('#cgn-save').addEventListener('click', guard(async () => {
+      const id = S.cgNote.id; if (!id) return;
+      const side = S.cgNote.requesterSide;
+      const text = ($('#cgn-text').value || '').trim();
+      if (!text) return toast('메모 내용을 입력하세요.');
+      await API.updateCgRequest(id, { revision_note: text });
+      closeCgNoteModal();
+      toast(side ? '수정 요청 메모를 보냈습니다.' : 'CG 답메모를 보냈습니다.');
+      S.cgByArticle = {};
+      if (S.view === 'cghome') await loadCgHome(true);
+      if (S.view === 'cgrequests') await loadCgRequests();
+      await loadNotifications(true);
+    }));
+  }
+
+  /* ── v2.2 — CG 담당자 전용 첫 화면(CG 홈 대시보드) ──
+     KPI 4칸(신규 요청·작업중·완료·방송 임박) + 왼쪽 작업 의뢰 큐(1클릭 작업 시작/완료/수정 메모)
+     + 오른쪽 오늘 방송 큐시트 요약(읽기 전용, CG 의뢰 배지 · 항목을 누르면 연결 의뢰를 큐에서 연다) */
+  const CGH_FILTER_LABELS = { '': '전체', new: '신규 요청', working: '작업중', done: '완료', today: '방송 임박(오늘)' };
+  function cgTodayStr() { return todayStr(); }
+  function cghSortRequests(list) {
+    const today = cgTodayStr();
+    const order = { '요청': 0, '작업중': 1, '완료': 2, '확인': 3 };
+    return (list || []).slice().sort((a, b) => {
+      const sa = order[normCgStatus(a.status)] ?? 9, sb = order[normCgStatus(b.status)] ?? 9;
+      if (sa !== sb) return sa - sb;
+      const ta = (a.air_date === today) ? 0 : 1, tb = (b.air_date === today) ? 0 : 1;
+      if (ta !== tb) return ta - tb;
+      const da = String(a.deadline || '9999'), db = String(b.deadline || '9999');
+      if (da !== db) return da < db ? -1 : 1;
+      return String(b.updated_at || '').localeCompare(String(a.updated_at || ''));
+    });
+  }
+  function cghFilteredRequests() {
+    const H = S.cgHome; const today = cgTodayStr();
+    const q = String(H.q || '').trim().toLowerCase();
+    let list = (H.requests || []).slice();
+    if (H.filter === 'new') list = list.filter(r => normCgStatus(r.status) === '요청');
+    else if (H.filter === 'working') list = list.filter(r => normCgStatus(r.status) === '작업중');
+    else if (H.filter === 'done') list = list.filter(r => normCgStatus(r.status) === '완료');
+    else if (H.filter === 'today') list = list.filter(r => r.air_date === today && normCgStatus(r.status) !== '확인');
+    if (q) {
+      const toks = q.split(/\s+/).filter(Boolean);
+      list = list.filter(r => {
+        const hay = [r.title, r.body, r.article_title, r.requester, r.assignee, r.news_name, r.type, r.revision_note].join(' ').toLowerCase();
+        return toks.every(t => hay.includes(t));
+      });
+    }
+    return cghSortRequests(list);
+  }
+  function renderCgHome() {
+    const H = S.cgHome; const today = cgTodayStr();
+    const reqs = H.requests || [];
+    const countOf = (st) => reqs.filter(r => normCgStatus(r.status) === st).length;
+    const setT = (sel, v) => { const el = $(sel); if (el) el.textContent = String(v || 0); };
+    setT('#cgh-kpi-new', countOf('요청'));
+    setT('#cgh-kpi-work', countOf('작업중'));
+    setT('#cgh-kpi-done', countOf('완료'));
+    setT('#cgh-kpi-today', reqs.filter(r => r.air_date === today && normCgStatus(r.status) !== '확인').length);
+    $$('#cgh-kpis [data-cgh-filter]').forEach(b => b.classList.toggle('on', (b.dataset.cghFilter || '') === (H.filter || '')));
+    const chip = $('#cgh-filter-chip');
+    if (chip) { chip.textContent = CGH_FILTER_LABELS[H.filter || ''] || '전체'; chip.classList.toggle('hidden', !H.filter); }
+    const box = $('#cgh-queue'); const empty = $('#cgh-queue-empty');
+    if (!box) return;
+    const list = cghFilteredRequests();
+    if (!list.length) {
+      box.innerHTML = '';
+      if (empty) { empty.textContent = reqs.length ? '조건에 맞는 CG 의뢰가 없습니다.' : '아직 CG 작업 의뢰가 없습니다.'; empty.classList.remove('hidden'); }
+    } else {
+      if (empty) empty.classList.add('hidden');
+      box.innerHTML = list.map(r => {
+        const st = normCgStatus(r.status);
+        const isToday = r.air_date === today;
+        const myId = (S.me || {}).id || '', myName = (S.me || {}).name || '';
+        const isOwner = !!((r.requester_id && myId === r.requester_id) || (!r.requester_id && myName === r.requester));
+        const canNote = can('cg.manage') || can('cg.work') || isOwner;
+        const meta = [];
+        if (r.air_date) meta.push(`<span class="cgh-m">방송일 <b class="${isToday ? 'today' : ''}">${esc(r.air_date)}${isToday ? ' (오늘)' : ''}</b></span>`);
+        if (r.news_name) meta.push(`<span class="cgh-m">${esc(r.news_name)}</span>`);
+        if (r.deadline) meta.push(`<span class="cgh-m">마감 <b>${esc(r.deadline)}</b></span>`);
+        meta.push(`<span class="cgh-m">요청자 <b>${esc(r.requester || '–')}</b></span>`);
+        meta.push(`<span class="cgh-m">담당 <b>${esc(r.assignee || '미지정')}</b></span>`);
+        if (r.news_pd) meta.push(`<span class="cgh-m">PD ${esc(r.news_pd)}</span>`);
+        const revLog = Array.isArray(r.revision_log) ? r.revision_log : [];
+        return `<article class="cgh-card st-${CG_STATUS_CLS[st] || 'cg-req'}${H.selReq === r.id ? ' sel' : ''}" data-cgh-req="${esc(r.id)}" tabindex="0">
+          <div class="cgh-card-top">
+            <span class="chip cg-type">${esc(r.type || '기타')}</span>
+            <span class="chip cg-badge ${esc(CG_STATUS_CLS[st] || '')}">${esc(st)}</span>
+            <b class="cgh-title">${esc(r.title || '')}</b>
+            <span class="cgh-when">${esc(hhmm(r.updated_at))}</span>
+          </div>
+          <div class="cgh-meta">${meta.join(' <i>·</i> ')}</div>
+          ${r.article_title && r.article_title !== r.title ? `<div class="cgh-art">기사: ${esc(r.article_title)}</div>` : ''}
+          ${r.body ? `<div class="cgh-body">${esc(r.body)}</div>` : ''}
+          ${(r.revision_note || revLog.length) ? `<div class="cgh-rev"><span class="cg-sec-h">수정 메모${revLog.length > 1 ? ' · ' + revLog.length + '건' : ''}</span> ${esc(r.revision_note || (revLog[revLog.length - 1] || {}).text || '')}</div>` : ''}
+          <div class="cgh-actions">${cgStatusButtons(r, { prefix: 'data-cgh-status', idAttr: 'data-cg-id' }).join('')}
+            ${canNote ? `<button type="button" class="btn tiny soft" data-cgh-note="${esc(r.id)}" title="수정 요청 메모 · 답메모">수정 메모</button>` : ''}
+          </div>
+        </article>`;
+      }).join('');
+    }
+    renderCgHomeCue();
+  }
+  function renderCgHomeCue() {
+    const H = S.cgHome;
+    const cue = H.cue;
+    const sumEl = $('#cgh-cue-summary'), listEl = $('#cgh-cue-list'), empty = $('#cgh-cue-empty');
+    if (!sumEl || !listEl) return;
+    if (!cue) {
+      sumEl.innerHTML = ''; listEl.innerHTML = '';
+      if (empty) empty.classList.remove('hidden');
+      return;
+    }
+    if (empty) empty.classList.add('hidden');
+    const items = cue.items || [];
+    const total = items.reduce((s, it) => s + (it.duration_sec || 0), 0);
+    const linkedCount = items.filter(it => it.article_id && (H.requests || []).some(r => r.article_id === it.article_id)).length;
+    const stChipCls = cue.finalized ? 'aired' : (cue.status === 'confirmed' ? 'confirmed' : 'draft');
+    const stChipTxt = cue.finalized ? '방송 완료' : (cue.status === 'confirmed' ? '확정' : '작성중');
+    sumEl.innerHTML = `<div class="cgh-cue-h">
+        <strong>${esc(cue.news_name || newsName(H.cueNews) || '뉴스')}</strong>
+        <span class="d">${esc(cue.date || H.cueDate)}</span>
+        ${cue.title ? `<span class="t">${esc(cue.title)}</span>` : ''}
+        <span class="chip ${stChipCls}">${stChipTxt}</span>
+      </div>
+      <div class="cgh-cue-stats">
+        <span>항목 <b>${items.length}건</b></span>
+        <span>총 소요 <b>${mmss(total)}</b></span>
+        <span>CG 의뢰 <b>${linkedCount}건</b></span>
+        <span>자막 <b>${cue.subtitle_count || 0}건</b></span>
+      </div>`;
+    if (!items.length) {
+      listEl.innerHTML = '<p class="hint tiny" style="padding:12px">이 뉴스의 큐시트에는 아직 편성된 항목이 없습니다.</p>';
+      return;
+    }
+    listEl.innerHTML = items.map((it, i) => {
+      const reqs = it.article_id ? (H.requests || []).filter(r => r.article_id === it.article_id) : [];
+      const badges = reqs.map(r => `<span class="chip cg-badge ${CG_STATUS_CLS[normCgStatus(r.status)]}">${esc(normCgStatus(r.status))}</span>`).join('');
+      return `<button type="button" class="cgh-cue-item${reqs.length ? ' has-cg' : ''}${H.selItem === it.id ? ' sel' : ''}" data-cgh-cue-item="${esc(it.id)}" data-article-id="${esc(it.article_id || '')}" title="${reqs.length ? '연결된 CG 의뢰를 큐에서 바로 엽니다' : '연결된 CG 의뢰가 없습니다'}">
+        <span class="num">${String(i + 1).padStart(2, '0')}</span>
+        <span class="cgh-cue-title">${it.breaking ? '<span class="chip breaking">속보</span> ' : ''}${esc(it.title || '')}</span>
+        ${badges}
+        <span class="cgh-cue-meta">${esc(it.author || '')}${it.author ? ' · ' : ''}${mmss(it.duration_sec || 0)}</span>
+      </button>`;
+    }).join('');
+  }
+  const loadCgHome = guard(async () => {
+    if (!API.listCgRequests || !can('cg.view')) return;
+    const H = S.cgHome;
+    if (!H.cueDate) H.cueDate = todayStr();
+    let r = { requests: [], counts: {} };
+    try { r = (await API.listCgRequests({})) || r; } catch (e) { r = { requests: [], counts: {} }; }
+    H.requests = r.requests || [];
+    H.counts = r.counts || {};
+    let sums = [];
+    try { sums = (await API.listCuesheets(H.cueDate)) || []; } catch (e) { sums = []; }
+    H.cueSummaries = sums;
+    const newsSel = $('#cgh-cue-news');
+    const curNews = H.cueNews || (sums.find(x => x.news_id === currentNews()) || sums[0] || {}).news_id || currentNews() || '';
+    H.cueNews = curNews;
+    if (newsSel) {
+      newsSel.innerHTML = (S.programs || []).map(p => {
+        const has = sums.some(x => x.news_id === p.id);
+        return `<option value="${esc(p.id)}" ${p.id === curNews ? 'selected' : ''}>${esc(p.name)}${has ? '' : ' (큐시트 없음)'}</option>`;
+      }).join('');
+    }
+    const dateInput = $('#cgh-cue-date'); if (dateInput && dateInput.value !== H.cueDate) dateInput.value = H.cueDate;
+    let cue = null;
+    if (curNews) { try { cue = await API.getCuesheet(H.cueDate, curNews); } catch (e) { cue = null; } }
+    H.cue = cue || null;
+    renderCgHome();
+  });
+  function focusCgHomeCueItem(itemId) {
+    const H = S.cgHome;
+    const it = (((H.cue || {}).items) || []).find(x => x.id === itemId);
+    if (!it) return;
+    H.selItem = itemId;
+    const reqs = it.article_id ? (H.requests || []).filter(r => r.article_id === it.article_id) : [];
+    if (!reqs.length) {
+      renderCgHomeCue();
+      return toast('이 큐시트 항목에는 연결된 CG 의뢰가 없습니다.');
+    }
+    const sorted = cghSortRequests(reqs);
+    const target = sorted[0];
+    const visible = cghFilteredRequests().some(r => r.id === target.id);
+    if (!visible) H.filter = '';
+    H.selReq = target.id;
+    renderCgHome();
+    setTimeout(() => {
+      const card = document.querySelector('#cgh-queue .cgh-card[data-cgh-req="' + target.id + '"]');
+      if (card) {
+        card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        card.classList.add('flash');
+        setTimeout(() => card.classList.remove('flash'), 1800);
+      }
+    }, 30);
+    toast('연결된 CG 의뢰를 열었습니다 · ' + (target.title || ''));
+  }
+  function bindCgHome() {
+    const view = $('#view-cghome');
+    if (!view) return;
+    view.addEventListener('click', guard(async (e) => {
+      const kpi = e.target.closest('[data-cgh-filter]');
+      if (kpi) {
+        const f = kpi.dataset.cghFilter || '';
+        S.cgHome.filter = (S.cgHome.filter === f) ? '' : f;
+        renderCgHome();
+        return;
+      }
+      const stBtn = e.target.closest('[data-cgh-status]');
+      if (stBtn) {
+        await applyCgStatusChange(stBtn.dataset.cgId, stBtn.dataset.cghStatus, { confirmDone: false });
+        return;
+      }
+      const noteBtn = e.target.closest('[data-cgh-note]');
+      if (noteBtn) { openCgNoteModal(noteBtn.dataset.cghNote); return; }
+      const cueItem = e.target.closest('[data-cgh-cue-item]');
+      if (cueItem) { focusCgHomeCueItem(cueItem.dataset.cghCueItem); return; }
+      const card = e.target.closest('.cgh-card[data-cgh-req]');
+      if (card) { S.cgHome.selReq = card.dataset.cghReq; renderCgHome(); }
+    }));
+    const q = $('#cgh-q');
+    if (q) q.addEventListener('input', debounce(() => { S.cgHome.q = q.value.trim(); renderCgHome(); }, 180));
+    const ref = $('#cgh-refresh'); if (ref) ref.addEventListener('click', () => loadCgHome());
+    const nw = $('#cgh-new'); if (nw) nw.addEventListener('click', () => openCgModal(null));
+    const nd = $('#cgh-cue-news');
+    if (nd) nd.addEventListener('change', () => { S.cgHome.cueNews = nd.value; loadCgHome(); });
+    const cd = $('#cgh-cue-date');
+    if (cd) cd.addEventListener('change', () => { S.cgHome.cueDate = cd.value || todayStr(); loadCgHome(); });
+  }
+
   function bindCgModal() {
     const modal = $('#cg-modal');
     if (!modal) return;
@@ -5828,7 +6403,7 @@
   /* ── 알림함(미확인 배지 + 새 알림 토스트 + 읽음) ── */
   function notifKindIcon(kind) {
     return { article_submitted: '📝', article_approved: '✅', cg_completed: '🎨',
-             cg_requested: '🆕', cg_revision_requested: '✏️' }[kind] || '🔔';
+             cg_requested: '🆕', cg_revision_requested: '✏️', cg_started: '🎬', cg_confirmed: '✅' }[kind] || '🔔';
   }
 
   function renderNotifications() {
@@ -5856,6 +6431,13 @@
         if (n.article_title) detail.push('기사: ' + esc(n.article_title));
         if (n.assignee) detail.push('담당 ' + esc(n.assignee));
         if (n.request_type) detail.push(esc(n.request_type));
+        if (n.revision_note) detail.push('수정 메모: ' + esc(n.revision_note));
+      } else if (n.kind === 'cg_started') {
+        if (n.article_title) detail.push('기사: ' + esc(n.article_title));
+        detail.push('작업 시작 ' + esc(hhmm(n.at)) + (n.assignee ? ' · 담당 ' + esc(n.assignee) : ''));
+      } else if (n.kind === 'cg_confirmed') {
+        if (n.article_title) detail.push('기사: ' + esc(n.article_title));
+        detail.push('요청자 확인 완료 ' + esc(hhmm(n.at)));
       } else if (n.article_title) {
         detail.push('기사: ' + esc(n.article_title));
       }
@@ -6062,8 +6644,8 @@
     if ($('#panel-sync')) $('#panel-sync').classList.toggle('hidden', API.mode === 'cloud');
     if ($('#panel-admin-pw')) $('#panel-admin-pw').classList.toggle('hidden', !builtinAdmin);
     if ($('#panel-my-pin')) $('#panel-my-pin').classList.toggle('hidden', builtinAdmin || !isAdmin());
-    if ($('#app-version')) $('#app-version').textContent = 'v' + ((S.status && S.status.version) || '2.1.9');
-    if ($('#app-ver')) $('#app-ver').textContent = 'v' + ((S.status && S.status.version) || '2.1.9');
+    if ($('#app-version')) $('#app-version').textContent = 'v' + ((S.status && S.status.version) || '2.2.0');
+    if ($('#app-ver')) $('#app-ver').textContent = 'v' + ((S.status && S.status.version) || '2.2.0');
     await refreshStatus();
     if (!isAdmin()) return;
     S.settings = await API.getSettings().catch(() => null);
@@ -7026,6 +7608,9 @@ NEWSDESK_GOOGLE_CLIENT_ID / NEWSDESK_GOOGLE_CLIENT_SECRET 환경변수를 설정
     bindEditorAttachments();
     bindCgBoard();
     bindCgModal();
+    bindCgPromptToast();
+    bindCgNoteModal();
+    bindCgHome();
     bindBreakingModal();
     bindNotif();
     bindAttViewer();

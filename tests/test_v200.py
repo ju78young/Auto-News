@@ -215,7 +215,7 @@ class StoreV200Test(unittest.TestCase):
 
     def test_roles_and_permissions(self):
         roles = self.s.roles_payload()
-        self.assertEqual(len(roles), 6)
+        self.assertEqual(len(roles), 7)   # v2.2 — CG 담당(cg) 역할 추가
         self.assertTrue(store_mod.has_perm(self.desk, "article.review"))
         self.assertTrue(store_mod.has_perm(self.desk, "cue.edit"))
         self.assertFalse(store_mod.has_perm(self.rep, "article.review"))
@@ -484,11 +484,11 @@ class ApiV200Test(unittest.TestCase):
 
         # 상태·역할·아이콘(남/여/투샷 이미지 배지)
         s, st = self.call("/api/status", token=desk)
-        self.assertEqual(st["version"], "2.1.9")
+        self.assertEqual(st["version"], "2.2.0")
         self.assertIn("cache", st)
         self.assertIn("ubc", st)
         s, roles = self.call("/api/roles")
-        self.assertEqual(len(roles["roles"]), 6)
+        self.assertEqual(len(roles["roles"]), 7)
         s, ic = self.call("/api/icons")
         self.assertEqual(len(ic["icons"]), 30)
         by = {i["key"]: i for i in ic["icons"]}

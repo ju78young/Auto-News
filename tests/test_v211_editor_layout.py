@@ -171,11 +171,11 @@ class V211ApiTest(unittest.TestCase):
         it0 = next(x for x in new_body if x["article_id"] == first["id"])
         self.assertIn("추가된 마지막 문장입니다.", it0["body"])
 
-        # CG 의뢰 보드 예시 7건(요청·제작중·완료·보류)
+        # CG 의뢰 보드 예시 7건(요청·작업중·완료·확인)
         cgs = call(self.base, "/api/cg-requests", token=self.adm)[1]["requests"]
         sample_cgs = [c for c in cgs if c.get("article_id") in sample_ids]
         self.assertEqual(len(sample_cgs), 7)
-        self.assertEqual({c["status"] for c in sample_cgs}, {"요청", "제작중", "완료", "보류"})
+        self.assertEqual({c["status"] for c in sample_cgs}, {"요청", "작업중", "완료", "확인"})
 
         # 시연 샘플 비우기 — is_sample 만 지운다(기존 기사 보존)
         st, cl = call(self.base, "/api/demo/samples/clear", "POST", {}, self.adm)

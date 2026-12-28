@@ -6,6 +6,12 @@
 기사·큐시트·공지는 **Supabase 클라우드 DB(메인)** 또는 **구글 드라이브**와 양방향 동기화되고,
 전산실 중계서버에는 **로컬 SQLite 캐시**(기본 12초 주기, 5~300초 설정)를 두어 오프라인에서도 그대로 동작합니다.
 
+> **v2.2.0 새 기능 — AI 문단·의미 검색 · CG 의뢰 절차 개편 · CG 담당자 전용 홈 · 큐시트 기사 넘기기 3종**
+> · **AI 문단·의미 검색(Ollama 우선 + SQLite FTS5 자동 폴백)** — 기사 검색창의 `✨ AI·문단` 토글 · 엔진 배지(`AI 연결됨` / `스마트 FTS5 검색`) · 히트 카드 아래 **검색어가 걸린 문단 스니펫(노란 `<mark>` 강조)**·일치 필드·점수 표시. 로컬 Ollama(`/api/embed`, 기본 `http://127.0.0.1:11434`, 모델 `bge-m3`, 타임아웃 1.5초) 임베딩을 `article_embeddings`(`article_id, content_hash, model`)에 캐시해 바뀐 기사만 다시 임베딩하고, Ollama가 꺼져 있으면 **솔직하게 FTS5로 자동 폴백**합니다(`GET /api/articles/search/smart`, `GET /api/ai/status`, 설정 `ai` 항목).
+> · **CG 의뢰 절차 개편 · 저장 직후 알림** — 상태를 **`요청 → 작업중 → 완료 → 확인`** 4단계로 정리(옛 `제작중`·`보류` 저장본은 자동 변환) · **수정 요청 메모/답메모**(`revision_note`·`revision_log`, 확인 뒤 메모는 `요청`으로 재의뢰) · SSE 실시간 양방향 알림(`cg_started`·`cg_completed`·`cg_confirmed`·`cg_revision_requested`). 기사 저장·송고 직후 **`방금 저장한 기사에 필요한 CG 작업이 있나요?`** 비차단 토스트(`CG 의뢰서 바로 보내기` / `건너뛰기` / `오늘 다시 묻지 않기`) → 제목·기자·방송일·본문 발췌·자막이 채워진 의뢰 모달. 기사·큐시트 행 우클릭 `CG 의뢰…`도 같은 사전 채움.
+> · **CG 담당자 전용 첫 화면(CG 홈 대시보드)** — 새 역할 `cg`(CG 담당)가 로그인하면 KPI 4칸(`신규 요청`·`작업중`·`완료`·`방송 임박(오늘)`) + 왼쪽 **CG 작업 의뢰 큐**(1클릭 `작업 시작`/`완료 처리`·`수정 메모`) + 오른쪽 **오늘 방송 큐시트 요약(읽기 전용, CG 배지 항목을 누르면 연결 의뢰를 바로 선택)**.
+> · **큐시트 기사 넘기기 3종** — ① 왼쪽 기사 풀의 **`→` 원클릭/더블클릭**으로 선택한 줄 바로 아래에 팝업 없이 편성 ② **파란 삽입선 드래그&드롭** ③ **다중 체크박스 + `선택 N건 큐시트에 넣기`** 일괄 편성 — 모두 한 번의 실행 취소(`Ctrl+Z`)로 되돌아가고 `편성됨` 배지·시간 오차 바가 즉시 갱신됩니다(`POST /api/cuesheets/<날짜>/<뉴스>/items/batch`).
+
 > **v2.1.9 새 기능 — 1단계 최적화 · 우클릭 컨텍스트 메뉴 · PD/TD 큐시트 편의 5종**
 > · **1단계 최적화** — 정적 자산·JSON 응답 **gzip 압축**(전송량 `app.js` −75% · `styles_v2.css` −81% · `index.html` −77%) · `ETag`/`304` 재검증(`Cache-Control: no-cache`) · SQLite 인덱스 4개(`idx_docs_kind`·`idx_docs_kind_updated`·`idx_docs_updated`·`idx_docs_rev`) · `icon.svg` 경량화(−95%, 300 KB → 14.6 KB) · 고빈도 검색·미리보기 입력 **debounce 8곳** · 테스트 표본의 실명 제거.
 > · **앱 전반 우클릭 컨텍스트 메뉴** — 기본 편집·B4 큐시트(행: 빈 줄 위/아래 추가·복제·위/아래 이동·SKIP(보류)·기사 선택·행 상세 편집·기사 수정·E-VCR 클립 지정/해제·삭제 / 빈 여백: 되돌리기·맨 아래 빈 줄·기사 추가·비기사 항목 추가·새 기사 작성·저장·새로고침·B4 인쇄 미리보기) · 기사함 · 기사 풀 · CG 의뢰 · 수신함 · 공지 · 알림 · 기획 카드. 입력칸·글자 드래그 선택 상태에서는 브라우저 기본 메뉴를 그대로 씁니다.
@@ -505,13 +511,13 @@ Playwright 실행에는 브라우저 라이브러리가 필요합니다(Linux �
 
 ```bash
 # 포터블 ZIP (파이썬 런타임 포함)
-python3 desktop/build_pc.py --version 2.1.9
+python3 desktop/build_pc.py --version 2.2.0
 
 # 개인용(로고 미리 적용) — 공개 배포물에는 절대 포함하지 않음
-python3 desktop/build_pc.py --version 2.1.9 --brand-logo path/to/logo.png --personal
+python3 desktop/build_pc.py --version 2.2.0 --brand-logo path/to/logo.png --personal
 
 # Windows 설치파일 (NSIS 필요)
-python3 desktop/build_setup.py --version 2.1.9
+python3 desktop/build_setup.py --version 2.2.0
 ```
 
 릴리즈 자산 이름 규칙: `NewsDesk_Portable_v<버전>.zip`, `NewsDesk_Setup_v<버전>.exe`
