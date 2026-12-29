@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#0F172A">
 <title>UBC 울산방송 — 생방송 큐시트 뷰어</title>
 <link rel="icon" href="assets/ubc_favicon.png" sizes="any">
-<link rel="stylesheet" href="viewer.css?v=2.2.1">
+<link rel="stylesheet" href="viewer.css?v=2.2.2">
 </head>
 <body class="viewer">
 
@@ -53,6 +53,9 @@
     <button type="button" class="vbtn small" id="v-refresh-now">지금 새로고침</button>
   </div>
 
+  <!-- v2.2.2 — 뉴스 타이틀 고정 바(스크롤해도 항상 상단) -->
+  <div class="vtitlebar" id="v-titlebar"><b id="v-news-title">뉴스</b><span class="vtd" id="v-news-date"></span><span class="vtn" id="v-news-count"></span></div>
+
   <div class="btheader" id="v-bt">
     <span class="lbl">BACK-TIMING</span>
     <span class="val" id="v-bt-val">—</span>
@@ -64,8 +67,10 @@
 
   <main class="vmain">
     <section class="list">
-      <div class="lhead"><span>NO</span><span>소요</span><span>제목 · 아이콘 배지</span><span>아이콘</span><span>✓</span></div>
-      <div id="v-list" class="vlist"></div>
+      <div class="vscroll" id="v-scroll">
+        <div class="lhead"><span>NO</span><span>소요</span><span>제목 · 아이콘 배지</span><span>아이콘</span><span>✓</span></div>
+        <div id="v-list" class="vlist"></div>
+      </div>
       <p id="v-empty" class="vempty hidden">이 방송의 큐시트가 아직 비어 있습니다. 데스크가 편성하면 자동으로 나타납니다.</p>
     </section>
 
@@ -109,7 +114,7 @@
 
 <script src="icons_palette.js"></script>
 <script src="cloud.js"></script>
-<script src="sync.js?v=2.2.1"></script>
-<script src="viewer.js?v=2.2.1"></script>
+<script src="sync.js?v=2.2.2"></script>
+<script src="viewer.js?v=2.2.2"></script>
 </body>
 </html>

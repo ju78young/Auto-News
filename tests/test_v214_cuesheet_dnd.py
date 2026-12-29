@@ -220,7 +220,7 @@ class V214CuesheetDndTest(unittest.TestCase):
                 total_w = geo["side"]["x"] + geo["side"]["w"] - geo["picker"]["x"]
                 self.assertGreaterEqual(total_w / 1920, 0.96)
                 self.assertEqual(geo["sw"], geo["iw"])
-                # v2.2.1 — 상단 [기사 추가] 버튼 제거, 큐시트 표 바로 위 큰 액션 바(더블클릭·드래그로 편성)
+                # v2.2.2 — 상단 [기사 추가] 버튼 제거, 큐시트 표 바로 위 큰 액션 바(더블클릭·드래그로 편성)
                 self.assertIsNone(geo["addBtn"])
                 self.assertIsNotNone(geo["actionbar"])
                 self.assertGreaterEqual(geo["actionbar"]["h"], 60)

@@ -59,7 +59,7 @@ FORMAT_ICON = {"전화": "tel", "중계": "live", "자막": "cg"}
 # 앵커 멘트/오프닝·클로징·단신·스트레이트는 마이크 유지(ON), 리포트·타이틀·광고·순수 VCR 은 OFF
 MIC_ON_FORMATS = ("단신", "스트레이트", "앵커리드")
 MIC_OFF_TYPES = ("전타이틀", "후타이틀", "타이틀", "광고", "CM", "브레이크", "오늘의 영상")
-PLACEHOLDER_NOTE = "클릭해서 기사 선택"
+PLACEHOLDER_NOTE = "더블클릭해서 기사 선택"
 
 # 기사 상태 흐름: 작성중 → 데스킹 요청 → 승인 완료/반려
 ARTICLE_STATUS = {"draft": "작성중", "submitted": "데스킹 요청", "approved": "승인 완료", "rejected": "반려"}

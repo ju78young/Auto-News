@@ -611,7 +611,14 @@ class EvcrBrowserTest(unittest.TestCase):
                 page.wait_for_selector("#b4-pages .page", timeout=10000)
                 page.wait_for_timeout(600)
                 row = page.locator("#b4-pages tr.b4-row").nth(1)
+                # v2.2.2 — 단일 클릭은 선택만. 속성 패널은 우클릭 → '속성 패널 열기'
                 row.locator("td.title").click()
+                page.wait_for_timeout(300)
+                self.assertFalse(page.locator("#b4-side-body .b4s-item").is_visible())
+                tbb = row.locator("td.title").bounding_box()
+                page.mouse.click(tbb["x"] + tbb["width"] / 2, tbb["y"] + tbb["height"] / 2, button="right")
+                page.wait_for_selector("#nd-ctx-menu:not(.hidden)", timeout=4000)
+                page.locator("#nd-ctx-menu button.nd-ctx-item", has_text="속성 패널 열기").first.click()
                 page.wait_for_selector("#b4-side-body .b4s-evcr", timeout=8000)
                 page.wait_for_timeout(300)
                 self.assertIn("E-VCR 클립", page.inner_text("#b4-side-body .b4s-evcr"))
@@ -662,8 +669,11 @@ class EvcrBrowserTest(unittest.TestCase):
                 cue_items = b["cuesheet"]["items"]
                 assigned_ids = [x["id"] for x in cue_items if x.get("evcr_clip")]
                 self.assertEqual(len(assigned_ids), 1)
-                # B4 패널(라이트) 스크린샷 — 패널 맨 위(E-VCR 클립 구역)가 보이도록 VIDEO 칸을 눌러 정렬
-                page.locator("#b4-pages tr.b4-row").nth(1).locator("td.vid").click()
+                # B4 패널(라이트) 스크린샷 — 패널 맨 위(E-VCR 클립 구역)가 보이도록 VIDEO 칸 우클릭 → 속성 패널로 정렬
+                vbb = page.locator("#b4-pages tr.b4-row").nth(1).locator("td.vid").bounding_box()
+                page.mouse.click(vbb["x"] + vbb["width"] / 2, vbb["y"] + vbb["height"] / 2, button="right")
+                page.wait_for_selector("#nd-ctx-menu:not(.hidden)", timeout=4000)
+                page.locator("#nd-ctx-menu button.nd-ctx-item", has_text="속성 패널 열기").first.click()
                 page.wait_for_timeout(500)
                 self.assertIn(CLIP_A["name"], page.inner_text("#b4s-evcr-state"))
                 self.assertEqual(page.evaluate("() => document.querySelector('#b4-side-body').scrollTop"), 0)

@@ -83,7 +83,7 @@ class StaticV216Test(unittest.TestCase):
                        'id="b4-docker"', 'id="b4-pages"', 'id="b4-pool-toggle"', 'id="b4-drop-line"',
                        'id="b4-side"', 'id="b4-side-body"', 'id="b4-side-toggle"', 'id="b4-row-modal"', 'id="b4-row-save"',
                        'id="cue-go-prompter"', 'id="cue-go-viewer"',
-                       'print.css?v=2.2.1', 'print_v2.css?v=2.2.1', 'print.js?v=2.2.1'):
+                       'print.css?v=2.2.2', 'print_v2.css?v=2.2.2', 'print.js?v=2.2.2'):
             self.assertIn(needle, idx, needle)
         # 기존 id/클래스 약속 유지(기존 테스트가 의존)
         self.assertNotIn('id="cue-prompter"', idx)
@@ -218,6 +218,14 @@ class V216BrowserTest(unittest.TestCase):
             cls.proc.kill()
         shutil.rmtree(cls.data, ignore_errors=True)
 
+    def open_b4_panel(self, page, cell):
+        """v2.2.2 — B4 행 칸을 우클릭 → '속성 패널 열기' 로 그 항목·칸 그룹의 속성 패널을 연다."""
+        bb = cell.bounding_box()
+        page.mouse.click(bb["x"] + bb["width"] / 2, bb["y"] + bb["height"] / 2, button="right")
+        page.wait_for_selector("#nd-ctx-menu:not(.hidden)", timeout=4000)
+        page.locator("#nd-ctx-menu button.nd-ctx-item", has_text="속성 패널 열기").first.click()
+        page.wait_for_timeout(400)
+
     @staticmethod
     def login_desk(page, base):
         page.goto(base + "/", wait_until="networkidle")
@@ -276,17 +284,16 @@ class V216BrowserTest(unittest.TestCase):
                 self.assertLess(geo["rundown"]["x"] + geo["rundown"]["w"], geo["side"]["x"] + 2)
                 self.assertEqual(geo["sw"], geo["iw"])
                 self.assertIsNotNone(geo["toggleVisible"])
-                # 9칸 균일 KPI — 같은 높이·같은 폭, 예상 낭독 보조문구 inline
+                # v2.2.2 — 9칸 대형 KPI 카드 → 슬림 상태바 인라인 칩(같은 높이 · 36px 이하), 예상 낭독 보조문구 inline
                 self.assertEqual(len(geo["sums"]), 9)
                 ws = [s["w"] for s in geo["sums"]]; hs = [s["h"] for s in geo["sums"]]
-                self.assertLessEqual(max(ws) - min(ws), 2, f"KPI 칸 폭이 균일하지 않음: {ws}")
-                self.assertLessEqual(max(hs) - min(hs), 2, f"KPI 칸 높이가 들쭉날쭉: {hs}")
-                self.assertGreaterEqual(min(hs), 84)
+                self.assertLessEqual(max(hs) - min(hs), 2, f"요약 칩 높이가 들쭉날쭉: {hs}")
+                self.assertLessEqual(max(hs), 36, f"요약 칩이 슬림 상태바여야 한다: {hs}")
                 self.assertIn("예상 낭독", geo["sums"][4]["k"])
                 self.assertIn("자/분", geo["sums"][4]["k"])
-                # 큰 머리줄 · 큰 ▷ 프롬프터 / ▤ 태블릿 뷰어
-                self.assertGreaterEqual(geo["headStrong"], 28)
-                self.assertGreaterEqual(geo["staffFs"], 15.5)
+                # v2.2.2 — 머리줄·제작진은 슬림 상태바 한 줄(18px/13px), ▷ 프롬프터·▤ 태블릿 뷰어는 액션 바 주력(≥44px)
+                self.assertGreaterEqual(geo["headStrong"], 16)
+                self.assertGreaterEqual(geo["staffFs"], 12.5)
                 self.assertGreaterEqual(geo["prompter"]["h"], 44)
                 self.assertGreaterEqual(geo["prompter"]["fs"], 15)
                 self.assertIn("프롬프터", geo["prompter"]["text"])
@@ -412,11 +419,20 @@ class V216BrowserTest(unittest.TestCase):
                 self.assertEqual(page.evaluate("() => localStorage.getItem('nd.cue.mode')"), "b4")
                 self.assertIn("on", page.get_attribute('#cue-mode-toggle button[data-cue-mode="b4"]', "class"))
 
-                # ── 3) 행·칸 클릭 → 우측 '선택 항목 편집' 패널(아나운서·상태·형식·방송 아이콘) + 인라인 편집 ──
-                # (a) 02번 행 VIDEO 칸 클릭 → 패널에 그 항목이 잡히고 아나운서 4버튼이 먼저 보인다
+                # ── 3) v2.2.2 — 단일 클릭은 행 선택만 / 우클릭 → 속성 패널 / 더블클릭 → 행 편집 창 ──
                 row1 = page.locator("#b4-pages tr.b4-row").nth(1)
                 row1.locator("td.vid").click()
                 page.wait_for_timeout(350)
+                self.assertFalse(page.locator("#b4-side-body .b4s-item").is_visible(), "단일 클릭으로 속성 패널이 열리면 안 된다")
+                self.assertTrue(page.locator("#b4-row-modal").is_hidden(), "단일 클릭으로 수정 창이 열리면 안 된다")
+                self.assertEqual(page.locator("#b4-pages tr.b4-row.sel").count(), 1, "단일 클릭은 행 선택 하이라이트")
+                # 더블클릭 → 행 편집 창
+                row1.locator("td.title").dblclick()
+                page.wait_for_selector("#b4-row-modal:not(.hidden)", timeout=5000)
+                page.click("#b4-row-close2")
+                page.wait_for_timeout(250)
+                # 우클릭 → 속성 패널 열기 → 02번 항목이 잡히고 아나운서 4버튼이 먼저 보인다
+                self.open_b4_panel(page, row1.locator("td.vid"))
                 self.assertTrue(page.locator("#b4-side-body .b4s-item").is_visible())
                 self.assertIn("02", page.locator("#b4-side-body .b4s-no").inner_text())
                 self.assertTrue(page.locator("#b4-side .b4s-sec.active").first.is_visible())
@@ -435,9 +451,8 @@ class V216BrowserTest(unittest.TestCase):
                 title_cell = page.locator("#b4-pages tr.b4-row").nth(1).locator("td.title")
                 self.assertEqual(title_cell.locator("select, button, .b4-symbtn, .pbadges, .syms").count(), 0)
 
-                # (b) CG·그래픽·자료 — 제 목 칸을 누르면 이 그룹이 강조된다
-                title_cell.click()
-                page.wait_for_timeout(350)
+                # (b) CG·그래픽·자료 — 제 목 칸 우클릭 → 속성 패널이면 이 그룹이 강조된다
+                self.open_b4_panel(page, title_cell)
                 self.assertTrue(page.locator('#b4-side .b4s-sec[data-b4s-group="cg"]').evaluate("e => e.classList.contains('active')"))
                 self.assertEqual(len(page.locator('#b4-side .b4s-sec[data-b4s-group="cg"] .b4s-sym').all()), 6)
                 page.locator('#b4-side .b4s-sym[data-b4s-sym="cg"]').click()
@@ -460,8 +475,7 @@ class V216BrowserTest(unittest.TestCase):
                 self.assertEqual(page.locator("#b4-pages tr.b4-row").nth(1).locator("td.vid .vtag.fmt").inner_text().strip(), "단신")
 
                 # (d) VIDEO 현장 연결·소스 — 중계차 / LTE / VCR / 전화 / 대담
-                page.locator("#b4-pages tr.b4-row").nth(1).locator("td.vid").click()
-                page.wait_for_timeout(350)
+                self.open_b4_panel(page, page.locator("#b4-pages tr.b4-row").nth(1).locator("td.vid"))
                 self.assertEqual(len(page.locator('#b4-side .b4s-sec[data-b4s-group="video"] .b4s-sym').all()), 5)
                 v_labels = [t.strip() for t in page.locator('#b4-side .b4s-sec[data-b4s-group="video"] .b4s-sym').all_inner_texts()]
                 for lbl in ("중계차", "LTE", "VCR", "전화", "대담"):
@@ -478,9 +492,8 @@ class V216BrowserTest(unittest.TestCase):
                 page.wait_for_timeout(800)
                 self.assertGreaterEqual(page.locator("#b4-pages tr.b4-row").nth(1).locator(".brk-live").count(), 1)
                 self.assertTrue(page.locator("#cue-breaking-banner").is_visible(), "속보 배너도 함께 반응")
-                # AUDIO 칸 클릭 → 오디오·진행 그룹 강조 · MIC 1클릭 토글
-                page.locator("#b4-pages tr.b4-row").nth(1).locator("td.aud").click()
-                page.wait_for_timeout(400)
+                # AUDIO 칸 우클릭 → 속성 패널에서 오디오·진행 그룹 강조 · MIC 1클릭 토글
+                self.open_b4_panel(page, page.locator("#b4-pages tr.b4-row").nth(1).locator("td.aud"))
                 self.assertTrue(page.locator('#b4-side .b4s-sec[data-b4s-group="audio"]').evaluate("e => e.classList.contains('active')"))
                 self.assertEqual(len(page.locator('#b4-side .b4s-sec[data-b4s-group="audio"] .b4s-sym').all()), 7)
                 mic_before = page.locator("#b4-pages tr.b4-row").nth(1).locator("td.aud .pmic").inner_text().strip()
@@ -536,7 +549,7 @@ class V216BrowserTest(unittest.TestCase):
                 page.click("#b4-row-close2")
                 page.wait_for_timeout(200)
 
-                # ── 4) 기사 풀 → B4 행 드래그 삽입 · ⋮⋮ 순서 이동 · 접기/펴기 (v2.2.1: 데스크톱은 ＋·→ 버튼 없이 더블클릭·드래그) ──
+                # ── 4) 기사 풀 → B4 행 드래그 삽입 · ⋮⋮ 순서 이동 · 접기/펴기 (v2.2.2: 데스크톱은 ＋·→ 버튼 없이 더블클릭·드래그) ──
                 self.assertEqual(page.locator("#b4-docker .pickitem .pk-add").count(), 0)
                 self.assertEqual(page.locator("#b4-docker .pickitem .pk-ins").count(), 0)
                 unused = page.locator("#b4-docker .pickitem:not(.used)").first

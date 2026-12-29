@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""v2.2.1 — 큐시트·CG 의뢰 UX 개편 회귀 테스트.
+"""v2.2.2 — 큐시트·CG 의뢰 UX 개편 회귀 테스트.
 
   ① 기사 풀: 더블클릭·드래그로만 편성(단일 클릭은 미리보기) · ＋/→·기사 추가 버튼 제거
   ② 큐시트 표 바로 위 큰 액션 바: 큐시트 작성 완료 · 큐시트 전송 · 큐시트 복제하기 · 프롬프터 · 큐시트 인쇄 · 저장 · 태블릿 뷰어
@@ -120,7 +120,7 @@ class StaticV221Test(unittest.TestCase):
         for label in ("큐시트 작성 완료", "큐시트 전송", "큐시트 복제하기", "큐시트 인쇄",
                       "방송 종료 기록", "광고/로고 추가", "인쇄지 편집", "프롬프터"):
             self.assertIn(label, idx, label)
-        # v2.2.1 — 기사 추가 버튼·시간 오차 바 잔여 0
+        # v2.2.2 — 기사 추가 버튼·시간 오차 바 잔여 0
         for gone in ('id="cue-add-article"', 'id="cue-delta-bar"', 'id="cd-sum"', 'id="cd-val"'):
             self.assertNotIn(gone, idx, gone)
         # 액션 바는 큐시트 표(.docker)보다 위에 있다
@@ -173,33 +173,34 @@ class StaticV221Test(unittest.TestCase):
         for item_type in ("로고", "광고", "오프닝 타이틀", "엔딩 타이틀", "예고", "날씨", "시보"):
             self.assertIn(f'"{item_type}"', st, item_type)
         srv = open(os.path.join(ROOT, "desktop", "server.py"), encoding="utf-8").read()
-        for needle in ('VERSION = "2.2.1"', "/api/crew-presets", "/send", "/clone",
+        for needle in ('VERSION = "2.2.2"', "/api/crew-presets", "/send", "/clone",
                        "api_cue_send", "api_cue_clone", "api_crew_presets"):
             self.assertIn(needle, srv, needle)
-        self.assertEqual(server_mod.VERSION, "2.2.1")
+        self.assertEqual(server_mod.VERSION, "2.2.2")
         idx = read_doc("index.html")
         for asset in ("styles_v2.css", "print.css", "print_v2.css", "sync.js", "app.js"):
-            self.assertIn(f"{asset}?v=2.2.1", idx, asset)
+            self.assertIn(f"{asset}?v=2.2.2", idx, asset)
         for doc in ("prompter.html", "viewer.html", "print.html"):
-            self.assertIn("?v=2.2.1", read_doc(doc), doc)
+            self.assertIn("?v=2.2.2", read_doc(doc), doc)
         app = read_doc("app.js"); sync = read_doc("sync.js")
-        self.assertIn("'2.2.1'", app)
-        self.assertIn("'2.2.1'", sync)
+        self.assertIn("'2.2.2'", app)
+        self.assertIn("'2.2.2'", sync)
         gradle = open(os.path.join(ROOT, "android", "app", "build.gradle.kts"), encoding="utf-8").read()
-        self.assertIn('?: "2.2.1"', gradle)
-        self.assertIn('?: "21"', gradle)
+        self.assertIn('?: "2.2.2"', gradle)
+        self.assertIn('?: "22"', gradle)
         apk = open(os.path.join(ROOT, "android", "build_apk.py"), encoding="utf-8").read()
-        self.assertIn('default="2.2.1"', apk)
-        self.assertIn('default="21"', apk)
+        self.assertIn('default="2.2.2"', apk)
+        self.assertIn('default="22"', apk)
         readme = open(os.path.join(ROOT, "README.md"), encoding="utf-8").read()
-        self.assertIn("v2.2.1 새 기능", readme)
-        self.assertIn("--version 2.2.1", readme)
+        self.assertIn("v2.2.2 새 기능", readme)
+        self.assertIn("--version 2.2.2", readme)
 
     def test_03_pii_zero_hits(self):
         # 실명은 소스에 리터럴로 남기지 않는다(v2.1.9 PII 검사가 이 파일 자체를 잡지 않도록 코드포인트로 만든다)
         names = ("".join(chr(c) for c in (0xC7A5, 0xC8FC, 0xC601)), "".join(chr(c) for c in (0xC8FC, 0xC601)),
                  "".join(chr(c) for c in (0xC7A5, 0xC8FC)), "".join(chr(c) for c in (0xD61C, 0xACBD)),
-                 "3897-4314", "ju78young@naver.com")
+                 "".join(chr(c) for c in (0x33, 0x38, 0x39, 0x37)) + "-" + "".join(chr(c) for c in (0x34, 0x33, 0x31, 0x34)),
+                 "".join(chr(c) for c in (106, 117, 55, 56, 121, 111, 117, 110, 103, 64, 110, 97, 118, 101, 114, 46, 99, 111, 109)))
         targets = []
         for base, _, files in os.walk(DOCS):
             targets += [os.path.join(base, f) for f in files if f.endswith((".js", ".css", ".html", ".md", ".json"))]
@@ -728,7 +729,7 @@ class BrowserV221Test(unittest.TestCase):
                               "타이틀 / 코너명", "강조 / 핵심 키워드", "그래픽 / 도표·수치", "지도 / 위치 안내",
                               "출처 / 자료화면 표기", "직접 입력 (자유 형식)"):
                     self.assertTrue(any(label in t for t in chip_texts), label)
-                page.fill("#cgm-title", "v2.2.1 자막 템플릿 시험")
+                page.fill("#cgm-title", "v2.2.2 자막 템플릿 시험")
                 page.select_option("#cgm-type", "자막")
                 page.fill("#cgm-body", "요약: 기본 자막 템플릿 시험")
                 # 3개 추가 → 누적
@@ -782,7 +783,7 @@ class BrowserV221Test(unittest.TestCase):
                 page.wait_for_selector("#cg-modal.hidden", state="attached", timeout=8000)
                 page.wait_for_timeout(700)
                 st, listed = self.api.call("/api/cg-requests", token=self.adm)
-                made = next(r for r in listed["requests"] if r["title"] == "v2.2.1 자막 템플릿 시험")
+                made = next(r for r in listed["requests"] if r["title"] == "v2.2.2 자막 템플릿 시험")
                 self.assertEqual(len(made.get("items") or []), 3, made)
                 kinds = [it["kind"] for it in made["items"]]
                 self.assertEqual(kinds, ["subtitle1", "name_sync", "map"])
@@ -857,7 +858,8 @@ class BrowserV221Test(unittest.TestCase):
                           return { sw, iw, abH: abr ? Math.round(abr.height) : 0, abW: abr ? Math.round(abr.width) : 0 }; }""")
                         self.assertLessEqual(m["sw"], m["iw"] + 1, f"{w}x{h} {view} 가로 넘침")
                         if view == "cuesheet":
-                            self.assertGreaterEqual(m["abH"], 90, f"{w} 액션 바 높이")
+                            # v2.2.2 — 상단 압축: 액션 바는 한 줄(약 50~70px) ~ 최대 두 줄(135px 이하)
+                            self.assertGreaterEqual(m["abH"], 46, f"{w} 액션 바 높이")
                             self.assertLessEqual(m["abH"], 135, f"{w} 액션 바 높이")
                             self.assertLessEqual(m["abW"], m["iw"])
                             ab_heights[f"{w}x{h}"] = m["abH"]

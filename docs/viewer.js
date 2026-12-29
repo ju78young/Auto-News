@@ -242,8 +242,11 @@
     const items = V.items || [];
     const bt = st.back_timing || c.back_timing || {};
 
-    // 머리말(날짜·프로그램)
+    // 머리말(날짜·프로그램) · v2.2.2 상단 고정 뉴스 타이틀 바
     $('#v-meta').textContent = `${metaDate(c.date || V.date)} · ${c.news_name || ''}`;
+    if ($('#v-news-title')) $('#v-news-title').textContent = c.news_name || '뉴스';
+    if ($('#v-news-date')) $('#v-news-date').textContent = metaDate(c.date || V.date);
+    if ($('#v-news-count')) $('#v-news-count').textContent = `${items.length}건` + (c.target_sec ? ` · 목표 ${mmssShort(c.target_sec)}` : '');
     $('#v-date').value = c.date || V.date;
     document.title = `${c.news_name || '뉴스'} · UBC 생방송 큐시트 뷰어`;
 
