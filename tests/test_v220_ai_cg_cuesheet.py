@@ -127,7 +127,7 @@ class StaticV220Test(unittest.TestCase):
         srv = open(os.path.join(ROOT, "desktop", "server.py"), encoding="utf-8").read()
         for needle in ("import ai_search", "self.ai_search = ai_search_mod.AISearch",
                        "/api/articles/search/smart", "/api/ai/status", "items/batch",
-                       "api_cue_add_batch", "VERSION = \"2.2.0\""):
+                       "api_cue_add_batch", "VERSION = \"2.2.1\""):
             self.assertIn(needle, srv, needle)
         st = open(os.path.join(ROOT, "desktop", "store.py"), encoding="utf-8").read()
         for needle in ('CG_STATUSES = ["요청", "작업중", "완료", "확인"]',
@@ -146,7 +146,7 @@ class StaticV220Test(unittest.TestCase):
                        '방금 저장한 기사에 필요한 CG 작업이 있나요?', 'id="cgp-skip"', 'id="cgp-mute"',
                        'id="cg-note-modal"', 'id="cgn-text"', 'id="pick-batch-bar"', 'id="pick-batch-go"',
                        'id="pick-batch-clear"', 'data-cg-status="작업중"', 'data-cg-status="확인"',
-                       '<option value="cg">CG 담당</option>', '?v=2.2.0'):
+                       '<option value="cg">CG 담당</option>', '?v=2.2.1'):
             self.assertIn(needle, idx, needle)
         js = read_doc("app.js")
         for needle in ("async function loadAiStatus", "API.smartSearch", "AI 연결됨", "스마트 FTS5 검색",
@@ -1115,11 +1115,16 @@ class BrowserV220Test(unittest.TestCase):
                 self.select_row(page, 1)
                 self.assertEqual(page.locator("#rundown-list .ritem.sel").get_attribute("data-idx"), "1")
 
-                # ① 원클릭 [→] — 팝업 없이 선택한 줄 바로 아래(인덱스 2)에 바로 편성
+                # ① 더블클릭 — 팝업 없이 선택한 줄 바로 아래(인덱스 2)에 바로 편성 (v2.2.1: 단일 클릭은 미리보기만)
                 pick1 = page.locator("#pick-list .pickitem:not(.used)").first
                 id1 = pick1.get_attribute("data-id")
                 t1 = pick1.locator(".t b").inner_text().strip()
-                pick1.locator(".pk-ins").click()
+                pick1.click()
+                page.wait_for_timeout(350)
+                self.assertEqual(page.locator("#rundown-list .ritem").count(), rows0, "단일 클릭으로는 편성되면 안 된다")
+                self.assertFalse(page.locator("#article-picker").is_visible())
+                self.assertIn("더블클릭하면", page.inner_text("#cue-preview-body"))
+                pick1.dblclick()
                 self.wait_rows(page, rows0 + 1)
                 self.assertFalse(page.locator("#article-picker").is_visible())
                 titles1 = self.row_titles(page)
@@ -1128,7 +1133,7 @@ class BrowserV220Test(unittest.TestCase):
                 self.assertEqual(titles1[3], titles0[2])
                 page.wait_for_timeout(350)
                 cue1 = self.cue()
-                self.assertEqual(page.inner_text("#cd-sum").strip(), mmss(cue1["used_duration_sec"]))
+                self.assertEqual(page.inner_text("#cab-total").strip(), mmss(cue1["total_duration_sec"]))
                 self.assertFalse(page.locator("#cue-undo-btn").is_disabled())
                 badge1 = page.evaluate(
                     """(id) => { const el = document.querySelector(`#pick-list .pickitem[data-id="${id}"]`);
@@ -1156,8 +1161,8 @@ class BrowserV220Test(unittest.TestCase):
                 badge2 = page.evaluate(
                     """(id) => { const el = document.querySelector(`#pick-list .pickitem[data-id="${id}"]`);
                         return el ? { used: el.classList.contains('used'), badge: !!el.querySelector('.pk-used'),
-                                      ins: !!el.querySelector('.pk-ins') } : null; }""", id2)
-                self.assertTrue(badge2 and not badge2["used"] and not badge2["badge"] and badge2["ins"])
+                                      add: !!el.querySelector('.pk-add') } : null; }""", id2)
+                self.assertTrue(badge2 and not badge2["used"] and not badge2["badge"] and not badge2["add"])
                 self.assertEqual(self.row_titles(page)[2], t1)
 
                 # ③ 드래그 & 드롭 — 끌고 있는 동안 파란 삽입선(정확한 자리) → 맨 위(0)에 놓기

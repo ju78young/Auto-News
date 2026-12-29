@@ -292,12 +292,12 @@ class StoreV202Test(unittest.TestCase):
         self.assertIn(".micchip", prcss)
 
     def test_09_version_2_0_2_defaults(self):
-        self.assertEqual(server.VERSION, "2.2.0")
-        self.assertIn('default="2.2.0"', open(os.path.join(DESKTOP, "build_pc.py"), encoding="utf-8").read())
-        self.assertIn('default="2.2.0"', open(os.path.join(DESKTOP, "build_setup.py"), encoding="utf-8").read())
+        self.assertEqual(server.VERSION, "2.2.1")
+        self.assertIn('default="2.2.1"', open(os.path.join(DESKTOP, "build_pc.py"), encoding="utf-8").read())
+        self.assertIn('default="2.2.1"', open(os.path.join(DESKTOP, "build_setup.py"), encoding="utf-8").read())
         apk = open(os.path.join(ROOT, "android", "build_apk.py"), encoding="utf-8").read()
-        self.assertIn('ap.add_argument("--version", default="2.2.0")', apk)
-        self.assertIn('ap.add_argument("--version-code", default="20")', apk)
+        self.assertIn('ap.add_argument("--version", default="2.2.1")', apk)
+        self.assertIn('ap.add_argument("--version-code", default="21")', apk)
 
     # ── v2.0.2 최종 다듬기: 컨텍스트별 팝업 필터링 규칙(정적) ──
     def test_10_context_picker_filter_rules(self):
@@ -351,8 +351,8 @@ class StoreV202Test(unittest.TestCase):
         for needle in ('id="cue-skeleton"', 'id="cue-snapshot"', 'data-export="sony"', 'data-export="maxnine"',
                        'data-export-folder="1"'):
             self.assertIn(needle, more, needle)
-        # 주력 버튼: 인쇄(B4) · 확정 · 방송 완료 확정
-        self.assertIn('인쇄(B4)', idx)
+        # 주력 버튼: 큐시트 인쇄 · 큐시트 작성 완료 · 방송 종료 기록(v2.2.1 라벨)
+        self.assertIn('큐시트 인쇄', idx)
         self.assertIn('class="btn cue-main-btn print" id="cue-print"', idx)
         self.assertIn('class="btn cue-main-btn primary" id="cue-confirm"', idx)
         self.assertIn('class="btn cue-main-btn ok hidden" id="cue-complete"', idx)

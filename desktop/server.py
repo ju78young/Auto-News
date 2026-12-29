@@ -43,7 +43,7 @@ import supabase as supabase_mod   # noqa: E402
 import ubc_adapter   # noqa: E402
 import updater       # noqa: E402
 
-VERSION = "2.2.0"
+VERSION = "2.2.1"
 APP_NAME = "NewsDesk"
 KST = timezone(timedelta(hours=9))
 DATE_RX = r"\d{4}-\d{2}-\d{2}"
@@ -1324,13 +1324,42 @@ class Handler(BaseHTTPRequestHandler):
                 "audio": [{"value": k, "label": store_mod.AUDIO_LABELS[k],
                            "text": store_mod.AUDIO_TEXT[k]} for k in store_mod.AUDIO_OPTIONS],
                 "role": store_mod.ROLES,
-                "icon_groups": icons_mod.GROUPS, "icon_count": len(icons_mod.ICONS)}
+                "icon_groups": icons_mod.GROUPS, "icon_count": len(icons_mod.ICONS),
+                "crew_presets": ctx["app"].store.crew_presets(),
+                "cg_templates": [{"kind": k, "label": store_mod.CG_ITEM_LABELS[k],
+                                  "type": store_mod.CG_ITEM_SUBTYPE[k]} for k in store_mod.CG_ITEM_KINDS]}
+
+    # v2.2.1 — 제작진 사전 명단(불러오기·저장)
+    @route("GET", r"/api/crew-presets")
+    def api_crew_presets(self, ctx):
+        need_auth(ctx)
+        return {"presets": ctx["app"].store.crew_presets()}
+
+    @route("PUT", r"/api/crew-presets")
+    def api_crew_presets_save(self, ctx):
+        actor = need_perm(ctx, "cue.edit", "제작진 명단은 데스크만 저장할 수 있습니다.")
+        body = ctx["body"] if isinstance(ctx["body"], dict) else {}
+        return {"presets": ctx["app"].store.save_crew_presets(body.get("presets"), actor)}
 
     @route("POST", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")/confirm")
     def api_cue_confirm(self, ctx):
         actor = need_desk(ctx)
         return {"cuesheet": ctx["app"].store.confirm_cuesheet(
             ctx["params"]["date"], ctx["params"]["news"], actor)}
+
+    # v2.2.1 — '큐시트 전송'(파일 저장·전송 기록)과 '큐시트 복제하기'(다른 날짜·프로그램 기사만 복사)
+    @route("POST", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")/send")
+    def api_cue_send(self, ctx):
+        actor = need_desk(ctx)
+        body = ctx["body"] if isinstance(ctx["body"], dict) else {}
+        return ctx["app"].store.send_cuesheet(
+            ctx["params"]["date"], ctx["params"]["news"], actor, body.get("dir") or None)
+
+    @route("POST", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")/clone")
+    def api_cue_clone(self, ctx):
+        actor = need_desk(ctx)
+        return ctx["app"].store.clone_cuesheet(
+            ctx["params"]["date"], ctx["params"]["news"], ctx["body"], actor)
 
     @route("POST", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")/unlock")
     def api_cue_unlock(self, ctx):

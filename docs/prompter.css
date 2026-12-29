@@ -354,7 +354,7 @@ body.light .item .cc span { color: #1f4f8a; border-color: #b8d3f2; background: #
 }
 
 /* v2.1.1 — 컨트롤 한 줄 유지: 좁은 데스크톱에서는 단축키 힌트를 접고, 폰에서는 가로 스크롤 한 줄 */
-@media (max-width: 1600px) { .pcontrols .phint { display: none; } }
+@media (max-width: 2100px) { .pcontrols .phint { display: none; } }
 @media (max-width: 760px) {
   .pcontrols { flex-wrap: nowrap; overflow-x: auto; justify-content: flex-start; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
   .pcontrols::-webkit-scrollbar { display: none; }
@@ -405,3 +405,84 @@ body.light .item .cc span { color: #1f4f8a; border-color: #b8d3f2; background: #
 /* 큐시트에서 선택한 행부터 시작할 때 그 꼭지를 왼쪽 파란 선으로 표시 */
 .item.start-focus { box-shadow: inset 5px 0 0 #2563eb; }
 @media (max-width: 640px) { .pbtn.pback { height: 34px; padding: 0 10px 0 8px; font-size: 12.5px; } }
+
+/* ═══════════════════════════════════════════════════════════════════
+   v2.2.1 — 프롬프터 주요 제어 버튼·터치 영역 확대 (이전·다음·재생·글씨·속도·상단 버튼)
+   ═══════════════════════════════════════════════════════════════════ */
+.pcontrols { gap: 8px 10px; padding: 9px 14px calc(9px + env(safe-area-inset-bottom, 0px)); }
+.pcontrols button { height: 52px; min-width: 56px; padding: 0 15px; font-size: 15.5px; border-radius: 12px; }
+.pcontrols button .plbl { font-size: 15px; font-weight: 800; }
+.pcontrols button .pic { width: 21px; height: 21px; }
+.pcontrols button.play { min-width: 128px; height: 56px; font-size: 18px; }
+.pcontrols button.pstep { width: 46px; height: 46px; min-width: 46px; }
+.pcontrols button.pstep .pic { width: 20px; height: 20px; }
+.pcontrols .lab { font-size: 13px; }
+.pcontrols .lab .pic { width: 17px; height: 17px; }
+.pcontrols .val { font-size: 15px; font-weight: 800; width: 36px; }
+.pcontrols input[type="range"] { width: 116px; accent-color: var(--accent); }
+.pgroup { gap: 7px; }
+.pgroup-tools { gap: 5px; }
+.pcontrols button.toggle { font-size: 14.5px; }
+.pcontrols button.small { min-width: 42px; height: 42px; font-size: 15px; }
+
+/* 상단 바 — 뒤로가기·미리듣기·새로고침·닫기 버튼을 넉넉하게 */
+.pright button, .pright select, .pright input[type="date"] {
+  min-height: 44px; padding: 0 13px; font-size: 14px; border-radius: 10px;
+}
+.pright button { gap: 6px; font-weight: 800; }
+.pright button .plbl { font-size: 13.5px; font-weight: 800; }
+.pright button .pic { width: 19px; height: 19px; }
+.pright select { max-width: 190px; }
+.pback { min-height: 44px !important; padding: 0 14px !important; font-size: 14.5px !important; display: inline-flex; align-items: center; gap: 5px; }
+.pback-arrow { font-size: 19px; line-height: 1; }
+.pnews { font-size: 18px; }
+.pchip { font-size: 13px; padding: 4px 10px; }
+.plogo { min-width: 38px; height: 38px; font-size: 14px; }
+.jump button { padding: 7px 14px; font-size: 14px; }
+.script { padding-bottom: 170px; }
+body { padding-bottom: 92px; }
+
+@media (max-width: 1500px) {
+  .pcontrols { gap: 7px 8px; padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px)); }
+  .pcontrols button { height: 46px; min-width: 52px; padding: 0 10px; gap: 5px; }
+  .pcontrols button .plbl { font-size: 13.5px; }
+  .pcontrols button .pic { width: 20px; height: 20px; }
+  .pcontrols button.play { min-width: 106px; height: 50px; font-size: 17px; }
+  .pcontrols button.pstep { width: 42px; height: 42px; min-width: 42px; }
+  .pcontrols .lab { font-size: 12.5px; gap: 3px; }
+  .pcontrols .lab .pic { width: 16px; height: 16px; }
+  .pcontrols .val { font-size: 14px; width: 30px; }
+  .pcontrols input[type="range"] { width: 82px; }
+  .pgroup { gap: 5px; }
+  .pgroup-tools { gap: 4px; }
+
+  .script { padding-bottom: 150px; }
+  body { padding-bottom: 78px; }
+}
+@media (max-width: 1380px) {
+  .pcontrols .pgroup-tools .plbl { display: none; }
+  .pcontrols .pgroup-tools button { min-width: 46px; width: 46px; padding: 0; }
+  .pcontrols .pgroup-tools button .pic { width: 21px; height: 21px; }
+  .pcontrols button { height: 46px; }
+  .pcontrols button .plbl { font-size: 13.5px; }
+  .pcontrols input[type="range"] { width: 78px; }
+  .script { padding-bottom: 170px; }
+}
+@media (max-width: 1150px) {
+  .pcontrols button { height: 46px; padding: 0 9px; min-width: 46px; }
+  .pcontrols button .plbl { font-size: 13px; }
+  .pcontrols .val { width: 28px; }
+  .pcontrols input[type="range"] { width: 70px; }
+  .script { padding-bottom: 190px; }
+}
+@media (max-width: 760px) {
+  .pcontrols { padding-left: 8px; padding-right: 8px; }
+  .pcontrols button { height: 46px; padding: 0 10px; min-width: 46px; }
+  .pcontrols button.play { min-width: 92px; height: 48px; }
+  .pcontrols button.pstep { width: 44px; height: 44px; min-width: 44px; }
+  .pright button .plbl { display: none; }
+  .pright button { min-height: 44px; padding: 0 10px; }
+  .ptop { padding-left: 8px; padding-right: 8px; }
+  .script { padding-bottom: 130px; }
+  body { padding-bottom: 92px; }
+}

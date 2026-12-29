@@ -79,11 +79,11 @@ class StaticV216Test(unittest.TestCase):
     def test_01_mode_toggle_and_b4_editor_markup(self):
         idx = read("index.html")
         for needle in ('id="cue-mode-toggle"', 'data-cue-mode="basic"', 'data-cue-mode="b4"',
-                       '기본 편집', 'B4 인쇄지 편집',
+                       '기본 편집', '인쇄지 편집',
                        'id="b4-docker"', 'id="b4-pages"', 'id="b4-pool-toggle"', 'id="b4-drop-line"',
                        'id="b4-side"', 'id="b4-side-body"', 'id="b4-side-toggle"', 'id="b4-row-modal"', 'id="b4-row-save"',
                        'id="cue-go-prompter"', 'id="cue-go-viewer"',
-                       'print.css?v=2.2.0', 'print_v2.css?v=2.2.0', 'print.js?v=2.2.0'):
+                       'print.css?v=2.2.1', 'print_v2.css?v=2.2.1', 'print.js?v=2.2.1'):
             self.assertIn(needle, idx, needle)
         # 기존 id/클래스 약속 유지(기존 테스트가 의존)
         self.assertNotIn('id="cue-prompter"', idx)
@@ -536,9 +536,9 @@ class V216BrowserTest(unittest.TestCase):
                 page.click("#b4-row-close2")
                 page.wait_for_timeout(200)
 
-                # ── 4) 기사 풀 → B4 행 드래그 삽입 · ⋮⋮ 순서 이동 · ＋추가 버튼 · 접기/펴기 ──
-                add_text = page.locator("#b4-docker .pickitem:not(.used) .pk-add").first.inner_text()
-                self.assertIn("＋", add_text)
+                # ── 4) 기사 풀 → B4 행 드래그 삽입 · ⋮⋮ 순서 이동 · 접기/펴기 (v2.2.1: 데스크톱은 ＋·→ 버튼 없이 더블클릭·드래그) ──
+                self.assertEqual(page.locator("#b4-docker .pickitem .pk-add").count(), 0)
+                self.assertEqual(page.locator("#b4-docker .pickitem .pk-ins").count(), 0)
                 unused = page.locator("#b4-docker .pickitem:not(.used)").first
                 new_title = unused.locator(".t b").inner_text().strip()
                 tb = page.locator("#b4-pages tr.b4-row").nth(1).bounding_box()

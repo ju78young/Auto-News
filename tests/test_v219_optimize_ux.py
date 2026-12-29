@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""v2.2.0 — 1단계 최적화(gzip·ETag·SQLite 인덱스·icon.svg·debounce·PII) +
+"""v2.2.1 — 1단계 최적화(gzip·ETag·SQLite 인덱스·icon.svg·debounce·PII) +
 큐시트/앱 전반 우클릭 컨텍스트 메뉴 · 실행 취소(Ctrl+Z) · SKIP(보류) · 편성됨 배지 · 시간 오차 바.
 
 실행:
@@ -103,17 +103,18 @@ class StaticV219Test(unittest.TestCase):
         js = read("app.js")
         for needle in ("function debounce(", "debounce((e)", "function bindContextMenu", "isTextEditingTarget",
                        "hasActiveTextSelection", "nd-ctx-menu", "CUE_UNDO_MAX = 25", "cueUndo = guard",
-                       "cueRedo = guard", "cueToggleSkipped = guard", "syncPickerUsedBadges", "renderCueDelta",
-                       "cue-delta-bar", "Alt+", "Ctrl+Z", "skipped"):
+                       "cueRedo = guard", "cueToggleSkipped = guard", "syncPickerUsedBadges",
+                       "renderCueActionbar", "cab-total", "Alt+", "Ctrl+Z", "skipped"):
             self.assertIn(needle, js, needle)
         self.assertGreaterEqual(js.count("debounce("), 8)
         idx = read("index.html")
-        for needle in ('id="cue-delta-bar"', 'id="cue-undo-btn"', 'id="cue-delta-undo"', 'id="cd-target"',
-                       'id="cd-sum"', 'id="cd-val"', 'id="cd-skip"'):
+        self.assertNotIn('cue-delta-bar', idx)
+        for needle in ('id="cue-actionbar"', 'id="cue-undo-btn"', 'id="cab-total"', 'id="cab-target"',
+                       'id="cue-confirm"', 'id="cue-send"', 'id="cue-clone"', 'id="cue-go-prompter"'):
             self.assertIn(needle, idx, needle)
         css = read("styles_v2.css")
-        for needle in (".nd-ctx-menu", ".cuedelta.over", ".cuedelta.under", ".cuedelta.exact", ".ritem.skipped",
-                       ".chip.skipchip", 'html[data-theme="dark"] .nd-ctx-menu', 'html[data-theme="dark"] .cuedelta'):
+        for needle in (".nd-ctx-menu", "#cue-actionbar", "#cue-actionbar .cue-main-btn", ".ritem.skipped",
+                       ".chip.skipchip", 'html[data-theme="dark"] .nd-ctx-menu', 'html[data-theme="dark"] #cue-actionbar'):
             self.assertIn(needle, css, needle)
         pjs = read("print.js")
         self.assertIn("brk-skip", pjs)
@@ -535,34 +536,26 @@ class V219BrowserTest(unittest.TestCase):
                 rows0 = len(items0)
                 self.assertGreater(rows0, 5)
                 self.assertEqual(page.locator("#rundown-list .ritem").count(), rows0)
-                used0_text = page.inner_text("#cd-sum").strip()
+                # v2.2.1 — 시간 오차 바 제거, 액션 바 왼쪽의 간결한 시간 표시(총 소요 · 목표)만 남는다
+                used0_text = page.inner_text("#cab-total").strip()
                 used0_sec = int(used0_text.split(":")[0]) * 60 + int(used0_text.split(":")[1])
-                self.assertEqual(used0_text, mmss(cue0["used_duration_sec"]))
-                self.assertEqual(page.get_attribute("#cue-delta-bar", "data-state"), "none")
-                self.assertIn("목표 미설정", page.inner_text("#cd-val"))
-                self.assertEqual(page.inner_text("#cd-skip").strip(), "SKIP 0건")
+                self.assertEqual(used0_text, mmss(cue0["total_duration_sec"]))
+                self.assertEqual(page.inner_text("#cab-target").strip(), "—")
+                self.assertFalse(page.locator("#cue-delta-bar").count())
                 self.assertTrue(page.locator("#cue-undo-btn").is_disabled())
-                self.assertTrue(page.locator("#cue-delta-undo").is_disabled())
 
-                # ① 목표 = 현재 합계 → 딱 맞음(exact)
+                # ① 목표 = 현재 합계 → 액션 바 목표 표시가 그 시간으로 바뀐다
                 page.fill("#cue-target", used0_text)
                 page.press("#cue-target", "Tab")
-                page.wait_for_function("() => document.querySelector('#cue-delta-bar').dataset.state === 'exact'", timeout=6000)
-                self.assertEqual(page.inner_text("#cd-val").strip(), "딱 맞음")
-                self.assertEqual(page.inner_text("#cd-target").strip(), used0_text)
-                self.assertEqual(page.get_attribute("#cue-delta-bar", "data-state"), "exact")
+                page.wait_for_function(f"() => document.querySelector('#cab-target').textContent.trim() === '{used0_text}'", timeout=6000)
                 self.assertEqual(self.cue()["target_sec"], used0_sec)
-                # 목표를 20초 낮추면 빨간 초과(+00:20) → 다시 맞추면 딱 맞음
+                # 목표를 20초 낮추면 목표 표시도 바뀐다 → 다시 맞추면 원래대로
                 page.fill("#cue-target", mmss(used0_sec - 20))
                 page.press("#cue-target", "Tab")
-                page.wait_for_function("() => document.querySelector('#cue-delta-bar').dataset.state === 'over'", timeout=6000)
-                self.assertEqual(page.inner_text("#cd-val").strip(), "+00:20 초과")
-                over_bg = page.evaluate("() => getComputedStyle(document.querySelector('#cue-delta-bar')).backgroundColor")
-                self.assertEqual(over_bg, "rgb(254, 226, 226)")
+                page.wait_for_function(f"() => document.querySelector('#cab-target').textContent.trim() === '{mmss(used0_sec - 20)}'", timeout=6000)
                 page.fill("#cue-target", used0_text)
                 page.press("#cue-target", "Tab")
-                page.wait_for_function("() => document.querySelector('#cue-delta-bar').dataset.state === 'exact'", timeout=6000)
-                self.assertEqual(page.inner_text("#cd-val").strip(), "딱 맞음")
+                page.wait_for_function(f"() => document.querySelector('#cab-target').textContent.trim() === '{used0_text}'", timeout=6000)
 
                 # ② 기본 편집 행 우클릭 메뉴 — 항목·색·뷰포트 안쪽·기본 동작 막음
                 self.clear_selection(page)
@@ -674,10 +667,8 @@ class V219BrowserTest(unittest.TestCase):
                 self.wait_rows(page, rows0 - 1)
                 self.assertNotIn(art_title, self.row_titles(page))
                 page.wait_for_timeout(250)
-                used_after_del = self.cue()["used_duration_sec"]
-                self.assertEqual(page.inner_text("#cd-sum").strip(), mmss(used_after_del))
-                self.assertEqual(page.get_attribute("#cue-delta-bar", "data-state"), "under")
-                self.assertEqual(page.inner_text("#cd-val").strip(), "-" + mmss(used0_sec - used_after_del) + " 여유")
+                after_del = self.cue()
+                self.assertEqual(page.inner_text("#cab-total").strip(), mmss(after_del["total_duration_sec"]))
                 badge_state = page.evaluate(f"""() => {{
                   const el = document.querySelector('#pick-list .pickitem[data-id="{art_id}"]');
                   if (!el) return null;
@@ -688,14 +679,13 @@ class V219BrowserTest(unittest.TestCase):
                 self.assertIsNotNone(badge_state)
                 self.assertFalse(badge_state["used"])
                 self.assertFalse(badge_state["badge"])
-                self.assertTrue(badge_state["hasAdd"])
+                self.assertFalse(badge_state["hasAdd"])   # v2.2.1 — 데스크톱은 ＋ 버튼 없이 더블클릭·드래그
                 # Ctrl+Z → 행 복원 + 편성됨 배지 + 합계 + 딱 맞음
                 page.keyboard.press("Control+z")
                 self.wait_rows(page, rows0)
                 page.wait_for_timeout(250)
                 self.assertIn(art_title, self.row_titles(page))
-                self.assertEqual(page.inner_text("#cd-sum").strip(), used0_text)
-                self.assertEqual(page.get_attribute("#cue-delta-bar", "data-state"), "exact")
+                self.assertEqual(page.inner_text("#cab-total").strip(), used0_text)
                 badge_state = page.evaluate(f"""() => {{
                   const el = document.querySelector('#pick-list .pickitem[data-id="{art_id}"]');
                   if (!el) return null;
@@ -745,11 +735,9 @@ class V219BrowserTest(unittest.TestCase):
                   return {{ skipStart: b({skip_idx}), nextStart: b({skip_idx + 1}) }};
                 }}""")
                 self.assertEqual(cum_state["skipStart"], cum_state["nextStart"], cum_state)
-                self.assertEqual(page.inner_text("#cd-sum").strip(), mmss(used_before - dur))
-                self.assertEqual(page.inner_text("#cd-skip").strip(), "SKIP 1건 제외")
-                self.assertEqual(page.get_attribute("#cue-delta-bar", "data-state"), "under")
-                self.assertEqual(page.inner_text("#cd-val").strip(), "-" + mmss(dur) + " 여유")
-                self.assertTrue(self.cue()["items"][skip_idx]["skipped"])
+                self.assertEqual(self.cue()["items"][skip_idx]["skipped"], True)
+                self.assertEqual(page.locator("#rundown-list .ritem.skipped").count(), 1)
+                self.assertEqual(page.inner_text("#cab-total").strip(), used0_text)
                 # 메뉴에 'SKIP(보류) 해제' 와 체크 표시
                 self.right_click_locator(page, page.locator("#rundown-list .ritem").nth(skip_idx).locator(".rtitle"))
                 self.assertIn("SKIP(보류) 해제", page.inner_text("#nd-ctx-menu"))
@@ -760,14 +748,12 @@ class V219BrowserTest(unittest.TestCase):
                 page.keyboard.press("Control+z")
                 page.wait_for_function(f"() => !document.querySelectorAll('#rundown-list .ritem')[{skip_idx}].classList.contains('skipped')", timeout=6000)
                 page.wait_for_timeout(200)
-                self.assertEqual(page.inner_text("#cd-sum").strip(), used0_text)
-                self.assertEqual(page.get_attribute("#cue-delta-bar", "data-state"), "exact")
-                self.assertEqual(page.inner_text("#cd-skip").strip(), "SKIP 0건")
+                self.assertEqual(page.locator("#rundown-list .ritem.skipped").count(), 0)
+                self.assertEqual(page.inner_text("#cab-total").strip(), used0_text)
                 page.keyboard.press("Control+y")
                 page.wait_for_function(f"() => document.querySelectorAll('#rundown-list .ritem')[{skip_idx}].classList.contains('skipped')", timeout=6000)
                 page.wait_for_timeout(200)
-                self.assertEqual(page.inner_text("#cd-sum").strip(), mmss(used_before - dur))
-                self.assertEqual(page.get_attribute("#cue-delta-bar", "data-state"), "under")
+                self.assertEqual(page.locator("#rundown-list .ritem.skipped").count(), 1)
                 self.assertEqual(self.cue()["target_sec"], used0_sec, "before-save target")
 
                 # ⑪ Ctrl+S 저장 — 입력칸 밖에서만 가로채고, 입력칸 안에서는 기본 동작 유지
@@ -779,7 +765,7 @@ class V219BrowserTest(unittest.TestCase):
                 self.assertFalse(klog["prevented"], "입력칸 안 Ctrl+Z 는 가로채면 안 됩니다")
                 page.fill("#pick-q", "")
                 page.wait_for_timeout(300)
-                page.fill("#cue-title", "v2.2.0 저장 시험")
+                page.fill("#cue-title", "v2.2.1 저장 시험")
                 page.click("#cue-headline")   # 편집칸 밖으로 포커스 (blur change 저장 토스트가 먼저 뜸)
                 page.wait_for_timeout(450)
                 self.assertEqual(self.cue()["target_sec"], used0_sec, "after-title-change target input=" + page.input_value("#cue-target"))
@@ -787,7 +773,7 @@ class V219BrowserTest(unittest.TestCase):
                 page.wait_for_function("() => { const t = document.querySelector('#toast'); return t && t.textContent.trim() === '큐시트를 저장했습니다.'; }", timeout=5000)
                 klog = page.evaluate("() => window.__keyLog[window.__keyLog.length - 1]")
                 self.assertTrue(klog["prevented"])
-                self.assertEqual(self.cue()["title"], "v2.2.0 저장 시험")
+                self.assertEqual(self.cue()["title"], "v2.2.1 저장 시험")
                 self.assertEqual(self.cue()["target_sec"], used0_sec, page.input_value("#cue-target"))
 
                 # ⑫ 새로고침 뒤에도 SKIP·목표·여유 유지 + 스크린샷 (b)
@@ -795,11 +781,9 @@ class V219BrowserTest(unittest.TestCase):
                 page.wait_for_selector("#app:visible", timeout=15000)
                 self.open_cuesheet(page)
                 page.wait_for_function(f"() => document.querySelectorAll('#rundown-list .ritem.skipped').length === 1", timeout=8000)
-                self.assertEqual(page.inner_text("#cd-sum").strip(), mmss(used_before - dur))
-                self.assertEqual(page.inner_text("#cd-skip").strip(), "SKIP 1건 제외")
-                self.assertEqual(page.get_attribute("#cue-delta-bar", "data-state"), "under")
-                self.assertEqual(page.inner_text("#cd-target").strip(), used0_text)
-                self.assertIn("여유", page.inner_text("#cd-val"))
+                self.assertEqual(page.locator("#rundown-list .ritem.skipped").count(), 1)
+                self.assertEqual(page.inner_text("#cab-total").strip(), used0_text)
+                self.assertEqual(page.inner_text("#cab-target").strip(), used0_text)
                 self.assertTrue(page.locator("#pick-list .pickitem.used .pk-used").count() >= 1)
                 # 왼쪽 풀을 아래로 스크롤해 '편성됨' 배지가 보이게 한 뒤 스크린샷
                 page.evaluate("() => { const el = document.querySelector('#pick-list'); el.scrollTop = el.scrollHeight; }")
@@ -855,8 +839,8 @@ class V219BrowserTest(unittest.TestCase):
                 self.assertEqual(page.locator("#b4-pages tr.b4-row").count(), rows0)
                 self.assertEqual(page.locator("#b4-pages tr.b4-row.skipped").count(), 1)
                 self.assertEqual(page.locator("#b4-pages tr.b4-row.skipped .brk-skip").inner_text().strip(), "SKIP")
-                self.assertEqual(page.inner_text("#cd-sum").strip(), mmss(cue["used_duration_sec"]))
-                self.assertTrue(page.locator("#cue-delta-bar").is_visible())
+                self.assertEqual(page.inner_text("#cab-total").strip(), mmss(cue["total_duration_sec"]))
+                self.assertTrue(page.locator("#cue-actionbar").is_visible())
 
                 # 편집 가능한 셀(비고 contenteditable) 우클릭은 브라우저 기본 메뉴 유지
                 self.clear_selection(page)
@@ -919,13 +903,12 @@ class V219BrowserTest(unittest.TestCase):
                 self.assertEqual(sk["start_offset"], nxt["start_offset"])
                 cum_text = page.locator("#b4-pages tr.b4-row").nth(skip2_idx).locator("td.cum").inner_text().strip()
                 self.assertEqual(cum_text, mmss(sk["start_offset"]))
-                self.assertEqual(page.inner_text("#cd-sum").strip(), mmss(cur2["used_duration_sec"]))
-                self.assertEqual(page.inner_text("#cd-skip").strip(), "SKIP 2건 제외")
+                self.assertEqual(page.inner_text("#cab-total").strip(), mmss(cur2["total_duration_sec"]))
+                self.assertEqual(page.locator("#b4-pages tr.b4-row.skipped").count(), 2)
                 page.keyboard.press("Control+z")
                 page.wait_for_function(f"() => !document.querySelectorAll('#b4-pages tr.b4-row')[{skip2_idx}].classList.contains('skipped')", timeout=6000)
                 page.wait_for_timeout(200)
                 self.assertEqual(page.locator("#b4-pages tr.b4-row.skipped").count(), 1)
-                self.assertEqual(page.inner_text("#cd-skip").strip(), "SKIP 1건 제외")
 
                 # B4 메뉴 삭제 → Ctrl+Z 복원
                 self.menu_click(page, page.locator("#b4-pages tr.b4-row").nth(0).locator("td.vid"), "삭제")
@@ -937,16 +920,16 @@ class V219BrowserTest(unittest.TestCase):
                 page.click('#cue-mode-toggle button[data-cue-mode="basic"]')
                 page.wait_for_selector("#rundown-list .ritem", timeout=8000)
                 page.wait_for_timeout(300)
-                # 시간 오차 바가 스크롤 중 상단(BACK-TIMING 바 아래)에 고정되는지
+                # v2.2.1 — 큐시트 표 바로 위 액션 바가 두 모드 모두에서 보이고 화면 밖으로 넘치지 않는지
                 page.evaluate("() => window.scrollTo(0, 900)")
                 page.wait_for_timeout(250)
-                sticky = page.evaluate("""() => { const r = document.querySelector('#cue-delta-bar').getBoundingClientRect();
-                  const b = document.querySelector('#bt-bar').getBoundingClientRect();
-                  return { top: r.top, bottom: r.bottom, btBottom: b.bottom, vh: innerHeight }; }""")
-                self.assertGreaterEqual(sticky["top"], 150, sticky)
-                self.assertLessEqual(sticky["top"], 180, sticky)
-                self.assertGreaterEqual(sticky["top"], sticky["btBottom"] - 2, sticky)
-                self.assertLess(sticky["bottom"], sticky["vh"], sticky)
+                ab = page.evaluate("""() => { const el = document.querySelector('#cue-actionbar'); const r = el.getBoundingClientRect();
+                  return { w: Math.round(r.width), h: Math.round(r.height), left: Math.round(r.left), right: Math.round(r.right),
+                           iw: innerWidth, visible: !!el.offsetParent }; }""")
+                self.assertTrue(ab["visible"])
+                self.assertGreater(ab["w"], 800)
+                self.assertGreaterEqual(ab["left"], 0)
+                self.assertLessEqual(ab["right"], ab["iw"] + 1)
                 page.evaluate("() => window.scrollTo(0, 0)")
                 page.wait_for_timeout(250)
                 self.clear_selection(page)
@@ -1078,7 +1061,7 @@ class V219BrowserTest(unittest.TestCase):
                     page.click("#modal-cancel")
 
                 # ⑤b 공지 · 수신함 · CG 의뢰 목록 우클릭 메뉴
-                self.api.call("/api/notices", "POST", {"title": "v2.2.0 공지 시험", "body": "공지 내용", "pinned": False}, self.adm)
+                self.api.call("/api/notices", "POST", {"title": "v2.2.1 공지 시험", "body": "공지 내용", "pinned": False}, self.adm)
                 page.click('#mainnav button[data-view="notices"]')
                 page.wait_for_selector("#notice-list .ncard", timeout=8000)
                 page.wait_for_timeout(200)
@@ -1090,7 +1073,7 @@ class V219BrowserTest(unittest.TestCase):
                 page.keyboard.press("Escape")
                 page.wait_for_selector("#nd-ctx-menu.hidden", state="attached", timeout=2000)
 
-                self.api.call("/api/inbox", "POST", {"title": "v2.2.0 보도자료 시험", "body": "자료 내용", "sender": "시험처"}, self.adm)
+                self.api.call("/api/inbox", "POST", {"title": "v2.2.1 보도자료 시험", "body": "자료 내용", "sender": "시험처"}, self.adm)
                 page.click('#mainnav button[data-view="inbox"]')
                 page.wait_for_selector("#inbox-list .inbox-card", timeout=8000)
                 page.wait_for_timeout(200)
@@ -1102,7 +1085,7 @@ class V219BrowserTest(unittest.TestCase):
                 page.keyboard.press("Escape")
                 page.wait_for_selector("#nd-ctx-menu.hidden", state="attached", timeout=2000)
 
-                self.api.call("/api/cg-requests", "POST", {"title": "v2.2.0 CG 시험", "type": "그래픽", "body": "그래픽 의뢰 내용"}, self.adm)
+                self.api.call("/api/cg-requests", "POST", {"title": "v2.2.1 CG 시험", "type": "그래픽", "body": "그래픽 의뢰 내용"}, self.adm)
                 page.click('#mainnav button[data-view="cgrequests"]')
                 page.wait_for_selector("#cg-list .cg-card", timeout=8000)
                 page.wait_for_timeout(300)
@@ -1129,12 +1112,13 @@ class V219BrowserTest(unittest.TestCase):
                     return 0.2126*r + 0.7152*g + 0.0722*b; };
                   const menu = document.querySelector('#nd-ctx-menu'); const ms = getComputedStyle(menu);
                   const item = menu.querySelector('.nd-ctx-item:not([disabled])'); const is = getComputedStyle(item);
-                  const bar = document.querySelector('#cue-delta-bar'); const bs = getComputedStyle(bar);
-                  const val = getComputedStyle(document.querySelector('#cd-val'));
+                  const ab = document.querySelector('#cue-actionbar'); const abs = getComputedStyle(ab);
+                  const tm = getComputedStyle(document.querySelector('#cue-actionbar .cab-time b'));
+                  const pb = getComputedStyle(document.querySelector('#cue-actionbar .cue-main-btn.primary'));
                   const skip = document.querySelector('#rundown-list .ritem.skipped');
                   return { menuBg: ms.backgroundColor, menuFg: is.color, menuLumDiff: lum(is.color) - lum(ms.backgroundColor),
-                           barBg: bs.backgroundColor, barFg: bs.color, barLumDiff: lum(bs.color) - lum(bs.backgroundColor),
-                           valBg: val.backgroundColor, valFg: val.color, valLumDiff: lum(val.color) - lum(val.backgroundColor),
+                           barBg: abs.backgroundColor, barFg: tm.color, barLumDiff: lum(tm.color) - lum(abs.backgroundColor),
+                           valBg: pb.backgroundColor, valFg: pb.color, valLumDiff: lum(pb.color) - lum(pb.backgroundColor),
                            skipOpacity: skip ? parseFloat(getComputedStyle(skip).opacity) : 0 };
                 }""")
                 self.assertGreater(dark["menuLumDiff"], 0.35, dark)

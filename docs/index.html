@@ -13,9 +13,9 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="stylesheet" href="styles.css">
-<link rel="stylesheet" href="styles_v2.css?v=2.2.0">
-<link rel="stylesheet" href="print.css?v=2.2.0">
-<link rel="stylesheet" href="print_v2.css?v=2.2.0">
+<link rel="stylesheet" href="styles_v2.css?v=2.2.1">
+<link rel="stylesheet" href="print.css?v=2.2.1">
+<link rel="stylesheet" href="print_v2.css?v=2.2.1">
 </head>
 <body>
 
@@ -266,34 +266,18 @@
         </div>
         <div class="cueseg" id="cue-mode-toggle" role="group" aria-label="큐시트 편집 화면 모드">
           <button type="button" data-cue-mode="basic" class="on" title="기본 3단 편집 — 승인 기사 풀 + 큐시트 표 + 상세 미리보기"><svg class="ic"><use href="#i-cuesheet"/></svg><span>기본 편집</span></button>
-          <button type="button" data-cue-mode="b4" title="실제 B4 인쇄지 그대로 편집 — 왼쪽 기사 풀 + 오른쪽 B4 종이 시트"><svg class="ic"><use href="#i-doc"/></svg><span>B4 인쇄지 편집</span></button>
+          <button type="button" data-cue-mode="b4" title="실제 인쇄지 그대로 편집 — 왼쪽 기사 풀 + 오른쪽 인쇄지 시트"><svg class="ic"><use href="#i-doc"/></svg><span>인쇄지 편집</span></button>
         </div>
         <div class="cue-actions">
-          <span id="cue-status" class="chip"></span>
           <span id="cue-live-chip" class="chip live-chip hidden" title="실시간 동기화 연결됨">● 실시간</span>
           <button type="button" class="btn tiny cd-undo-btn" id="cue-undo-btn" title="실행 취소 (Ctrl+Z)" disabled><span aria-hidden="true">↩</span> 되돌리기</button>
           <button type="button" class="btn tiny breaking-btn" id="cue-breaking-open" title="속보 삽입 · 온에어 긴급 교체 (프롬프터·뷰어·CG 보드에 즉시 전파)">🚨 속보 삽입</button>
           <button type="button" class="btn tiny" id="cue-tts" title="TTS 미리듣기 — 큐시트 전체를 순차 낭독"><span aria-hidden="true">🔊</span> 미리듣기</button>
-          <button type="button" class="btn cue-main-btn add-article" id="cue-add-article" title="기사를 골라 큐시트에 추가합니다 (기사 선택 창)"><svg class="ic"><use href="#i-plus"/></svg>기사 추가</button>
-          <div class="menu-wrap">
-            <button type="button" class="btn tiny" id="cue-add-custom"><svg class="ic"><use href="#i-plus"/></svg>비기사 항목 ▾</button>
-            <div class="menu hidden" id="cue-preset-pop">
-              <button type="button" data-preset="전타이틀"><svg class="ic"><use href="#i-title-in"/></svg>전타이틀 <i>5초</i></button>
-              <button type="button" data-preset="후타이틀"><svg class="ic"><use href="#i-title-out"/></svg>후타이틀 <i>5초</i></button>
-              <button type="button" data-preset="광고"><svg class="ic"><use href="#i-ad"/></svg>광고(CM) <i>15초</i></button>
-              <button type="button" data-preset="오늘의 영상"><svg class="ic"><use href="#i-vod"/></svg>오늘의 영상 <i>30초</i></button>
-              <button type="button" data-preset="주요 단신"><svg class="ic"><use href="#i-brief"/></svg>주요 단신 <i>30초</i></button>
-              <button type="button" data-preset="브레이크"><svg class="ic"><use href="#i-ad"/></svg>브레이크(BREAK) <i>60초</i></button>
-              <button type="button" data-preset="__float"><svg class="ic"><use href="#i-clock"/></svg>보류(FLOAT) <i>0초</i></button>
-              <hr>
-              <button type="button" data-preset="__custom"><svg class="ic"><use href="#i-plus"/></svg>직접 입력…</button>
-            </div>
-          </div>
           <div class="menu-wrap">
             <button type="button" class="btn tiny soft" id="cue-more" aria-haspopup="true" title="자주 안 쓰는 기능 — 기본 틀·스냅샷·내보내기">⋯ 더보기</button>
             <div class="menu hidden" id="cue-more-pop">
               <button type="button" id="cue-skeleton" title="빈 큐시트에 뉴스별 기본 항목 틀(전타이틀→오프닝멘트→리포트 빈칸→클로징멘트→후타이틀) 채우기"><svg class="ic"><use href="#i-refresh"/></svg>기본 틀 불러오기</button>
-              <button type="button" id="cue-snapshot" title="비상 스냅샷 (로컬 JSON + 인쇄용 B4 HTML)"><svg class="ic"><use href="#i-download"/></svg>지금 스냅샷</button>
+              <button type="button" id="cue-snapshot" title="비상 스냅샷 (로컬 JSON + 인쇄용 HTML)"><svg class="ic"><use href="#i-download"/></svg>지금 스냅샷</button>
               <hr>
               <div class="menu-lbl">내보내기</div>
               <button type="button" data-export="sony">소니 큐시트 XML 다운로드</button>
@@ -307,13 +291,6 @@
               <button type="button" data-export-folder="1">송출 폴더로 지금 내보내기</button>
             </div>
           </div>
-          <button type="button" class="btn cue-main-btn print" id="cue-print" title="B4 인쇄 · PDF 저장"><svg class="ic"><use href="#i-print"/></svg>인쇄(B4)</button>
-          <a class="btn cue-main-btn go-prompter" id="cue-go-prompter" href="prompter.html" title="지금 보고 있는 큐시트로 프롬프터를 바로 열고 실행합니다"><svg class="ic"><use href="#i-play"/></svg>프롬프터</a>
-          <a class="btn cue-main-btn go-viewer" id="cue-go-viewer" href="viewer.html" target="_blank" title="태블릿 생방송 큐시트 뷰어 열기"><svg class="ic"><use href="#i-cuesheet"/></svg>태블릿 뷰어</a>
-          <button type="button" class="btn cue-main-btn primary" id="cue-confirm"><svg class="ic"><use href="#i-check"/></svg>확정</button>
-          <button type="button" class="btn cue-main-btn warn hidden" id="cue-unlock"><svg class="ic"><use href="#i-unlock"/></svg>잠금 해제</button>
-          <button type="button" class="btn cue-main-btn ok hidden" id="cue-complete"><svg class="ic"><use href="#i-check"/></svg>방송 완료 확정</button>
-          <button type="button" class="btn tiny warn hidden" id="cue-complete-cancel"><svg class="ic"><use href="#i-refresh"/></svg>확정 취소</button>
         </div>
       </div>
 
@@ -327,16 +304,67 @@
         <span class="bt-meta">목표 종료 —</span><span class="spacer"></span>
         <span class="bt-tag">FLOAT 0</span><span class="bt-tag">BREAK 0</span>
       </div>
-      <div id="cue-delta-bar" class="cuedelta none" role="status" aria-live="polite" data-state="none">
-        <span class="cd-lbl">시간 오차</span>
-        <span class="cd-meta">목표 <b id="cd-target">—</b></span>
-        <span class="cd-meta">현재 합계 <b id="cd-sum">00:00</b></span>
-        <span class="cd-val" id="cd-val">목표 미설정</span>
-        <span class="cd-skip" id="cd-skip">SKIP 0건</span>
-        <span class="spacer"></span>
-        <button type="button" class="btn tiny cd-undo" id="cue-delta-undo" title="실행 취소 (Ctrl+Z)" disabled><span aria-hidden="true">↩</span> <span class="cd-undo-lbl">되돌리기</span> <kbd>Ctrl+Z</kbd></button>
-      </div>
       <div id="cue-tts-bar" class="ttsbar cue-ttsbar hidden" aria-label="TTS 오디오 초안 미리듣기"></div>
+
+      <!-- v2.2.1 — 큐시트 표 바로 위 전용 액션 바: 간결한 시간 표시 + 큰 주력 버튼 + 광고/로고·제작진 명단 -->
+      <div id="cue-actionbar" class="cue-actionbar" role="region" aria-label="큐시트 주요 작업">
+        <div class="cab-main">
+          <div class="cab-summary">
+            <span id="cue-status" class="chip"></span>
+            <span class="cab-time" title="큐시트 전체 소요 시간 · 목표 방송시간">
+              <span class="cab-k">총 소요</span><b id="cab-total">00:00</b>
+              <span class="cab-sep" aria-hidden="true">·</span>
+              <span class="cab-k">목표</span><b id="cab-target">—</b>
+            </span>
+          </div>
+          <div class="cab-buttons">
+            <button type="button" class="btn cue-main-btn primary" id="cue-confirm" title="큐시트 작성을 마치고 잠금 상태로 확정합니다"><svg class="ic"><use href="#i-check"/></svg>큐시트 작성 완료</button>
+            <button type="button" class="btn cue-main-btn send" id="cue-send" title="송출 폴더·XML 파일로 저장하고 전송 시각을 기록합니다"><svg class="ic"><use href="#i-send"/></svg>큐시트 전송</button>
+            <button type="button" class="btn cue-main-btn clone" id="cue-clone" title="다른 날짜·프로그램의 큐시트에서 기사만 복사해 옵니다"><svg class="ic"><use href="#i-copy"/></svg>큐시트 복제하기</button>
+            <a class="btn cue-main-btn go-prompter" id="cue-go-prompter" href="prompter.html" title="지금 보고 있는 큐시트로 프롬프터를 바로 열고 실행합니다"><svg class="ic"><use href="#i-play"/></svg>프롬프터</a>
+            <button type="button" class="btn cue-main-btn print" id="cue-print" title="큐시트 인쇄 · PDF 저장"><svg class="ic"><use href="#i-print"/></svg>큐시트 인쇄</button>
+            <button type="button" class="btn cue-main-btn save" id="cue-save" title="지금 큐시트를 저장합니다 (Ctrl+S)"><svg class="ic"><use href="#i-save"/></svg>저장</button>
+            <a class="btn cue-main-btn go-viewer" id="cue-go-viewer" href="viewer.html" target="_blank" title="태블릿 생방송 큐시트 뷰어 열기"><svg class="ic"><use href="#i-cuesheet"/></svg>태블릿 뷰어</a>
+          </div>
+        </div>
+        <div class="cab-aux">
+          <div class="menu-wrap">
+            <button type="button" class="btn cab-addcustom" id="cue-add-custom" title="로고·광고·타이틀·날씨·시보 등 기사가 아닌 항목을 넣습니다"><svg class="ic"><use href="#i-plus"/></svg>광고/로고 추가 ▾</button>
+            <div class="menu hidden" id="cue-preset-pop">
+              <div class="menu-lbl">로고 · 광고</div>
+              <button type="button" data-preset="로고"><svg class="ic"><use href="#i-cg"/></svg>로고·ID (LOGO) <i>5초</i></button>
+              <button type="button" data-preset="광고"><svg class="ic"><use href="#i-ad"/></svg>광고 (CM) <i>15초</i></button>
+              <button type="button" data-preset="광고30"><svg class="ic"><use href="#i-ad"/></svg>광고 (CM) <i>30초</i></button>
+              <hr>
+              <div class="menu-lbl">타이틀 · 예고</div>
+              <button type="button" data-preset="오프닝 타이틀"><svg class="ic"><use href="#i-title-in"/></svg>오프닝 타이틀 <i>5초</i></button>
+              <button type="button" data-preset="엔딩 타이틀"><svg class="ic"><use href="#i-title-out"/></svg>엔딩 타이틀 <i>5초</i></button>
+              <button type="button" data-preset="예고"><svg class="ic"><use href="#i-vod"/></svg>예고 · 브릿지 (SB) <i>10초</i></button>
+              <button type="button" data-preset="오늘의 영상"><svg class="ic"><use href="#i-vod"/></svg>오늘의 영상 <i>30초</i></button>
+              <button type="button" data-preset="주요 단신"><svg class="ic"><use href="#i-brief"/></svg>주요 단신 <i>30초</i></button>
+              <hr>
+              <div class="menu-lbl">날씨 · 시보</div>
+              <button type="button" data-preset="날씨"><svg class="ic"><use href="#i-sun"/></svg>날씨 · 기상 <i>15초</i></button>
+              <button type="button" data-preset="시보"><svg class="ic"><use href="#i-clock"/></svg>시각 · 시보 <i>5초</i></button>
+              <button type="button" data-preset="브레이크"><svg class="ic"><use href="#i-ad"/></svg>브레이크 (BREAK) <i>60초</i></button>
+              <button type="button" data-preset="__float"><svg class="ic"><use href="#i-clock"/></svg>보류 (FLOAT) <i>0초</i></button>
+              <hr>
+              <button type="button" data-preset="__custom"><svg class="ic"><use href="#i-plus"/></svg>직접 입력…</button>
+            </div>
+          </div>
+          <span class="cab-crew" role="group" aria-label="제작진 명단">
+            <span class="cab-k">제작진 명단</span>
+            <select id="crew-preset-select" aria-label="저장된 제작진 명단 선택"><option value="">— 선택 —</option></select>
+            <button type="button" class="btn tiny" id="crew-preset-apply" title="선택한 명단의 이름을 작성자·아나운서·TD·PD에 채웁니다">불러오기</button>
+            <button type="button" class="btn tiny soft" id="crew-preset-manage" title="제작진 명단 추가·수정·삭제">명단 관리</button>
+          </span>
+          <span id="cue-send-state" class="chip cab-sent hidden"></span>
+          <span class="spacer"></span>
+          <button type="button" class="btn cue-main-btn warn hidden" id="cue-unlock"><svg class="ic"><use href="#i-unlock"/></svg>작성 완료 취소</button>
+          <button type="button" class="btn cue-main-btn ok hidden" id="cue-complete" title="방송이 끝난 뒤 기록하는 보조 버튼 — 방송 종료(ON AIR 종료)를 기록합니다"><svg class="ic"><use href="#i-flag"/></svg>방송 종료 기록</button>
+          <button type="button" class="btn tiny warn hidden" id="cue-complete-cancel">기록 취소</button>
+        </div>
+      </div>
 
       <div class="docker">
         <aside class="picker" id="cue-pool">
@@ -352,7 +380,7 @@
                 <option value="">전체 기사</option>
               </select>
             </div>
-            <p class="pick-hint">기사를 <b>→</b> 버튼(또는 더블클릭)으로 <b>선택한 줄 바로 아래</b>에 바로 넣습니다. 끌어다 놓아 파란 선 자리에 넣거나, 체크해서 <b>일괄 편성</b>할 수 있습니다.</p>
+            <p class="pick-hint">기사를 <b>더블클릭</b>하거나 <b>끌어다 놓아</b> 원하는 자리에 넣습니다 · 체크하면 <b>일괄 편성</b>할 수 있습니다.</p>
           </div>
           <div id="pick-list" class="picklist"></div>
           <div id="pick-batch-bar" class="pick-batch hidden" role="region" aria-label="선택한 기사 일괄 편성">
@@ -1363,7 +1391,16 @@
         <label class="field inline"><span>요청자</span><input id="cgm-requester" readonly></label>
         <label class="field inline"><span>담당자(CG)</span><input id="cgm-assignee" placeholder="예: CG실 · 김CG" maxlength="40"></label>
       </div>
-      <label class="field"><span>요청 내용</span><textarea id="cgm-body" rows="6" placeholder="무엇을 만들어야 하는지 적어 주세요"></textarea></label>
+      <label class="field"><span>요청 내용</span><textarea id="cgm-body" rows="5" placeholder="무엇을 만들어야 하는지 적어 주세요"></textarea></label>
+      <!-- v2.2.1 — CG 의뢰 기본 자막 템플릿(하단 자막·씽크·네임·네임+씽크 등) — 누르면 전용 입력 칸이 아래에 누적됩니다 -->
+      <div class="cgm-tpl" id="cgm-tpl">
+        <div class="cgm-tpl-head">
+          <b>기본 자막 템플릿</b>
+          <span class="hint tiny">누르면 전용 입력 칸이 추가됩니다 · 여러 개 쌓아서 한 번에 의뢰할 수 있어요</span>
+        </div>
+        <div id="cgm-tpl-chips" class="cgm-tpl-chips" role="group" aria-label="기본 자막 템플릿 선택"></div>
+        <div id="cgm-tpl-list" class="cgm-tpl-list"></div>
+      </div>
       <div class="cgm-att">
         <span class="hint tiny">참고 첨부 (기사 첨부 사진 · 직접 추가) <b id="cgm-ref-count">0</b></span>
         <div id="cgm-ref-list" class="att-grid compact"></div>
@@ -1472,15 +1509,69 @@
 <div id="custom-sheet" class="sheet hidden">
   <header class="sheet-head">
     <button type="button" class="btn tiny ghost" id="cs-custom-close">‹ 닫기</button>
-    <div class="sheet-title"><span>비기사 항목 추가</span></div>
+    <div class="sheet-title"><span>광고/로고 등 직접 입력</span></div>
     <div class="sheet-actions"><button type="button" class="btn tiny primary" id="cs-custom-add"><svg class="ic"><use href="#i-plus"/></svg>추가</button></div>
   </header>
   <div class="sheet-body">
-    <p class="hint tiny">기사가 아닌 편성 요소(헤드라인 타이틀·CM·단신)입니다. 방송 소요시간에 포함됩니다.</p>
+    <p class="hint tiny">기사가 아닌 편성 요소(로고·광고·타이틀·날씨·시보·단신 등)입니다. 방송 소요시간에 포함됩니다.</p>
     <label class="field"><span>종류</span>
-      <select id="cs-custom-type"><option>전타이틀</option><option>후타이틀</option><option>광고</option><option>오늘의 영상</option><option>주요 단신</option><option>CM</option><option>단신</option><option>타이틀</option><option>기타</option></select></label>
+      <select id="cs-custom-type"><option>로고</option><option>광고</option><option>오프닝 타이틀</option><option>엔딩 타이틀</option><option>예고</option><option>날씨</option><option>시보</option><option>전타이틀</option><option>후타이틀</option><option>오늘의 영상</option><option>주요 단신</option><option>CM</option><option>단신</option><option>타이틀</option><option>기타</option></select></label>
     <label class="field"><span>제목 *</span><input id="cs-custom-title" placeholder="예: 오프닝 타이틀 / CM 15초"></label>
     <label class="field"><span>길이(분:초)</span><input id="cs-custom-dur" placeholder="00:15" inputmode="numeric"></label>
+  </div>
+</div>
+
+<!-- v2.2.1 — 큐시트 복제하기: 다른 날짜·프로그램에서 기사만(기본) 가져오기 -->
+<div id="cue-clone-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="cue-clone-title">
+  <div class="modal-card cue-clone-card">
+    <header class="picker-head-row">
+      <div class="picker-title"><span id="cue-clone-title">큐시트 복제하기</span><span class="hint tiny">다른 날짜·프로그램의 큐시트에서 기사를 순서대로 가져옵니다</span></div>
+      <button type="button" class="btn tiny ghost" id="cue-clone-close">✕ 닫기</button>
+    </header>
+    <div class="cue-clone-body">
+      <div class="clone-row">
+        <label class="field"><span>원본 날짜</span><input type="date" id="clone-date"></label>
+        <label class="field grow"><span>원본 프로그램</span><select id="clone-news" aria-label="원본 프로그램 선택"></select></label>
+      </div>
+      <div class="clone-target" id="clone-target"></div>
+      <label class="clone-check"><input type="checkbox" id="clone-articles-only" checked><span><b>기사만 복사해오기</b> <i class="hint">광고·로고·타이틀 같은 비기사 항목은 빼고 기사만 가져옵니다</i></span></label>
+      <div class="clone-row clone-mode-row" id="clone-mode-row">
+        <span class="clone-lbl">현재 큐시트에 항목이 있습니다</span>
+        <label class="clone-radio"><input type="radio" name="clone-mode" value="append" checked><span>뒤에 추가</span></label>
+        <label class="clone-radio"><input type="radio" name="clone-mode" value="replace"><span>덮어쓰기</span></label>
+      </div>
+      <p class="hint tiny">복사한 항목의 진행 상태(SKIP·보류·ON AIR 등)는 초기화됩니다.</p>
+      <div id="clone-info" class="clone-info" role="status"></div>
+    </div>
+    <footer class="picker-foot">
+      <span class="hint tiny" id="clone-foot-hint"></span><span class="spacer"></span>
+      <button type="button" class="btn tiny ghost" id="cue-clone-cancel">취소</button>
+      <button type="button" class="btn primary" id="cue-clone-go">기사 복사해오기</button>
+    </footer>
+  </div>
+</div>
+
+<!-- v2.2.1 — 제작진 사전 명단 관리(추가·수정·삭제) -->
+<div id="crew-preset-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="crew-preset-title">
+  <div class="modal-card crew-modal-card">
+    <header class="picker-head-row">
+      <div class="picker-title"><span id="crew-preset-title">제작진 명단 관리</span><span class="hint tiny">자주 쓰는 작성자·아나운서·기술감독(TD)·뉴스 PD를 저장해 두고 한 번에 불러옵니다</span></div>
+      <button type="button" class="btn tiny ghost" id="crew-preset-close">✕ 닫기</button>
+    </header>
+    <div class="crew-modal-body">
+      <div class="crew-now">
+        <span class="hint tiny">지금 큐시트에 입력된 제작진</span>
+        <div class="crew-now-fields" id="crew-now-fields"></div>
+        <button type="button" class="btn tiny soft" id="crew-add-current"><svg class="ic"><use href="#i-plus"/></svg>지금 입력값을 새 명단으로 추가</button>
+      </div>
+      <div id="crew-list" class="crew-list"></div>
+      <p id="crew-empty" class="empty hidden">아직 저장된 제작진 명단이 없습니다. 위 [지금 입력값을 새 명단으로 추가]를 눌러 만드세요.</p>
+    </div>
+    <footer class="picker-foot">
+      <span class="hint tiny" id="crew-foot-hint"></span><span class="spacer"></span>
+      <button type="button" class="btn tiny ghost" id="crew-preset-cancel">닫기</button>
+      <button type="button" class="btn primary" id="crew-preset-save">명단 저장</button>
+    </footer>
   </div>
 </div>
 <!-- v2.0.2 사용자별 권한 편집 -->
@@ -1565,12 +1656,12 @@
   <button type="button" class="btn tiny danger" id="modal-ok">확인</button></div></div></div>
 
 <script src="icons_palette.js"></script>
-<script src="demo_samples.js?v=2.2.0"></script>
+<script src="demo_samples.js?v=2.2.1"></script>
 <script src="cloud.js"></script>
-<script src="sync.js?v=2.2.0"></script>
-<script src="tts.js?v=2.2.0"></script>
-<script src="print.js?v=2.2.0"></script>
-<script src="app.js?v=2.2.0"></script>
+<script src="sync.js?v=2.2.1"></script>
+<script src="tts.js?v=2.2.1"></script>
+<script src="print.js?v=2.2.1"></script>
+<script src="app.js?v=2.2.1"></script>
 <script src="native.js"></script>
 </body>
 </html>

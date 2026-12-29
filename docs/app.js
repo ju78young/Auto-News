@@ -68,6 +68,21 @@
               cueSummaries: [], selReq: null, selItem: null, loading: false },
     cgNote: { id: null, requesterSide: false },
     pickSel: new Set(), cghTimer: null,
+    // v2.2.1 — 기사 풀 선택 미리보기 · 제작진 명단 · 큐시트 복제 · CG 기본 템플릿 항목
+    pickPreviewId: null, crewPresets: [], crewDraft: [], cgItems: [],
+    cgTplTemplates: [
+      { kind: 'subtitle1', label: '하단 자막 (1줄)', type: '자막', fields: [['text', '자막 내용', 'input']] },
+      { kind: 'subtitle2', label: '하단 자막 (2줄)', type: '자막', fields: [['line1', '첫 줄', 'input'], ['line2', '둘째 줄', 'input']] },
+      { kind: 'sync', label: '씽크 자막', type: '자막', fields: [['who', '화자 (예: 시민)', 'input'], ['text', '씽크 멘트', 'textarea']] },
+      { kind: 'name', label: '네임 자막', type: '자막', fields: [['name', '이름', 'input'], ['title', '직함 · 소속', 'input']] },
+      { kind: 'name_sync', label: '네임 + 씽크 자막', type: '자막', fields: [['name', '이름', 'input'], ['title', '직함 · 소속', 'input'], ['text', '씽크 멘트', 'textarea']] },
+      { kind: 'title', label: '타이틀 / 코너명', type: '그래픽', fields: [['title', '제목', 'input'], ['sub', '부제 (선택)', 'input']] },
+      { kind: 'keyword', label: '강조 / 핵심 키워드', type: '자막', fields: [['text', '키워드', 'input'], ['note', '설명 (선택)', 'input']] },
+      { kind: 'chart', label: '그래픽 / 도표·수치', type: '도표', fields: [['title', '표 제목', 'input'], ['data', '항목 · 수치 (줄바꿈으로 구분)', 'textarea']] },
+      { kind: 'map', label: '지도 / 위치 안내', type: '그래픽', fields: [['place', '장소', 'input'], ['detail', '설명 (선택)', 'input']] },
+      { kind: 'source', label: '출처 / 자료화면 표기', type: '자막', fields: [['text', '출처 표기 (예: 자료화면 · UBC)', 'input']] },
+      { kind: 'custom', label: '직접 입력 (자유 형식)', type: '기타', fields: [['title', '제목', 'input'], ['detail', '내용', 'textarea']] },
+    ],
   };
   const isDesk = () => {
     const role = (S.me || {}).role || '';
@@ -77,6 +92,8 @@
   };
   const can = (perm) => isAdmin() || ((S.me && S.me.perms) || []).includes(perm);
   const canExport = () => ['admin', 'desk', 'editor'].includes((S.me || {}).role || '');
+  // v2.2.1 — 터치 기기에서만 기사 풀의 [＋] 버튼을 보여 준다(데스크톱은 더블클릭·드래그)
+  const TOUCH_UI = (() => { try { return window.matchMedia('(hover: none), (pointer: coarse)').matches; } catch (e) { return false; } })();
   const roleLabelOf = (role) => {
     const r = S.roles.find(x => x.key === role);
     if (r) return r.label;
@@ -481,7 +498,7 @@
     const cls = mode === 'drive' ? 'mode-drive' : isCloud ? 'mode-cloud'
       : mode === 'demo' ? 'mode-demo' : 'mode-local';
     [chip, chip2].forEach(el => { if (el) { el.textContent = label; el.className = 'chip ' + cls; } });
-    const ver = (S.status && S.status.version) || '2.2.0';
+    const ver = (S.status && S.status.version) || '2.2.1';
     if ($('#app-ver')) $('#app-ver').textContent = 'v' + ver;
     if ($('#server-chip')) {
       const okServer = API.mode === 'server';
@@ -692,7 +709,7 @@
       S.deepItem = qp.get('item') || '';
     } catch (e) {}
     applyRoleUi();
-    const jobs = [loadPrograms(), loadIcons(), loadRoles(), loadTemplates()];
+    const jobs = [loadPrograms(), loadIcons(), loadRoles(), loadTemplates(), loadCrewPresets()];
     if (can('articles.view') || can('article.create')) jobs.push(loadArticles());
     if (can('notice.own') || can('articles.view')) jobs.push(loadNotices());
     await Promise.all(jobs);
@@ -1814,6 +1831,7 @@
     if (date !== S.cueDate || news !== currentNews()) return;   // 그새 다른 탭·날짜로 바뀌었으면 버린다
     S.cue = cue || { date, news_id: news, news_name: newsName(news), title: '', status: 'draft',
                      locked: false, target_sec: 0, items: [], rev: 1 };
+    S.pickPreviewId = null;
     // v2.2.0 — 다른 날짜·뉴스 시트로 바꾸면 실행 취소 스택을 비운다(시트별 메모리)
     if (S.cueUndoSheet !== (date + '|' + news)) resetCueUndo(date + '|' + news);
     if (S.lastBreakingSeq === null || S.lastBreakingSeq === undefined) {
@@ -1870,6 +1888,12 @@
     '오늘의 영상': { icon: 'i-vod', label: '오늘의 영상' },
     '주요 단신': { icon: 'i-brief', label: '주요 단신' },
     '단신': { icon: 'i-brief', label: '단신' },
+    '로고': { icon: 'i-cg', label: '로고' },
+    '오프닝 타이틀': { icon: 'i-title-in', label: '오프닝 타이틀' },
+    '엔딩 타이틀': { icon: 'i-title-out', label: '엔딩 타이틀' },
+    '예고': { icon: 'i-vod', label: '예고·브릿지' },
+    '날씨': { icon: 'i-sun', label: '날씨' },
+    '시보': { icon: 'i-clock', label: '시보' },
   };
 
   /* VIDEO 칸 — 남/여/투샷은 보도국 캐릭터 이미지(A-M · A-F · 2S)로 그린다 */
@@ -2165,13 +2189,11 @@
     const has = S.cueUndo.length > 0;
     const last = has ? (S.cueUndo[S.cueUndo.length - 1].label || '') : '';
     const title = has ? ('실행 취소 (Ctrl+Z) — ' + last) : '되돌릴 작업이 없습니다';
-    ['#cue-undo-btn', '#cue-delta-undo'].forEach(sel => {
+    ['#cue-undo-btn'].forEach(sel => {
       const b = $(sel);
       if (!b) return;
       b.disabled = !has;
       b.title = title;
-      const lbl = b.querySelector('.cd-undo-lbl');
-      if (lbl) lbl.textContent = has ? ('되돌리기' + (last ? ' · ' + last : '')) : '되돌리기';
     });
   }
   function pushCueUndo(label) {
@@ -2297,7 +2319,7 @@
         const isUsed = used.has(id);
         el.classList.toggle('used', isUsed);
         el.setAttribute('draggable', (!isUsed && writable) ? 'true' : 'false');
-        el.title = isUsed ? '이미 큐시트에 편성된 기사' : '→ 또는 더블클릭: 선택한 줄 바로 아래에 넣기 · 끌어다 놓기 · 체크해서 일괄 편성';
+        el.title = isUsed ? '이미 큐시트에 편성된 기사' : '더블클릭: 선택한 줄 아래에 넣기 · 끌어다 놓기 · 체크해서 일괄 편성';
         const chk = el.querySelector('.pk-check');
         if (chk) {
           chk.disabled = isUsed;
@@ -2316,7 +2338,7 @@
         } else if (!isUsed && hasBadge) {
           $$('.pk-used', side).forEach(x => x.remove());
           side.insertAdjacentHTML('beforeend', '<span class="pk-grip" title="끌어다 큐시트에 놓기">⋮⋮</span>'
-            + (writable ? `<span class="pk-btns"><button type="button" class="pk-ins" data-ins="${escAttr(id)}" title="선택한 줄 바로 아래에 넣기 (더블클릭도 가능)" aria-label="선택한 줄 아래에 넣기">→</button><button type="button" class="pk-add" data-add="${escAttr(id)}" title="큐시트 맨 끝에 바로 넣기" aria-label="맨 끝에 넣기">＋</button></span>` : ''));
+            + ((writable && TOUCH_UI) ? `<span class="pk-btns"><button type="button" class="pk-add" data-add="${escAttr(id)}" title="큐시트 맨 끝에 넣기" aria-label="맨 끝에 넣기">＋</button></span>` : ''));
         }
       });
     }
@@ -2327,24 +2349,26 @@
     }
     renderPickBatchBar();
   }
-  function renderCueDelta(c, used, target, diff) {
-    const bar = $('#cue-delta-bar');
-    if (!bar) return;
-    const skipped = (c.items || []).filter(it => it.skipped).length;
-    const tEl = $('#cd-target'), sEl = $('#cd-sum'), vEl = $('#cd-val'), skEl = $('#cd-skip');
-    if (tEl) tEl.textContent = target ? mmss(target) : '—';
-    if (sEl) sEl.textContent = mmss(used);
-    if (skEl) skEl.textContent = skipped ? ('SKIP ' + skipped + '건 제외') : 'SKIP 0건';
-    bar.classList.remove('over', 'under', 'exact', 'none');
-    let cls = 'none', txt = '목표 미설정';
-    if (target) {
-      if (diff > 0) { cls = 'over'; txt = '+' + mmss(diff) + ' 초과'; }
-      else if (diff < 0) { cls = 'under'; txt = '-' + mmss(-diff) + ' 여유'; }
-      else { cls = 'exact'; txt = '딱 맞음'; }
+  function renderCueActionbar(c, used, target) {
+    // v2.2.1 — 시간 오차 바 대신 간결한 시간 표시만(총 소요 · 목표) + 전송 시각 배지
+    const total = (c && c.total_duration_sec !== undefined)
+      ? c.total_duration_sec
+      : ((c && c.items) || []).reduce((s, it) => s + (it.duration_sec || 0), 0);
+    const tEl = $('#cab-total'), gEl = $('#cab-target');
+    if (tEl) tEl.textContent = mmss(total);
+    if (gEl) gEl.textContent = target ? mmss(target) : '—';
+    const st = $('#cue-send-state');
+    if (st) {
+      if (c && c.sent_at) {
+        st.classList.remove('hidden');
+        st.textContent = '전송됨 ' + hhmm(c.sent_at);
+        st.title = '송출 파일 전송 시각 ' + String(c.sent_at || '').replace('T', ' ').slice(0, 16)
+          + (c.sent_by ? ' · ' + c.sent_by : '') + (c.sent_dir ? ' · ' + c.sent_dir : '');
+      } else {
+        st.classList.add('hidden');
+        st.textContent = '';
+      }
     }
-    bar.classList.add(cls);
-    bar.dataset.state = cls;
-    if (vEl) vEl.textContent = txt;
     updateCueUndoUi();
   }
   const saveCueNow = guard(async () => {
@@ -2463,6 +2487,8 @@
   function selectCueRow(itemId, b4) {
     if (!itemId) return;
     S.selItemId = itemId;
+    S.pickPreviewId = null;
+    $$('#pick-list .pickitem.sel').forEach(x => x.classList.remove('sel'));
     if (b4) {
       S.cueB4Sel = { itemId, group: (S.cueB4Sel && S.cueB4Sel.itemId === itemId) ? S.cueB4Sel.group : 'video' };
       applyB4Sel();
@@ -2883,12 +2909,16 @@
           : `<span><i>${k}</i>${v ? esc(v) : '–'}</span>`).join('');
     }
     const chip = $('#cue-status');
-    chip.textContent = c.finalized ? '방송 완료' : (locked ? '확정·잠금' : '작성중');
+    chip.textContent = c.finalized ? '방송 종료 기록됨' : (locked ? '작성 완료 · 잠금' : '작성 중');
     chip.className = 'chip ' + (c.finalized ? 'aired' : (locked ? 'confirmed' : 'draft'));
     $('#cue-confirm').classList.toggle('hidden', locked || !isDesk());
     $('#cue-unlock').classList.toggle('hidden', !locked || !isDesk());
     $('#cue-complete').classList.toggle('hidden', !!c.finalized || !isDesk());
     $('#cue-complete-cancel').classList.toggle('hidden', !c.finalized || !isDesk());
+    ['#cue-send', '#cue-clone', '#cue-save'].forEach(sel => {
+      const b = $(sel);
+      if (b) b.classList.toggle('hidden', !isDesk());
+    });
 
     // 요약
     const total = (c.items || []).reduce((s, it) => s + (it.duration_sec || 0), 0);
@@ -2920,8 +2950,8 @@
       </div>
       <div class="sum"><span class="k">방송 완료</span><strong>${c.finalized ? (c.finalized_by ? esc(c.finalized_by) : '확정') : '—'}</strong></div>`;
 
-    // v2.2.0 — 상단 고정 목표 대비 초과/여유 바 + 되돌리기 버튼
-    renderCueDelta(c, used, target, diff);
+    // v2.2.1 — 큐시트 표 바로 위 액션 바: 간결한 시간 표시 + 전송 시각 배지
+    renderCueActionbar(c, used, target);
     // BACK-TIMING · 오른쪽 패널 · 팔레트 활성 표시
     renderBtBar(c);
     renderBreakingBanner(c);
@@ -3016,7 +3046,51 @@
     if (!locked) bindDrag();
   }
 
+  /* v2.2.1 — 왼쪽 기사 풀을 한 번 누르면 오른쪽 미리보기 패널에 기사 내용만 보여 준다(삽입 안 함) */
+  function renderPickPreview(art) {
+    const box = $('#cue-preview-body');
+    const noEl = $('#cue-preview-no');
+    if (!box || !art) return;
+    if (noEl) noEl.textContent = '기사 미리보기';
+    if (!can('articles.view')) {
+      box.innerHTML = `<div class="pv-title">${esc(art.title || '')}</div><div class="pv-meta"><span class="badge ${esc(ART_BADGE(art.type))}">${esc(art.type || '기사')}</span><span>${esc(art.author || '')}</span><span>${esc(mmss(art.duration_sec || 0))}</span></div><div class="pv-body"><p class="hint tiny">기사 원고 미리보기는 기사 보기 권한이 있을 때 표시됩니다.</p></div>`;
+      return;
+    }
+    const st = art.status || 'draft';
+    const subs = Array.isArray(art.subtitles) ? art.subtitles : [];
+    const keys = Array.isArray(art.keywords) ? art.keywords : [];
+    const atts = Array.isArray(art.attachments) ? art.attachments : [];
+    const cgBadge = cgBadgeHtml(S.cgByArticle[art.id]);
+    box.innerHTML = `<div class="pick-pv-hint">더블클릭하면 큐시트에 들어갑니다 · 오른쪽 클릭으로 상세 메뉴</div>
+      <div class="pv-title">${esc(art.title || '')}</div>
+      <div class="pv-meta">
+        <span class="badge ${esc(ART_BADGE(art.type))}">${esc(art.type || '기사')}</span>
+        <span>${esc(art.author || '')}</span><span>${esc(art.air_date || '')}</span><span>${esc(mmss(art.duration_sec || 0))}</span>
+        <span class="chip ${esc(st)}">${esc(art.status_label || STATUS_LABEL[st] || st)}</span>
+        ${art.breaking ? '<span class="chip breaking">속보</span>' : ''}${cgBadge}
+      </div>
+      <div class="pv-sec"><div class="pv-h">앵커 멘트</div><div class="pv-body pv-script${String(art.anchor || '').trim() ? '' : ' empty'}">${String(art.anchor || '').trim() ? esc(art.anchor) : '앵커 멘트가 없습니다.'}</div></div>
+      <div class="pv-sec"><div class="pv-h">리포트 본문</div><div class="pv-body pv-script${String(art.body || '').trim() ? '' : ' empty'}">${String(art.body || '').trim() ? esc(art.body) : '본문이 없습니다.'}</div></div>
+      <div class="pv-sec"><div class="pv-h">자막 · 수퍼 <span class="pv-sec-n">${subs.length}</span></div>${pvSubtitlesHtml(subs)}</div>
+      ${atts.length ? `<div class="pv-sec"><div class="pv-h">첨부 사진 <span class="pv-sec-n">${atts.length}</span></div>${pvAttachmentsHtml(atts, '')}</div>` : ''}
+      ${keys.length ? `<div class="pv-kw"><span class="muted">키워드</span>${keys.map(k => `<span class="hook-pill">#${esc(k)}</span>`).join('')}</div>` : ''}`;
+  }
+  async function selectPickPreview(articleId) {
+    S.pickPreviewId = articleId;
+    $$('#pick-list .pickitem').forEach(x => x.classList.toggle('sel', x.dataset.id === articleId));
+    let art = (S.pickList || []).find(a => a.id === articleId) || null;
+    if (API.getArticle) {
+      try { const full = await API.getArticle(articleId); S.artCache[articleId] = full; art = Object.assign({}, art || {}, full); }
+      catch (e) { /* 목록 요약만으로 표시 */ }
+    }
+    if (S.pickPreviewId !== articleId) return;
+    renderPickPreview(art);
+  }
   async function renderCueSide(c) {
+    if (S.pickPreviewId) {
+      const pp = S.artCache[S.pickPreviewId] || (S.pickList || []).find(a => a.id === S.pickPreviewId);
+      if (pp) { renderPickPreview(pp); return; }
+    }
     const it = ((c && c.items) || []).find(x => x.id === S.selItemId) || null;
     const noEl = $('#cue-preview-no');
     const box = $('#cue-preview-body');
@@ -3323,13 +3397,7 @@
         hideCueDropLine();
       });
       pool.addEventListener('click', guard(async (e) => {
-        const ins = e.target.closest ? e.target.closest('.pk-ins') : null;
-        if (ins) {
-          e.preventDefault();
-          e.stopPropagation();
-          await insertArticleBelowSelected(ins.dataset.ins);
-          return;
-        }
+        // v2.2.1 — 터치 기기 전용 [＋] 버튼(데스크톱은 더블클릭·드래그로만 편성)
         const b = e.target.closest ? e.target.closest('.pk-add') : null;
         if (!b) return;
         e.preventDefault();
@@ -4152,7 +4220,7 @@
       const isUsed = used.has(a.id);
       const checked = sel.has(a.id) && !isUsed;
       return `
-      <div class="pickitem${isUsed ? ' used' : ''}${checked ? ' selected' : ''}" data-id="${esc(a.id)}" role="button" tabindex="0" draggable="${(!isUsed && writable) ? 'true' : 'false'}" title="${isUsed ? '이미 큐시트에 편성된 기사' : '→ 또는 더블클릭: 선택한 줄 바로 아래에 넣기 · 끌어다 놓기 · 체크해서 일괄 편성'}">
+      <div class="pickitem${isUsed ? ' used' : ''}${checked ? ' selected' : ''}" data-id="${esc(a.id)}" role="button" tabindex="0" draggable="${(!isUsed && writable) ? 'true' : 'false'}" title="${isUsed ? '이미 큐시트에 편성된 기사' : '더블클릭: 선택한 줄 바로 아래에 넣기 · 끌어다 놓기 · 한 번 누르면 미리보기'}">
         <label class="pk-checkwrap" title="골라서 한꺼번에 편성"><input type="checkbox" class="pk-check" data-pick-check="${esc(a.id)}" aria-label="선택" ${isUsed ? 'disabled' : ''} ${checked ? 'checked' : ''}></label>
         <span class="badge ${esc(a.badge)}">${esc(a.badge)}</span>
         <div class="t">
@@ -4162,33 +4230,33 @@
         </div>
         <div class="pk-side">
           <span class="pk-dur">${esc(a.duration_text || mmss(a.duration_sec || 0))}</span>
-          ${isUsed ? '<span class="pk-used">편성됨</span>' : `<span class="pk-grip" title="끌어다 큐시트에 놓기">⋮⋮</span>${writable ? `<span class="pk-btns"><button type="button" class="pk-ins" data-ins="${esc(a.id)}" title="선택한 줄 바로 아래에 넣기 (더블클릭도 가능)" aria-label="선택한 줄 아래에 넣기">→</button><button type="button" class="pk-add" data-add="${esc(a.id)}" title="큐시트 맨 끝에 바로 넣기" aria-label="맨 끝에 넣기">＋</button></span>` : ''}`}
+          ${isUsed ? '<span class="pk-used">편성됨</span>' : `<span class="pk-grip" title="끌어다 큐시트에 놓기">⋮⋮</span>${(writable && TOUCH_UI) ? `<span class="pk-btns"><button type="button" class="pk-add" data-add="${esc(a.id)}" title="큐시트 맨 끝에 넣기" aria-label="맨 끝에 넣기">＋</button></span>` : ''}`}
         </div>
       </div>`;
     }).join('');
     $$('.pickitem', box).forEach(el => {
-      const open = () => {
+      const openDetail = () => {
         if (!can('cue.edit')) return toast('큐시트 편성은 데스크만 할 수 있습니다.');
         openArticlePicker(null, 'append', el.dataset.id);
       };
       let clickTimer = null;
       el.addEventListener('click', guard((e) => {
-        if (e.target.closest('.pk-add') || e.target.closest('.pk-ins')) return;
+        if (e.target.closest('.pk-add')) return;
         if (e.target.closest('.pk-checkwrap') || e.target.closest('.pk-check')) return;
-        // 더블클릭으로 바로 넣을 때는 미리보기 팝업이 뜨지 않게 잠깐 기다린다
+        // v2.2.1 — 단일 클릭은 선택·미리보기만(오른쪽 미리보기 패널). 더블클릭으로 바로 넣을 때는 잠깐 기다린다
         clearTimeout(clickTimer);
-        clickTimer = setTimeout(() => { clickTimer = null; open(); }, 230);
+        clickTimer = setTimeout(() => { clickTimer = null; selectPickPreview(el.dataset.id); }, 200);
       }));
       el.addEventListener('dblclick', guard(async (e) => {
         if (e.target.closest('.pk-checkwrap') || e.target.closest('.pk-check')) return;
-        if (e.target.closest('.pk-add') || e.target.closest('.pk-ins')) return;
+        if (e.target.closest('.pk-add')) return;
         clearTimeout(clickTimer); clickTimer = null;
         if (el.classList.contains('used')) return toast('이미 큐시트에 편성된 기사입니다.');
         await insertArticleBelowSelected(el.dataset.id);
       }));
       el.addEventListener('keydown', (e) => {
-        if (e.target.closest('.pk-add') || e.target.closest('.pk-ins') || e.target.closest('.pk-check')) return;
-        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); }
+        if (e.target.closest('.pk-add') || e.target.closest('.pk-check')) return;
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openDetail(); }
       });
       const chk = el.querySelector('.pk-check');
       if (chk) {
@@ -4747,11 +4815,338 @@
     }));
   }
 
+  /* ═══════════════ v2.2.1 — 광고/로고 기본 항목 · 큐시트 복제 · 제작진 명단 · CG 템플릿 ═══════════════ */
+  function presetMeta(preset) {
+    const map = {
+      '로고': { dur: 5, title: '로고(LOGO)', type: '로고' },
+      '광고': { dur: 15, title: '광고(CM) 15초', type: '광고' },
+      '광고30': { dur: 30, title: '광고(CM) 30초', type: '광고' },
+      '오프닝 타이틀': { dur: 5, title: '오프닝 타이틀', type: '오프닝 타이틀' },
+      '엔딩 타이틀': { dur: 5, title: '엔딩 타이틀', type: '엔딩 타이틀' },
+      '예고': { dur: 10, title: '예고 · 브릿지(SB)', type: '예고' },
+      '오늘의 영상': { dur: 30, title: '오늘의 영상', type: '오늘의 영상' },
+      '주요 단신': { dur: 30, title: '주요 단신', type: '주요 단신' },
+      '날씨': { dur: 15, title: '날씨 · 기상', type: '날씨' },
+      '시보': { dur: 5, title: '시각 · 시보', type: '시보' },
+      '브레이크': { dur: 60, title: '브레이크', type: '브레이크', flags: { break: true } },
+      '__float': { dur: 0, title: '보류(FLOAT)', type: '기타', flags: { float: true } },
+      '전타이틀': { dur: 5, title: '전타이틀', type: '전타이틀' },
+      '후타이틀': { dur: 5, title: '후타이틀', type: '후타이틀' },
+    };
+    return map[preset] || null;
+  }
+  const addBasicCueItem = guard(async (meta) => {
+    if (!isDesk()) return toast('큐시트 편성은 데스크만 할 수 있습니다.');
+    if (!S.cue || S.cue.locked || S.cue.status === 'confirmed') return toast('작성 완료된 큐시트입니다. 먼저 [작성 완료 취소]를 누르세요.');
+    // 서버 원본 항목(custom 플래그 포함)을 그대로 두고 한 번만 plainItemsOf 로 변환한다
+    const items = ((S.cue || {}).items || []).slice();
+    const selIdx = ((S.cue || {}).items || []).findIndex(x => x.id === S.selItemId);
+    const pos = selIdx >= 0 ? selIdx + 1 : items.length;
+    pushCueUndo((meta.title || '비기사') + ' 추가');
+    const item = { id: cueNewId(), article_id: '', custom: true, title: meta.title, type: meta.type || '기타',
+      duration_sec: Number(meta.dur) || 0, status: '대기', breaking: false, note: '', read: '',
+      ...(meta.flags || {}) };
+    items.splice(pos, 0, item);
+    S.cue = await API.saveCuesheet(S.cueDate, currentNews(), { items: plainItemsOf(items) });
+    const added = ((S.cue || {}).items || [])[pos];
+    if (added) S.selItemId = added.id;
+    S.pickPreviewId = null;
+    renderCue();
+    await loadPicker();
+    toast(meta.title + ' 항목을 편성했습니다. (' + (Number(meta.dur) || 0) + '초)');
+  });
+
+  /* ── 큐시트 복제하기 ── */
+  let cloneSeq = 0;
+  function openCueCloneModal() {
+    if (!isDesk()) return toast('큐시트 복제는 데스크만 할 수 있습니다.');
+    if (!S.cue) return;
+    if (S.cue.locked || S.cue.status === 'confirmed') return toast('작성 완료된 큐시트입니다. 먼저 [작성 완료 취소]를 누르세요.');
+    const modal = $('#cue-clone-modal'); if (!modal) return;
+    $('#clone-date').value = addDays(S.cueDate, -1);
+    const sel = $('#clone-news');
+    sel.innerHTML = (S.programs || []).map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
+    if (currentNews() && (S.programs || []).some(p => p.id === currentNews())) sel.value = currentNews();
+    const hasItems = ((S.cue.items || []).length > 0);
+    $('#clone-mode-row').classList.toggle('hidden', !hasItems);
+    const rAppend = modal.querySelector('input[name="clone-mode"][value="append"]');
+    const rRepl = modal.querySelector('input[name="clone-mode"][value="replace"]');
+    if (rAppend && rRepl) { rAppend.checked = hasItems; rRepl.checked = !hasItems; }
+    $('#clone-target').innerHTML = `<b>현재 큐시트</b> ${esc(S.cueDate)} · ${esc(newsName(currentNews()))} · ${(S.cue.items || []).length}건`;
+    $('#clone-info').textContent = '원본을 확인하는 중…';
+    $('#cue-clone-go').disabled = true;
+    modal.classList.remove('hidden');
+    refreshClonePreview();
+  }
+  function closeCueCloneModal() { const m = $('#cue-clone-modal'); if (m) m.classList.add('hidden'); }
+  function updateCloneGoLabel() {
+    const only = $('#clone-articles-only') && $('#clone-articles-only').checked;
+    const go = $('#cue-clone-go'); if (go) go.textContent = only ? '기사 복사해오기' : '항목 복사해오기';
+  }
+  const refreshClonePreview = guard(async () => {
+    const date = ($('#clone-date') || {}).value || '';
+    const news = ($('#clone-news') || {}).value || '';
+    const seq = ++cloneSeq;
+    const info = $('#clone-info'); const go = $('#cue-clone-go');
+    updateCloneGoLabel();
+    if (!info) return;
+    if (!date || !news) { info.textContent = '원본 날짜와 프로그램을 선택하세요.'; if (go) go.disabled = true; return; }
+    if (date === S.cueDate && news === currentNews()) {
+      info.innerHTML = '<span class="clone-warn">지금 보고 있는 큐시트와 같은 날짜·프로그램은 복제할 수 없습니다.</span>';
+      if (go) go.disabled = true; return;
+    }
+    info.textContent = '원본 큐시트를 확인하는 중…';
+    let src = null;
+    try { src = await API.getCuesheet(date, news); } catch (e) { src = null; }
+    if (seq !== cloneSeq) return;
+    if (!src) {
+      info.innerHTML = `<span class="clone-warn">${esc(date)} · ${esc(newsName(news))} 원본 큐시트가 없습니다.</span>`;
+      if (go) go.disabled = true; return;
+    }
+    const arts = (src.items || []).filter(it => it.article_id && !it.placeholder).length;
+    const cust = (src.items || []).filter(it => !it.article_id && !it.placeholder).length;
+    const only = $('#clone-articles-only').checked;
+    const n = only ? arts : (arts + cust);
+    info.innerHTML = `<b>원본</b> ${esc(date)} · ${esc(src.news_name || newsName(news))} — 총 ${(src.items || []).length}건 `
+      + `(기사 ${arts}건${only ? '' : ' · 비기사 ' + cust + '건'}) → <b class="clone-cnt">${n}건</b> 복사`
+      + (!only ? ' <i class="hint">(광고·로고 등 비기사 항목도 함께 복사합니다)</i>' : '');
+    if (go) go.disabled = n === 0;
+  });
+
+  /* ── 제작진 사전 명단 ── */
+  const CREW_KEY = 'nd.crew.presets';
+  function crewFromStorage() { try { const v = JSON.parse(localStorage.getItem(CREW_KEY) || '[]'); return Array.isArray(v) ? v : []; } catch (e) { return []; } }
+  function crewSaveLocal(list) { try { localStorage.setItem(CREW_KEY, JSON.stringify(list || [])); } catch (e) {} }
+  async function loadCrewPresets() {
+    let list = null;
+    if (API.crewPresets) { try { list = await API.crewPresets(); } catch (e) { list = null; } }
+    if (!Array.isArray(list)) list = crewFromStorage();
+    S.crewPresets = list || [];
+    crewSaveLocal(S.crewPresets);
+    renderCrewPresetSelect();
+  }
+  function renderCrewPresetSelect() {
+    const sel = $('#crew-preset-select'); if (!sel) return;
+    const cur = sel.value;
+    sel.innerHTML = '<option value="">— 선택 —</option>' + (S.crewPresets || []).map(p => {
+      const bits = [p.writer, p.anchor, p.td, p.pd].filter(Boolean).join(' / ');
+      return `<option value="${esc(p.id)}">${esc(p.label || '제작진')}${bits ? ' · ' + esc(bits) : ''}</option>`;
+    }).join('');
+    if (cur && (S.crewPresets || []).some(p => p.id === cur)) sel.value = cur;
+  }
+  function currentCrewValues() {
+    return { writer: ($('#cue-staff-writer').value || '').trim(), anchor: ($('#cue-staff-anchor').value || '').trim(),
+             td: ($('#cue-staff-td').value || '').trim(), pd: ($('#cue-staff-pd').value || '').trim() };
+  }
+  const applyCrewPreset = guard(async (preset) => {
+    if (!preset) return toast('불러올 제작진 명단을 선택하세요.');
+    if (!isDesk()) return toast('제작진 입력은 데스크만 할 수 있습니다.');
+    if (!S.cue || S.cue.locked || S.cue.status === 'confirmed') return toast('작성 완료된 큐시트입니다. 먼저 [작성 완료 취소]를 누르세요.');
+    ['writer', 'anchor', 'td', 'pd'].forEach(k => { const el = $('#cue-staff-' + k); if (el) el.value = preset[k] || ''; });
+    const staff = currentCrewValues();
+    S.cue = await API.saveCuesheet(S.cueDate, currentNews(), { staff });
+    renderCue();
+    toast('제작진 명단을 불러왔습니다 · ' + (preset.label || '제작진'));
+  });
+  function openCrewModal() {
+    const modal = $('#crew-preset-modal'); if (!modal) return;
+    S.crewDraft = JSON.parse(JSON.stringify(S.crewPresets || []));
+    renderCrewModal();
+    modal.classList.remove('hidden');
+  }
+  function closeCrewModal() { const m = $('#crew-preset-modal'); if (m) m.classList.add('hidden'); }
+  function renderCrewModal() {
+    const box = $('#crew-list'); const empty = $('#crew-empty');
+    if (!box) return;
+    const now = currentCrewValues();
+    const nowBox = $('#crew-now-fields');
+    if (nowBox) nowBox.textContent = [['작성자', now.writer], ['아나운서', now.anchor], ['기술감독(TD)', now.td], ['뉴스PD', now.pd]]
+      .map(([k, v]) => k + ' ' + (v || '—')).join(' · ');
+    if (!(S.crewDraft || []).length) { box.innerHTML = ''; if (empty) empty.classList.remove('hidden'); return; }
+    if (empty) empty.classList.add('hidden');
+    box.innerHTML = S.crewDraft.map((p, i) => `
+      <div class="crew-row" data-idx="${i}">
+        <div class="crew-row-top">
+          <label class="field inline grow"><span>명단 이름</span><input data-crew="label" value="${esc(p.label || '')}" placeholder="예: 모닝와이드 A조" maxlength="40"></label>
+          <button type="button" class="btn tiny ghost crew-del" data-crew-del="${i}" title="이 명단 삭제">✕ 삭제</button>
+        </div>
+        <div class="crew-grid">
+          <label class="field"><span>작성자</span><input data-crew="writer" value="${esc(p.writer || '')}" placeholder="예: 김데스크" maxlength="40"></label>
+          <label class="field"><span>아나운서</span><input data-crew="anchor" value="${esc(p.anchor || '')}" placeholder="예: 이앵커" maxlength="40"></label>
+          <label class="field"><span>기술감독 (TD)</span><input data-crew="td" value="${esc(p.td || '')}" placeholder="예: 박기술" maxlength="40"></label>
+          <label class="field"><span>뉴스 PD</span><input data-crew="pd" value="${esc(p.pd || '')}" placeholder="예: 최피디" maxlength="40"></label>
+        </div>
+      </div>`).join('');
+  }
+  function collectCrewDraft() {
+    const rows = $$('#crew-list .crew-row');
+    if (!rows.length) return (S.crewDraft || []).slice();
+    return rows.map((row, i) => {
+      const base = (S.crewDraft || [])[Number(row.dataset.idx)] || {};
+      const out = { id: base.id || ('crew_' + Math.random().toString(36).slice(2, 10)) };
+      row.querySelectorAll('[data-crew]').forEach(el => { out[el.dataset.crew] = String(el.value || '').trim().slice(0, 40); });
+      out.label = out.label || ('명단 ' + (i + 1));
+      return out;
+    }).filter(p => p.writer || p.anchor || p.td || p.pd);
+  }
+
+  /* ── CG 기본 템플릿 항목 ── */
+  function cgTemplateByKind(kind) {
+    const list = S.cgTplTemplates || [];
+    return list.find(t => t.kind === kind) || list[list.length - 1] || null;
+  }
+  function cgFieldLabel(kind, key) {
+    const t = cgTemplateByKind(kind);
+    const f = t && (t.fields || []).find(x => x[0] === key);
+    return f ? f[1] : ({ text: '내용', line1: '첫 줄', line2: '둘째 줄', name: '이름', who: '화자', title: '제목', sub: '부제', note: '설명', data: '수치', place: '장소', detail: '내용' }[key] || key);
+  }
+  function renderCgmTplChips() {
+    const box = $('#cgm-tpl-chips'); if (!box) return;
+    box.innerHTML = (S.cgTplTemplates || []).map(t =>
+      `<button type="button" class="cgm-tpl-chip" data-cg-tpl="${esc(t.kind)}" title="${esc(t.label)} 입력 칸 추가"><svg class="ic"><use href="#i-plus"/></svg>${esc(t.label)}</button>`).join('');
+  }
+  function newCgItem(kind) {
+    const t = cgTemplateByKind(kind) || { kind: 'custom', label: '직접 입력', type: '기타', fields: [['title', '제목', 'input'], ['detail', '내용', 'textarea']] };
+    return { id: 'cgi_' + Math.random().toString(36).slice(2, 10), kind: t.kind, label: t.label, type: t.type, fields: {} };
+  }
+  function renderCgmItems() {
+    const box = $('#cgm-tpl-list'); if (!box) return;
+    const list = S.cgItems || [];
+    if (!list.length) {
+      box.innerHTML = '<p class="hint tiny cgm-tpl-empty">아직 추가된 템플릿이 없습니다. 위에서 자막 종류를 눌러 입력 칸을 추가하세요.</p>';
+      return;
+    }
+    box.innerHTML = list.map((it, i) => {
+      const t = cgTemplateByKind(it.kind);
+      const fields = t ? t.fields : [['text', '내용', 'input']];
+      return `<div class="cgm-item" data-cg-item="${i}">
+        <div class="cgm-item-head">
+          <span class="cgm-item-no">${i + 1}</span>
+          <b class="cgm-item-label">${esc(it.label || (t && t.label) || '템플릿')}</b>
+          <span class="chip cgm-item-type">${esc(it.type || (t && t.type) || '자막')}</span>
+          <span class="spacer"></span>
+          <button type="button" class="btn tiny ghost" data-cg-item-move="up" data-idx="${i}" ${i === 0 ? 'disabled' : ''} title="위로">↑</button>
+          <button type="button" class="btn tiny ghost" data-cg-item-move="down" data-idx="${i}" ${i === list.length - 1 ? 'disabled' : ''} title="아래로">↓</button>
+          <button type="button" class="btn tiny ghost danger" data-cg-item-del="${i}" title="이 항목 삭제">✕</button>
+        </div>
+        <div class="cgm-item-fields">
+          ${fields.map(([key, label, kind]) => {
+            const v = (it.fields && it.fields[key]) || '';
+            return kind === 'textarea'
+              ? `<label class="field grow"><span>${esc(label)}</span><textarea data-cg-field="${esc(key)}" rows="2" placeholder="${esc(label)}">${esc(v)}</textarea></label>`
+              : `<label class="field grow"><span>${esc(label)}</span><input data-cg-field="${esc(key)}" value="${esc(v)}" placeholder="${esc(label)}" maxlength="500"></label>`;
+          }).join('')}
+        </div>
+      </div>`;
+    }).join('');
+    box.querySelectorAll('textarea[data-cg-field]').forEach(cgmGrow);
+  }
+  function cgmGrow(el) {
+    if (!el || el.tagName !== 'TEXTAREA') return;
+    el.style.height = 'auto';
+    el.style.height = Math.max(46, el.scrollHeight + 2) + 'px';
+  }
+  function cgItemsHtml(items) {
+    const list = Array.isArray(items) ? items : [];
+    if (!list.length) return '';
+    return `<div class="cg-items"><span class="cg-sec-h">자막 · 그래픽 요청 ${list.length}건</span><div class="cg-items-list">`
+      + list.map(it => {
+        const fields = it.fields || {};
+        const parts = Object.keys(fields).map(k => `<span class="cg-f"><i>${esc(cgFieldLabel(it.kind, k))}</i>${esc(fields[k])}</span>`).join('');
+        return `<div class="cg-item"><span class="chip cg-item-kind">${esc(it.label || '템플릿')}</span><span class="cg-item-fields">${parts}</span></div>`;
+      }).join('')
+      + '</div></div>';
+  }
+
+  function bindCueV221() {
+    const cloneModal = $('#cue-clone-modal');
+    if (cloneModal) {
+      $('#cue-clone-close').addEventListener('click', closeCueCloneModal);
+      $('#cue-clone-cancel').addEventListener('click', closeCueCloneModal);
+      cloneModal.addEventListener('click', (e) => { if (e.target === cloneModal) closeCueCloneModal(); });
+      $('#clone-date').addEventListener('change', refreshClonePreview);
+      $('#clone-news').addEventListener('change', refreshClonePreview);
+      $('#clone-articles-only').addEventListener('change', refreshClonePreview);
+      $('#cue-clone-go').addEventListener('click', guard(async () => {
+        const from_date = $('#clone-date').value, from_news = $('#clone-news').value;
+        if (!from_date || !from_news) return toast('원본 날짜와 프로그램을 선택하세요.');
+        const only = $('#clone-articles-only').checked;
+        const modeEl = cloneModal.querySelector('input[name="clone-mode"]:checked');
+        const hasItems = ((S.cue && S.cue.items || []).length > 0);
+        const mode = (hasItems && modeEl) ? modeEl.value : 'replace';
+        pushCueUndo('큐시트 복제');
+        const r = await API.cloneCue(S.cueDate, currentNews(), {
+          from_date, from_news, articles_only: only, mode,
+        });
+        if (r && r.cuesheet) {
+          S.cue = r.cuesheet;
+          const ids = (S.cue.items || []).map(x => x.id);
+          if (ids.length && r.copied) S.selItemId = ids[Math.max(0, ids.length - r.copied)];
+        }
+        closeCueCloneModal();
+        S.pickPreviewId = null;
+        renderCue(); await loadPicker();
+        toast((only ? '기사 ' : '항목 ') + (r.copied || 0) + '건을 복사했습니다'
+          + (r.skipped ? ' · 이미 편성된 ' + r.skipped + '건은 건너뜀' : '')
+          + (mode === 'replace' ? ' · 덮어쓰기' : ' · 뒤에 추가'));
+      }));
+    }
+    const crewModal = $('#crew-preset-modal');
+    if (crewModal) {
+      $('#crew-preset-close').addEventListener('click', closeCrewModal);
+      $('#crew-preset-cancel').addEventListener('click', closeCrewModal);
+      crewModal.addEventListener('click', (e) => { if (e.target === crewModal) closeCrewModal(); });
+      $('#crew-add-current').addEventListener('click', () => {
+        const now = currentCrewValues();
+        if (!now.writer && !now.anchor && !now.td && !now.pd) return toast('먼저 큐시트에 제작진 이름을 입력하세요.');
+        S.crewDraft = collectCrewDraft();
+        S.crewDraft.push({ id: 'crew_' + Math.random().toString(36).slice(2, 10), label: '명단 ' + (S.crewDraft.length + 1), ...now });
+        renderCrewModal();
+        const rows = $$('#crew-list .crew-row');
+        const last = rows[rows.length - 1];
+        if (last) { const inp = last.querySelector('[data-crew="label"]'); if (inp) { inp.focus(); inp.select(); } }
+      });
+      $('#crew-list').addEventListener('click', (e) => {
+        const del = e.target.closest('[data-crew-del]');
+        if (!del) return;
+        S.crewDraft = collectCrewDraft();
+        S.crewDraft.splice(Number(del.dataset.crewDel), 1);
+        renderCrewModal();
+      });
+      $('#crew-preset-save').addEventListener('click', guard(async () => {
+        const draft = collectCrewDraft();
+        let saved = null;
+        if (API.saveCrewPresets) {
+          try { saved = await API.saveCrewPresets(draft); } catch (e) { saved = null; }
+        }
+        if (!Array.isArray(saved)) saved = draft;
+        S.crewPresets = saved;
+        crewSaveLocal(saved);
+        renderCrewPresetSelect();
+        closeCrewModal();
+        toast('제작진 명단 ' + saved.length + '개를 저장했습니다.');
+      }));
+    }
+    const crewSel = $('#crew-preset-select');
+    if (crewSel) crewSel.addEventListener('change', () => {
+      const p = (S.crewPresets || []).find(x => x.id === crewSel.value);
+      if (p) applyCrewPreset(p);
+    });
+    const crewApply = $('#crew-preset-apply');
+    if (crewApply) crewApply.addEventListener('click', () => {
+      const p = (S.crewPresets || []).find(x => x.id === ($('#crew-preset-select') || {}).value);
+      applyCrewPreset(p);
+    });
+    const crewManage = $('#crew-preset-manage');
+    if (crewManage) crewManage.addEventListener('click', openCrewModal);
+  }
+
   function bindCue() {
+    bindCueV221();
     bindB4Editor();
     bindEvcrPicker();
     bindCueShortcuts();
-    ['#cue-undo-btn', '#cue-delta-undo'].forEach(sel => {
+    ['#cue-undo-btn'].forEach(sel => {
       const b = $(sel);
       if (b) b.addEventListener('click', () => cueUndo());
     });
@@ -4946,34 +5341,53 @@
 
     $('#cue-confirm').addEventListener('click', guard(async () => {
       if (!(S.cue.items || []).length) return toast('기사를 먼저 담으세요.');
-      const ok = await confirmBox(newsName(currentNews()) + ' 큐시트를 확정할까요?\n확정하면 잠기고, 송출 폴더에 파일이 저장됩니다.', '확정');
+      const ok = await confirmBox(newsName(currentNews()) + ' 큐시트 작성을 완료할까요?\n작성 완료하면 잠겨서 수정할 수 없습니다.\n송출 파일은 [큐시트 전송] 버튼으로 따로 보냅니다.', '작성 완료');
       if (!ok) return;
       S.cue = await API.confirmCue(S.cueDate, currentNews());
       renderCue();
-      toast('확정했습니다. 송출 파일을 만들었습니다.');
+      toast('큐시트 작성을 완료했습니다 · [큐시트 전송]으로 송출 파일을 보낼 수 있습니다.');
     }));
     $('#cue-unlock').addEventListener('click', guard(async () => {
       S.cue = await API.unlockCue(S.cueDate, currentNews());
       renderCue();
-      toast('잠금을 해제했습니다.');
+      toast('작성 완료를 취소했습니다 · 다시 수정할 수 있습니다.');
     }));
+    const saveBtn = $('#cue-save');
+    if (saveBtn) saveBtn.addEventListener('click', () => saveCueNow());
+    const sendBtn = $('#cue-send');
+    if (sendBtn) sendBtn.addEventListener('click', guard(async () => {
+      if (!isDesk()) return toast('큐시트 전송은 데스크만 할 수 있습니다.');
+      if (!(S.cue.items || []).length) return toast('보낼 항목이 없는 빈 큐시트입니다. 먼저 큐시트를 작성하세요.');
+      const ok = await confirmBox(newsName(currentNews()) + ' 큐시트를 송출 폴더로 전송할까요?\nXML·큐시트 파일을 저장하고 전송 시각을 기록합니다.', '큐시트 전송');
+      if (!ok) return;
+      try {
+        const r = await API.sendCue(S.cueDate, currentNews());
+        if (r && r.cuesheet) S.cue = r.cuesheet;
+        renderCue();
+        toast('큐시트를 전송했습니다' + (r && r.dir ? ' · ' + r.dir : '') + (r && r.files ? ' · ' + r.files.length + '개 파일' : ''));
+      } catch (err) {
+        toast((err && err.message) || '송출 폴더가 설정되지 않았습니다. 설정 > 송출용 큐시트 자동 저장에서 폴더를 지정하세요.');
+      }
+    }));
+    const cloneBtn = $('#cue-clone');
+    if (cloneBtn) cloneBtn.addEventListener('click', () => openCueCloneModal());
     $('#cue-complete').addEventListener('click', guard(async () => {
       if (!(S.cue.items || []).length) return toast('기사를 먼저 담으세요.');
-      const ok = await confirmBox(newsName(currentNews()) + ' 큐시트를 방송 완료로 확정할까요?\n구형 큐시트의 ‘방송’ 확정과 같으며 [확정 취소]로 되돌릴 수 있습니다.', '방송 완료');
+      const ok = await confirmBox(newsName(currentNews()) + ' 큐시트를 방송 종료 기록으로 남길까요?\n방송이 끝난 큐시트라는 기록으로, [기록 취소]로 되돌릴 수 있습니다.', '방송 종료 기록');
       if (!ok) return;
       S.cue = await API.completeCue(S.cueDate, currentNews());
       renderCue();
-      toast('방송 완료로 확정했습니다.');
+      toast('방송 종료 기록을 남겼습니다.');
     }));
     $('#cue-complete-cancel').addEventListener('click', guard(async () => {
       S.cue = await API.cancelCompleteCue(S.cueDate, currentNews());
       renderCue();
-      toast('방송 완료 확정을 취소했습니다.');
+      toast('방송 종료 기록을 취소했습니다.');
     }));
     const skBtn = $('#cue-skeleton');
     if (skBtn) skBtn.addEventListener('click', guard(async () => {
       if (!can('cue.edit')) return toast('큐시트 편성은 데스크만 할 수 있습니다.');
-      if (S.cue.locked || S.cue.status === 'confirmed') return toast('확정된 큐시트입니다. 먼저 잠금을 해제하세요.');
+      if (S.cue.locked || S.cue.status === 'confirmed') return toast('작성 완료된 큐시트입니다. 먼저 [작성 완료 취소]를 누르세요.');
       if ((S.cue.items || []).length) return toast('이미 항목이 있어 기본 틀로 덮어쓰지 않습니다. 빈 큐시트에서만 채워집니다.');
       pushCueUndo('기본 틀 불러오기');
       S.cue = await API.applyCueSkeleton(S.cueDate, currentNews());
@@ -4985,7 +5399,7 @@
     $('#cue-add-custom').addEventListener('click', (e) => {
       e.stopPropagation();
       if (!isDesk()) return toast('큐시트 편성은 데스크만 할 수 있습니다.');
-      if (S.cue.locked) return toast('확정된 큐시트입니다. 먼저 잠금을 해제하세요.');
+      if (S.cue.locked) return toast('작성 완료된 큐시트입니다. 먼저 [작성 완료 취소]를 누르세요.');
       $('#cue-preset-pop').classList.toggle('hidden');
     });
     document.addEventListener('click', (e) => {
@@ -4999,45 +5413,24 @@
       $('#cue-preset-pop').classList.add('hidden');
       const preset = btn.dataset.preset;
       if (preset === '__custom') {
-        $('#cs-custom-type').value = '전타이틀';
+        $('#cs-custom-type').value = '로고';
         $('#cs-custom-title').value = '';
         $('#cs-custom-dur').value = '';
         $('#custom-sheet').classList.remove('hidden');
         setTimeout(() => $('#cs-custom-title').focus(), 40);
         return;
       }
-      const meta = {
-        '전타이틀': { dur: 5, title: '전타이틀' },
-        '후타이틀': { dur: 5, title: '후타이틀' },
-        '광고': { dur: 15, title: '광고(CM)' },
-        '오늘의 영상': { dur: 30, title: '오늘의 영상' },
-        '주요 단신': { dur: 30, title: '주요 단신' },
-        '브레이크': { dur: 60, title: '브레이크', type: '브레이크', flags: { break: true } },
-        '__float': { dur: 0, title: '보류(FLOAT)', type: '기타', flags: { float: true } },
-      }[preset];
+      const meta = presetMeta(preset);
       if (!meta) return;
-      const items = ((S.cue || {}).items || []).slice();
-      pushCueUndo('비기사 항목 추가');
-      items.push({ id: 'it_' + Math.random().toString(36).slice(2, 10), article_id: '', custom: true,
-                   title: meta.title, type: meta.type || preset, duration_sec: meta.dur, status: '대기',
-                   breaking: false, note: '', read: '', ...(meta.flags || {}) });
-      S.cue = await API.saveCuesheet(S.cueDate, currentNews(), { items: plainItemsOf(items) });
-      renderCue();
-      toast(meta.title + ' 항목을 편성했습니다. (' + meta.dur + '초)');
+      await addBasicCueItem(meta);
     }));
     $('#cs-custom-close').addEventListener('click', () => $('#custom-sheet').classList.add('hidden'));
     $('#cs-custom-add').addEventListener('click', guard(async () => {
       const title = $('#cs-custom-title').value.trim();
       if (!title) return toast('제목을 입력하세요.');
       const dur = parseMMSS($('#cs-custom-dur').value);
-      const items = ((S.cue || {}).items || []).slice();
-      pushCueUndo('비기사 항목 추가');
-      items.push({ id: 'it_' + Math.random().toString(36).slice(2, 10), article_id: '', custom: true,
-                   title, type: $('#cs-custom-type').value, duration_sec: dur, status: '대기', breaking: false, note: '', read: '' });
-      S.cue = await API.saveCuesheet(S.cueDate, currentNews(), { items: plainItemsOf(items) });
+      await addBasicCueItem({ title, type: $('#cs-custom-type').value, dur });
       $('#custom-sheet').classList.add('hidden');
-      renderCue();
-      toast('비기사 항목을 편성했습니다.');
     }));
     $('#cue-print').addEventListener('click', () => {
       window.open('print.html?date=' + encodeURIComponent(S.cueDate) + '&news=' + encodeURIComponent(currentNews()), '_blank');
@@ -5799,6 +6192,7 @@
         <div class="cg-meta">${metaParts.join(' <i>·</i> ')}</div>
         ${r.article_id ? `<div class="cg-art"><button type="button" class="btn tiny ghost" data-cg-article="${esc(r.article_id)}" ${(can('articles.view') || can('article.create')) ? '' : 'disabled title="기사 보기 권한이 없습니다"'}><svg class="ic"><use href="#i-doc"/></svg>원본 기사 열기: ${esc(r.article_title || r.article_id)}</button></div>` : ''}
         ${r.body ? `<div class="cg-body">${esc(r.body)}</div>` : ''}
+        ${cgItemsHtml(r.items)}
         ${revHtml}
         ${refs}
         ${r.result_note ? `<div class="cg-result"><span class="cg-sec-h">결과 메모</span><div>${esc(r.result_note)}</div></div>` : ''}
@@ -5910,6 +6304,9 @@
     if (!modal) return;
     S.cgEditingId = req ? req.id : null;
     S.cgRefAtts = req ? (req.attachments || []).map(x => ({ ...x })) : [];
+    S.cgItems = (req && Array.isArray(req.items)) ? JSON.parse(JSON.stringify(req.items)) : [];
+    renderCgmTplChips();
+    renderCgmItems();
     S.cgModalArticle = null;
     S.cgPickArts = {};
     $('#cg-modal-title').textContent = req ? 'CG 작업 의뢰 수정' : 'CG 작업 의뢰';
@@ -6184,6 +6581,7 @@
           <div class="cgh-meta">${meta.join(' <i>·</i> ')}</div>
           ${r.article_title && r.article_title !== r.title ? `<div class="cgh-art">기사: ${esc(r.article_title)}</div>` : ''}
           ${r.body ? `<div class="cgh-body">${esc(r.body)}</div>` : ''}
+          ${cgItemsHtml(r.items)}
           ${(r.revision_note || revLog.length) ? `<div class="cgh-rev"><span class="cg-sec-h">수정 메모${revLog.length > 1 ? ' · ' + revLog.length + '건' : ''}</span> ${esc(r.revision_note || (revLog[revLog.length - 1] || {}).text || '')}</div>` : ''}
           <div class="cgh-actions">${cgStatusButtons(r, { prefix: 'data-cgh-status', idAttr: 'data-cg-id' }).join('')}
             ${canNote ? `<button type="button" class="btn tiny soft" data-cgh-note="${esc(r.id)}" title="수정 요청 메모 · 답메모">수정 메모</button>` : ''}
@@ -6368,13 +6766,64 @@
       S.cgRefAtts.splice(Number(b.dataset.cgmRefDel), 1);
       renderCgmRefs();
     });
+    /* v2.2.1 — CG 기본 템플릿 선택 · 항목 입력 · 삭제 · 순서 이동 */
+    const tplChips = $('#cgm-tpl-chips');
+    if (tplChips) tplChips.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-cg-tpl]');
+      if (!b) return;
+      S.cgItems = S.cgItems || [];
+      S.cgItems.push(newCgItem(b.dataset.cgTpl));
+      renderCgmItems();
+      const rows = $$('#cgm-tpl-list .cgm-item');
+      const last = rows[rows.length - 1];
+      if (last) {
+        last.scrollIntoView({ block: 'nearest' });
+        const f = last.querySelector('[data-cg-field]');
+        if (f) f.focus();
+      }
+    });
+    const tplList = $('#cgm-tpl-list');
+    if (tplList) {
+      tplList.addEventListener('click', (e) => {
+        const del = e.target.closest('[data-cg-item-del]');
+        if (del) {
+          S.cgItems.splice(Number(del.dataset.cgItemDel), 1);
+          renderCgmItems();
+          return;
+        }
+        const mv = e.target.closest('[data-cg-item-move]');
+        if (mv) {
+          const i = Number(mv.dataset.idx), dir = mv.dataset.cgItemMove === 'up' ? -1 : 1;
+          const j = i + dir;
+          if (j < 0 || j >= S.cgItems.length) return;
+          [S.cgItems[i], S.cgItems[j]] = [S.cgItems[j], S.cgItems[i]];
+          renderCgmItems();
+        }
+      });
+      tplList.addEventListener('input', (e) => {
+        const f = e.target.closest('[data-cg-field]');
+        if (!f) return;
+        const row = f.closest('.cgm-item');
+        const idx = Number(row && row.dataset.cgItem);
+        if (!S.cgItems[idx]) return;
+        S.cgItems[idx].fields = S.cgItems[idx].fields || {};
+        S.cgItems[idx].fields[f.dataset.cgField] = f.value;
+        if (f.tagName === 'TEXTAREA') cgmGrow(f);
+      });
+    }
     $('#cgm-save').addEventListener('click', guard(async () => {
       if (!can('cg.create')) return toast('CG 작업을 의뢰할 권한이 없습니다.');
       const title = $('#cgm-title').value.trim();
       if (!title) return toast('의뢰 제목을 입력하세요.');
+      const cleanItems = (S.cgItems || []).map(it => {
+        const fields = {};
+        Object.keys(it.fields || {}).forEach(k => { const v = String(it.fields[k] || '').trim(); if (v) fields[k] = v; });
+        return { id: it.id, kind: it.kind, label: it.label, type: it.type, fields };
+      }).filter(it => Object.keys(it.fields).length);
       const payload = {
         article_id: S.cgModalArticle ? S.cgModalArticle.id : '',
         title, type: $('#cgm-type').value, body: $('#cgm-body').value.trim(),
+        items: cleanItems,
         air_date: $('#cgm-air-date').value || '', news_id: $('#cgm-news').value || '',
         deadline: $('#cgm-deadline').value || '', requester: $('#cgm-requester').value.trim(),
         assignee: $('#cgm-assignee').value.trim(),
@@ -6644,8 +7093,8 @@
     if ($('#panel-sync')) $('#panel-sync').classList.toggle('hidden', API.mode === 'cloud');
     if ($('#panel-admin-pw')) $('#panel-admin-pw').classList.toggle('hidden', !builtinAdmin);
     if ($('#panel-my-pin')) $('#panel-my-pin').classList.toggle('hidden', builtinAdmin || !isAdmin());
-    if ($('#app-version')) $('#app-version').textContent = 'v' + ((S.status && S.status.version) || '2.2.0');
-    if ($('#app-ver')) $('#app-ver').textContent = 'v' + ((S.status && S.status.version) || '2.2.0');
+    if ($('#app-version')) $('#app-version').textContent = 'v' + ((S.status && S.status.version) || '2.2.1');
+    if ($('#app-ver')) $('#app-ver').textContent = 'v' + ((S.status && S.status.version) || '2.2.1');
     await refreshStatus();
     if (!isAdmin()) return;
     S.settings = await API.getSettings().catch(() => null);

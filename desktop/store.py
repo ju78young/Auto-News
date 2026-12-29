@@ -141,14 +141,22 @@ ITEM_ROW_KINDS = ["", "float", "break"]
 ROW_KIND_LABELS = {"": "일반", "float": "FLOAT(보류)", "break": "BREAK(브레이크)"}
 # 비기사 아이템(타이틀·CM·단신 등) 구분
 CUSTOM_ITEM_TYPES = ["전타이틀", "후타이틀", "광고", "CM", "오늘의 영상", "주요 단신",
-                     "단신", "타이틀", "브레이크", "기타"]
+                     "단신", "타이틀", "브레이크", "기타",
+                     "로고", "오프닝 타이틀", "엔딩 타이틀", "예고", "날씨", "시보"]
 # 원클릭 추가 프리셋 — 이름, 기본 길이(초), 아이콘 키
 CUSTOM_PRESETS = [
-    {"type": "전타이틀", "label": "전타이틀", "duration_sec": 5, "icon": "title-in"},
-    {"type": "후타이틀", "label": "후타이틀", "duration_sec": 5, "icon": "title-out"},
-    {"type": "광고", "label": "광고(CM)", "duration_sec": 15, "icon": "ad"},
+    {"type": "로고", "label": "로고·ID (LOGO)", "duration_sec": 5, "icon": "logo"},
+    {"type": "광고", "label": "광고(CM) 15초", "duration_sec": 15, "icon": "ad"},
+    {"type": "광고", "label": "광고(CM) 30초", "duration_sec": 30, "icon": "ad"},
+    {"type": "오프닝 타이틀", "label": "오프닝 타이틀", "duration_sec": 5, "icon": "title-in"},
+    {"type": "엔딩 타이틀", "label": "엔딩 타이틀", "duration_sec": 5, "icon": "title-out"},
+    {"type": "예고", "label": "예고·브릿지(SB)", "duration_sec": 10, "icon": "vod"},
     {"type": "오늘의 영상", "label": "오늘의 영상", "duration_sec": 30, "icon": "video-today"},
     {"type": "주요 단신", "label": "주요 단신", "duration_sec": 30, "icon": "brief"},
+    {"type": "날씨", "label": "날씨·기상", "duration_sec": 15, "icon": "weather"},
+    {"type": "시보", "label": "시각·시보", "duration_sec": 5, "icon": "clock"},
+    {"type": "전타이틀", "label": "전타이틀", "duration_sec": 5, "icon": "title-in"},
+    {"type": "후타이틀", "label": "후타이틀", "duration_sec": 5, "icon": "title-out"},
     {"type": "브레이크", "label": "브레이크(BREAK)", "duration_sec": 60, "icon": "break", "break": True},
     {"type": "기타", "label": "보류(FLOAT)", "duration_sec": 0, "icon": "float", "float": True},
 ]
@@ -177,7 +185,8 @@ AUDIO_BY_TYPE = {"리포트": "a_vcr_r", "단신": "a_s", "대담": "a_t", "인�
                  "스팟": "a_sb", "영상": "a_vcr", "기타": "a",
                  "스트레이트": "a_s", "전화": "a", "중계": "a_vcr", "자막": "a_s"}
 # 타이틀·광고처럼 영상만 나가는 비기사 항목은 VIDEO·AUDIO 모두 'VCR 完'
-VCR_ITEM_TYPES = ("전타이틀", "후타이틀", "타이틀", "광고", "CM", "오늘의 영상", "브레이크")
+VCR_ITEM_TYPES = ("전타이틀", "후타이틀", "타이틀", "광고", "CM", "오늘의 영상", "브레이크",
+                  "로고", "오프닝 타이틀", "엔딩 타이틀", "예고")
 SLATE_MAX = 6          # S 칸(서브·슬레이트 번호) 글자 수
 # 기사 편집 잠금 유지 시간(초) — 화면이 60초마다 다시 잡는다
 LOCK_TTL_SEC = 180
@@ -200,6 +209,74 @@ CG_TYPES = ["자막", "그래픽", "도표", "인포그래픽", "사진 보정",
 CG_STATUSES = ["요청", "작업중", "완료", "확인"]
 CG_LEGACY_STATUS = {"제작중": "작업중", "보류": "요청"}
 CG_ID_RE = re.compile(r"^cg_[0-9A-Za-z_\-]{4,64}$")
+# v2.2.1 — CG 의뢰 기본 자막 템플릿(하단 자막·씽크·네임·네임+씽크·타이틀·강조·도표·지도·출처·직접 입력)
+#   items: [{id, kind, label, type, fields:{필드키:값}}] — 기존 body(요청 내용)와 함께 저장(하위 호환)
+CG_ITEM_KINDS = ["subtitle1", "subtitle2", "sync", "name", "name_sync", "title",
+                 "keyword", "chart", "map", "source", "custom"]
+CG_ITEM_LABELS = {
+    "subtitle1": "하단 자막 (1줄)", "subtitle2": "하단 자막 (2줄)", "sync": "씽크 자막",
+    "name": "네임 자막", "name_sync": "네임 + 씽크 자막", "title": "타이틀 / 코너명",
+    "keyword": "강조 / 핵심 키워드", "chart": "그래픽 / 도표·수치", "map": "지도 / 위치 안내",
+    "source": "출처 / 자료화면 표기", "custom": "직접 입력",
+}
+CG_ITEM_SUBTYPE = {
+    "subtitle1": "자막", "subtitle2": "자막", "sync": "자막", "name": "자막", "name_sync": "자막",
+    "title": "그래픽", "keyword": "자막", "chart": "도표", "map": "그래픽", "source": "자막", "custom": "기타",
+}
+CG_ITEM_FIELDS = ("text", "line1", "line2", "name", "who", "title", "sub", "note", "data", "place", "detail")
+
+
+def clean_cg_items(raw) -> list[dict]:
+    """CG 의뢰 기본 템플릿 항목 — 빈 항목은 버리고, 필드 값은 안전하게 다듬는다."""
+    out: list[dict] = []
+    if not isinstance(raw, list):
+        return out
+    for it in raw:
+        if not isinstance(it, dict):
+            continue
+        kind = str(it.get("kind") or "custom").strip()
+        if kind not in CG_ITEM_KINDS:
+            kind = "custom"
+        fields_in = it.get("fields") if isinstance(it.get("fields"), dict) else {}
+        fields: dict[str, str] = {}
+        for k in CG_ITEM_FIELDS:
+            v = str(fields_in.get(k) or "").strip()[:1200]
+            if v:
+                fields[k] = v
+        if not fields:
+            continue
+        label = str(it.get("label") or "").strip()[:60] or CG_ITEM_LABELS.get(kind, "항목")
+        typ = str(it.get("type") or "").strip()
+        if typ not in CG_TYPES:
+            typ = CG_ITEM_SUBTYPE.get(kind, "기타")
+        out.append({"id": str(it.get("id") or "") .strip()[:32] or ("cgi_" + secrets.token_hex(4)),
+                    "kind": kind, "label": label, "type": typ, "fields": fields})
+        if len(out) >= 30:
+            break
+    return out
+
+
+def clean_crew_presets(raw) -> list[dict]:
+    """제작진 사전 명단 — {id, label, writer, anchor, td, pd} 목록(최대 30개)."""
+    out: list[dict] = []
+    seen: set[str] = set()
+    if not isinstance(raw, list):
+        return out
+    for it in raw:
+        if not isinstance(it, dict):
+            continue
+        rec = {"id": str(it.get("id") or "").strip()[:32] or ("crew_" + secrets.token_hex(4))}
+        if rec["id"] in seen:
+            continue
+        seen.add(rec["id"])
+        rec["label"] = str(it.get("label") or it.get("name") or "").strip()[:40] or "제작진"
+        for k in STAFF_FIELDS:
+            rec[k] = str(it.get(k) or "").strip()[:STAFF_MAX]
+        if any(rec[k] for k in STAFF_FIELDS):
+            out.append(rec)
+        if len(out) >= 30:
+            break
+    return out
 
 
 def normalize_cg_status(value) -> str:
@@ -279,6 +356,8 @@ DEFAULT_SETTINGS = {
     # v2.2 — AI 문단·의미 검색: Ollama 로컬 AI 우선 + SQLite FTS5 자동 폴백
     "ai": {"enabled": True, "ollama_url": "http://127.0.0.1:11434", "model": "bge-m3", "timeout_sec": 1.5},
     "evcr": {"server_url": "", "timeout_sec": 3, "cache_sec": 30},
+    # v2.2.1 — 큐시트 제작진 사전 명단(작성자·아나운서·TD·뉴스PD)
+    "crew_presets": [],
 }
 
 
@@ -910,7 +989,21 @@ class Store:
                    "ollama_url": str(ai_cfg.get("ollama_url") or "http://127.0.0.1:11434"),
                    "model": str(ai_cfg.get("model") or "bge-m3"),
                    "timeout_sec": float(ai_cfg.get("timeout_sec") or 1.5)},
+            "crew_presets": self.crew_presets(),
         }
+
+    # v2.2.1 — 제작진 사전 명단(설정에 저장 · 데스크가 편집)
+    def crew_presets(self) -> list[dict]:
+        return clean_crew_presets(self._settings.get("crew_presets"))
+
+    def save_crew_presets(self, presets, actor: dict) -> list[dict]:
+        self._require_perm(actor, "cue.edit", "제작진 명단은 데스크만 저장할 수 있습니다.")
+        cleaned = clean_crew_presets(presets)
+        with self.lock:
+            self._settings["crew_presets"] = cleaned
+            self._save_settings()
+            self._changed("settings.json")
+        return cleaned
 
     def update_settings(self, patch: dict, actor: dict) -> dict:
         self._require_admin(actor)
@@ -2037,6 +2130,7 @@ class Store:
         out["revision_log"] = list(doc.get("revision_log") or [])
         out["confirmed_at"] = str(doc.get("confirmed_at") or "")
         out["confirmed_by"] = str(doc.get("confirmed_by") or "")
+        out["items"] = clean_cg_items(doc.get("items"))
         return out
 
     def list_cg_requests(self, q: str = "", status: str = "", air_date: str = "", article_id: str = "",
@@ -2064,7 +2158,8 @@ class Store:
             if q:
                 hay = " ".join([d.get("title", ""), d.get("body", ""), d.get("article_title", ""),
                                 d.get("requester", ""), d.get("assignee", ""), d.get("news_name", ""),
-                                d.get("type", ""), d.get("revision_note", "")]).lower()
+                                d.get("type", ""), d.get("revision_note", ""),
+                                " ".join(v for it in (d.get("items") or []) for v in (it.get("fields") or {}).values())]).lower()
                 if not all(tok in hay for tok in q.split()):
                     continue
             items.append(d)
@@ -2094,6 +2189,7 @@ class Store:
         if type_ not in CG_TYPES:
             raise ValidationError("유형은 " + ", ".join(CG_TYPES) + " 중 하나입니다.")
         body = str(payload.get("body") or "").strip()[:5000]
+        items = clean_cg_items(payload.get("items"))
         air_date = str(payload.get("air_date") or (art or {}).get("air_date") or "").strip()
         air_date = parse_date(air_date) if air_date else ""
         news_id = str(payload.get("news_id") or "").strip()
@@ -2112,7 +2208,7 @@ class Store:
             at = now_iso()
             doc = {
                 "id": cg_id, "article_id": article_id, "article_title": str((art or {}).get("title") or ""),
-                "title": title, "type": type_, "body": body, "attachments": attachments,
+                "title": title, "type": type_, "body": body, "attachments": attachments, "items": items,
                 "air_date": air_date, "news_id": news_id, "news_name": news_name,
                 "deadline": deadline, "requester": requester_name, "requester_id": requester_id,
                 "assignee": assignee, "news_pd": news_pd,
@@ -2165,6 +2261,7 @@ class Store:
             old_att_ids = [a.get("id") for a in (doc.get("attachments") or []) if isinstance(a, dict)]
             old_field_vals = {k: doc.get(k) for k in ("title", "type", "body", "deadline", "assignee",
                                                       "air_date", "news_id", "article_id", "news_pd")}
+            old_items_sig = json.dumps(clean_cg_items(doc.get("items")), ensure_ascii=False, sort_keys=True)
             # ── 수정 요청 메모(양방향 주고받기) — revision_note + revision_log
             if "revision_note" in patch:
                 text = str(patch["revision_note"] or "").strip()[:2000]
@@ -2205,6 +2302,8 @@ class Store:
                     doc["deadline"] = _clean_embargo(v) if v else ""
                 if "attachments" in patch:
                     doc["attachments"] = self._clean_attachments(patch["attachments"], ATTACHMENT_MAX_PER_CG, "CG 의뢰")
+                if "items" in patch:
+                    doc["items"] = clean_cg_items(patch["items"])
                 if not str(doc.get("title") or "").strip():
                     doc["title"] = str(doc.get("article_title") or "").strip()
                 if not str(doc.get("title") or "").strip():
@@ -2229,8 +2328,9 @@ class Store:
             compare_keys = ["title", "type", "body", "deadline", "air_date", "news_id", "article_id"]
             if not (is_manager or is_worker):
                 compare_keys.append("assignee")
-            content_changed = old_att_ids != new_att_ids or any(
-                old_field_vals.get(k) != doc.get(k) for k in compare_keys)
+            new_items_sig = json.dumps(clean_cg_items(doc.get("items")), ensure_ascii=False, sort_keys=True)
+            content_changed = (old_att_ids != new_att_ids or old_items_sig != new_items_sig or any(
+                old_field_vals.get(k) != doc.get(k) for k in compare_keys))
             if (content_changed or owner_note_added) and old_status != "요청":
                 if old_status in ("완료", "확인") and not (is_manager or is_worker):
                     # 요청자가 다시 손보면 재요청(요청 상태)으로 올린다
@@ -3870,6 +3970,123 @@ class Store:
             doc["status"] = "draft"
             doc["locked"] = False
             return self._write_cue(doc, actor)
+
+    # v2.2.1 — 큐시트 작성 완료(confirm)와 분리된 '큐시트 전송': 송출 폴더·XML 파일을 만들고 전송 시각을 기록한다
+    def send_cuesheet(self, date: str, news_id: str | None, actor: dict, out_dir: str | None = None) -> dict:
+        self._require_perm(actor, "cue.confirm", "데스크(관리자) 권한이 필요합니다.")
+        with self.lock:
+            doc = self.get_cuesheet(date, news_id, create=True)
+            if not doc.get("items"):
+                raise ValidationError("보낼 항목이 없는 빈 큐시트입니다. 먼저 큐시트를 작성하세요.")
+            target_dir = out_dir if (out_dir and actor.get("role") == "admin") else None
+        res = self.export_cuesheet(date, news_id, out_dir=target_dir)
+        files = []
+        base_dir = res.get("dir") or ""
+        for f in (res.get("files") or []):
+            if isinstance(f, dict):
+                path = str(f.get("path") or "")
+                name = str(f.get("name") or os.path.basename(path))
+                rel = ""
+                if path and base_dir:
+                    try:
+                        rel = os.path.relpath(path, base_dir).replace(os.sep, "/")
+                    except ValueError:
+                        rel = ""
+                files.append(rel if rel and not rel.startswith("..") else name)
+            else:
+                files.append(os.path.basename(str(f)))
+        with self.lock:
+            doc = self.get_cuesheet(date, news_id, create=True)
+            doc["sent_at"] = now_iso()
+            doc["sent_by"] = actor.get("name", "")
+            doc["sent_dir"] = res.get("dir", "")
+            doc["sent_files"] = files[:30]
+            doc["sent_rev"] = int(doc.get("rev", 1))
+            doc = self._normalize_cue(doc)
+            _atomic_write(self._cue_path(doc["date"], doc["news_id"]), _dump(doc))
+            self._changed(f"cuesheets/cue_{doc['date']}_{doc['news_id']}.json")
+            self._emit_cue_event(doc, actor, {"action": "cue_send"})
+        return {"cuesheet": doc, "dir": res.get("dir", ""), "files": res.get("files") or []}
+
+    # v2.2.1 — '큐시트 복제하기': 전날 다른 프로그램(프라임뉴스 → 모닝와이드)의 기사/항목을 순서대로 가져온다
+    def clone_cuesheet(self, date: str, news_id: str | None, payload: dict, actor: dict) -> dict:
+        payload = payload if isinstance(payload, dict) else {}
+        from_date_raw = str(payload.get("from_date") or "").strip()
+        if not from_date_raw:
+            raise ValidationError("원본 큐시트의 날짜를 선택하세요.")
+        from_date = parse_date(from_date_raw)
+        from_news = self._news_id(str(payload.get("from_news") or "").strip() or None)
+        articles_only = payload.get("articles_only", True) is not False
+        mode = str(payload.get("mode") or "append").strip().lower()
+        if mode not in ("append", "replace"):
+            mode = "append"
+        with self.lock:
+            target = self.get_cuesheet(date, news_id, create=True)
+            self._cue_writable(target, actor)
+            if from_date == target["date"] and from_news == target.get("news_id"):
+                raise ValidationError("지금 보고 있는 큐시트와 같은 날짜·프로그램은 복제할 수 없습니다.")
+            try:
+                src = self.get_cuesheet(from_date, from_news, create=False)
+            except NotFound:
+                raise NotFound("선택한 날짜·프로그램의 원본 큐시트가 없습니다.")
+            candidates = []
+            for it in src.get("items") or []:
+                if it.get("placeholder"):
+                    continue
+                if articles_only and not it.get("article_id"):
+                    continue
+                if not articles_only and not it.get("article_id") and not str(it.get("title") or "").strip():
+                    continue
+                candidates.append(it)
+            if not candidates:
+                raise ValidationError("원본 큐시트에 복사할 기사가 없습니다." if articles_only
+                                      else "원본 큐시트에 복사할 항목이 없습니다.")
+            cur_aids = {x.get("article_id") for x in target.get("items") if x.get("article_id")}
+            seen_aids: set[str] = set()
+            new_items: list[dict] = []
+            skipped = 0
+            for it in candidates:
+                aid = str(it.get("article_id") or "")
+                if aid:
+                    if (mode == "append" and aid in cur_aids) or aid in seen_aids:
+                        skipped += 1
+                        continue
+                    seen_aids.add(aid)
+                    art = self.find_article_or_none(aid)
+                    if not art:
+                        skipped += 1
+                        continue
+                    ni = self._cue_snapshot_item(art)
+                    ni["id"] = "it_" + secrets.token_hex(4)
+                    # 방송 실행 상태(SKIP·ON AIR·보류 등)는 초기화
+                    ni["status"] = "대기"
+                    ni["skipped"] = False
+                    ni["breaking"] = False
+                    ni["float"] = False
+                    new_items.append(ni)
+                else:
+                    raw = {"type": it.get("type"), "title": it.get("title"),
+                           "duration_sec": it.get("duration_sec"), "note": it.get("note"),
+                           "read": it.get("read"), "audio": it.get("audio"),
+                           "icons": it.get("icons"), "prompter": it.get("prompter"),
+                           "anchor": it.get("anchor"), "body": it.get("body"), "fmt": it.get("fmt")}
+                    ni = self._cue_custom_item(raw)
+                    ni["status"] = "대기"
+                    ni["skipped"] = False
+                    ni["breaking"] = False
+                    new_items.append(ni)
+            if not new_items:
+                raise Conflict("이미 현재 큐시트에 같은 기사가 모두 편성되어 있습니다." if articles_only
+                               else "복사할 새 항목이 없습니다.", code="duplicate_item")
+            if mode == "replace":
+                target["items"] = new_items
+            else:
+                target["items"] = list(target.get("items") or []) + new_items
+            doc = self._write_cue(target, actor, {"action": "cue_clone"})
+        return {"cuesheet": doc, "copied": len(new_items), "skipped": skipped,
+                "source": {"date": from_date, "news_id": from_news,
+                           "news_name": src.get("news_name", from_news),
+                           "articles_only": articles_only, "mode": mode}}
 
     def delete_cuesheet(self, date: str, news_id: str | None, actor: dict) -> None:
         with self.lock:

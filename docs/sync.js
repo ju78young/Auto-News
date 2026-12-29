@@ -222,6 +222,11 @@
     async viewerState(date, news) { return this._json(`/api/viewer?date=${encodeURIComponent(date || '')}&news=${encodeURIComponent(news || '')}`, 'GET'); },
     async viewerCheck(body) { return this._json('/api/viewer/check', 'POST', body); },
     async cuePresets() { return this._json('/api/cue-presets', 'GET'); },
+    // v2.2.1 — 제작진 사전 명단 · 큐시트 전송 · 큐시트 복제
+    async crewPresets() { return (await this._json('/api/crew-presets', 'GET')).presets || []; },
+    async saveCrewPresets(presets) { return (await this._json('/api/crew-presets', 'PUT', { presets: presets || [] })).presets || []; },
+    async sendCue(date, news) { return this._json(`/api/cuesheets/${date}/${news}/send`, 'POST', {}); },
+    async cloneCue(date, news, data) { return this._json(`/api/cuesheets/${date}/${news}/clone`, 'POST', data || {}); },
     async confirmCue(date, news) { return (await this._json(`/api/cuesheets/${date}/${news}/confirm`, 'POST', {})).cuesheet; },
     async unlockCue(date, news) { return (await this._json(`/api/cuesheets/${date}/${news}/unlock`, 'POST', {})).cuesheet; },
     async completeCue(date, news) { return (await this._json(`/api/cuesheets/${date}/${news}/complete`, 'POST', {})).cuesheet; },
@@ -347,7 +352,8 @@
       a_v: 'A V', a_vcr: 'A/VCR', a_vcr_r: 'A/VCR R', vcr: 'VCR 完' };
     const AUDIO_BY_TYPE = { '리포트': 'a_vcr_r', '단신': 'a_s', '대담': 'a_t', '인터뷰': 'a_i',
       '스팟': 'a_sb', '영상': 'a_vcr', '기타': 'a' };
-    const VCR_ITEM_TYPES = ['전타이틀', '후타이틀', '타이틀', '광고', 'CM', '오늘의 영상'];
+    const VCR_ITEM_TYPES = ['전타이틀', '후타이틀', '타이틀', '광고', 'CM', '오늘의 영상',
+      '로고', '오프닝 타이틀', '엔딩 타이틀', '예고'];
     function defaultMarks(type, custom, read, audio) {
       const baseRead = custom ? (VCR_ITEM_TYPES.includes(type) ? 'vcr' : '') : '';
       const baseAudio = custom ? (VCR_ITEM_TYPES.includes(type) ? 'vcr' : '') : (AUDIO_BY_TYPE[type] || 'a');
@@ -535,6 +541,21 @@
     const CG_STATUSES_L = ['요청', '작업중', '완료', '확인'];
     const CG_LEGACY_STATUS_L = { '제작중': '작업중', '보류': '요청' };
     function normCgStatusL(s) { return CG_STATUSES_L.includes(s) ? s : (CG_LEGACY_STATUS_L[s] || '요청'); }
+    // v2.2.1 — CG 기본 템플릿 항목 정리(서버 clean_cg_items 와 같은 규칙)
+    function cleanCgItemsL(raw) {
+      if (!Array.isArray(raw)) return [];
+      const out = [];
+      raw.forEach(it => {
+        if (!it || typeof it !== 'object') return;
+        const f = {};
+        Object.keys(it.fields || {}).forEach(k => { const v = String((it.fields || {})[k] || '').trim().slice(0, 1200); if (v) f[k] = v; });
+        if (!Object.keys(f).length) return;
+        out.push({ id: String(it.id || ('cgi_' + Math.random().toString(36).slice(2, 10))).slice(0, 32),
+          kind: String(it.kind || 'custom').slice(0, 30), label: String(it.label || '항목').slice(0, 60),
+          type: CG_TYPES_L.includes(it.type) ? it.type : '자막', fields: f });
+      });
+      return out.slice(0, 30);
+    }
     const NOTIF_LABELS_L = { article_submitted: '기사 송고', article_approved: '기사 승인',
       cg_completed: 'CG 작업 완료', cg_requested: 'CG 작업 신규 의뢰', cg_revision_requested: 'CG 수정 의뢰',
       cg_started: 'CG 작업 시작', cg_confirmed: 'CG 확인 완료' };
@@ -754,7 +775,7 @@
         const d = db();
         const extra = opts.statusExtra ? (opts.statusExtra(d) || {}) : {};
         return {
-          app: 'NewsDesk', version: opts.version || '2.2.0', mode: api.mode, first_run: false,
+          app: 'NewsDesk', version: opts.version || '2.2.1', mode: api.mode, first_run: false,
           server: { host: '0.0.0.0', port: 0, lan: { local_url: location.href, lan_urls: [], primary_lan_url: null } },
           settings: d.settings, drive: d.settings.drive, sync: { last_sync: null },
           stats: { articles: d.articles.length, cuesheets: d.cuesheets.length, notices: d.notices.length, users: d.users.length,
@@ -1087,6 +1108,7 @@
         const cg = {
           id: nowNotif('cg_'), article_id: art ? art.id : '', article_title: art ? art.title : '',
           title, type, body: String(data.body || '').trim().slice(0, 5000),
+          items: cleanCgItemsL(data.items),
           attachments: cleanAttsLocal(d, data.attachments, ATT_MAX_COUNT),
           air_date: airDate, news_id: newsId, news_name: newsName,
           deadline: String(data.deadline || '').replace('T', ' ').slice(0, 16),
@@ -1133,6 +1155,7 @@
           if ('news_id' in patch) { cg.news_id = String(patch.news_id || ''); cg.news_name = (d.programs.find(x => x.id === cg.news_id) || {}).name || ''; }
           if ('deadline' in patch) cg.deadline = String(patch.deadline || '').replace('T', ' ').slice(0, 16);
           if ('attachments' in patch) cg.attachments = cleanAttsLocal(d, patch.attachments, ATT_MAX_COUNT);
+          if ('items' in patch) cg.items = cleanCgItemsL(patch.items);
         }
         let justCompleted = false, justStarted = false, justConfirmed = false;
         const pushStatus = (st) => {
@@ -1386,6 +1409,53 @@
         return { presets: PRESETS,
                  read: Object.keys(READ_LABELS).map(k => ({ value: k, label: READ_LABELS[k], short: READ_SHORT[k] })),
                  audio: Object.keys(AUDIO_TEXT).map(k => ({ value: k, label: AUDIO_LABELS[k], text: AUDIO_TEXT[k] })) };
+      },
+      async crewPresets() {
+        const d = db(); return (d.settings && Array.isArray(d.settings.crew_presets)) ? d.settings.crew_presets : [];
+      },
+      async saveCrewPresets(presets) {
+        mustAdmin(); const d = db();
+        d.settings = d.settings || {};
+        d.settings.crew_presets = Array.isArray(presets) ? presets : [];
+        save(d); return d.settings.crew_presets;
+      },
+      async sendCue(date, news) {
+        mustAdmin(); const d = db(); const c = await this._cue(date, news, true);
+        if (!c.items.length) throw new ApiError('보낼 항목이 없는 빈 큐시트입니다. 먼저 큐시트를 작성하세요.', 422);
+        c.sent_at = nowISO(); c.sent_by = d.session.name || ''; c.sent_dir = ''; c.sent_files = [];
+        c.updated_at = nowISO(); c.rev++; save(d);
+        return { cuesheet: normalizeCue(c), dir: '', files: [] };
+      },
+      async cloneCue(date, news, data) {
+        mustAdmin(); const d = db(); data = data || {};
+        const target = await this._cue(date, news, true);
+        if (target.locked || target.status === 'confirmed') throw new ApiError('확정·잠금된 큐시트입니다. 먼저 잠금을 해제하세요.', 409);
+        const src = d.cuesheets.find(c => c.date === data.from_date && c.news_id === data.from_news);
+        if (!src) throw new ApiError('선택한 날짜·프로그램의 원본 큐시트가 없습니다.', 404);
+        const articlesOnly = data.articles_only !== false;
+        const mode = data.mode === 'replace' ? 'replace' : 'append';
+        const curIds = new Set(target.items.map(x => x.article_id).filter(Boolean));
+        const cands = (src.items || []).filter(it => !it.placeholder && (articlesOnly ? !!it.article_id : true));
+        if (!cands.length) throw new ApiError(articlesOnly ? '원본 큐시트에 복사할 기사가 없습니다.' : '원본 큐시트에 복사할 항목이 없습니다.', 422);
+        const out = []; let skipped = 0; const seen = new Set();
+        cands.forEach(it => {
+          if (it.article_id) {
+            if ((mode === 'append' && curIds.has(it.article_id)) || seen.has(it.article_id)) { skipped++; return; }
+            seen.add(it.article_id);
+            const a = d.articles.find(x => x.id === it.article_id);
+            if (!a) { skipped++; return; }
+            out.push({ ...articleSnap(a), id: uid('it_'), article_id: a.id, type: a.type || it.type, status: '대기',
+                       breaking: false, skipped: false, float: false, note: '', evcr_clip: null });
+          } else {
+            out.push({ ...JSON.parse(JSON.stringify(it)), id: uid('it_'), article_id: '', custom: true, status: '대기',
+                       breaking: false, skipped: false, float: false, evcr_clip: null });
+          }
+        });
+        if (!out.length) throw new ApiError('이미 현재 큐시트에 같은 기사가 모두 편성되어 있습니다.', 409);
+        target.items = mode === 'replace' ? out : target.items.concat(out);
+        target.updated_at = nowISO(); target.rev++; save(d);
+        return { cuesheet: normalizeCue(target), copied: out.length, skipped,
+                 source: { date: src.date, news_id: src.news_id, news_name: src.news_name || '', articles_only: articlesOnly, mode } };
       },
       async toggleCueBreaking(date, news, itemId) {
         mustAdmin(); const d = db(); const c = await this._cue(date, news, true);
@@ -1683,7 +1753,7 @@
       async driveConnect() { throw new ApiError('데모 모드에서는 구글 연결을 쓸 수 없습니다. PC 서버에서 연결하세요.', 400); },
       async driveSync() { throw new ApiError('데모 모드에서는 동기화할 드라이브가 없습니다.', 400); },
       async driveDisconnect() { throw new ApiError('데모 모드입니다.', 400); },
-      async checkUpdate() { return { current: opts.version || '2.2.0', latest: opts.version || '2.2.0', update_available: false, demo: true }; },
+      async checkUpdate() { return { current: opts.version || '2.2.1', latest: opts.version || '2.2.1', update_available: false, demo: true }; },
       async applyUpdate() { throw new ApiError('데모 모드에서는 업데이트할 수 없습니다.', 400); },
       async startupState() { return { supported: false, enabled: false, command: '' }; },
       async setStartup() { throw new ApiError('서버로 실행할 때만 설정할 수 있습니다.', 400); },

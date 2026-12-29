@@ -202,10 +202,8 @@ class V214CuesheetDndTest(unittest.TestCase):
                   const part = document.querySelector('.picker');
                   const pickItems = [...document.querySelectorAll('.pickitem')];
                   const rows = [...document.querySelectorAll('#rundown-list .ritem')];
-                  const b = document.querySelector('#cue-add-article');
-                  const bs = b ? getComputedStyle(b) : null;
                   return {picker: q('.picker'), rundown: q('.rundown'), side: q('.cue-side'),
-                    addBtn: q('#cue-add-article'), addFont: bs && parseFloat(bs.fontSize), addBg: bs && bs.backgroundColor,
+                    addBtn: q('#cue-add-article'), actionbar: q('#cue-actionbar'),
                     rows: rows.length, rowH: rows.length ? Math.round(rows[0].getBoundingClientRect().height) : 0,
                     pick: pickItems.length ? q('.pickitem') : null,
                     used: document.querySelectorAll('.pickitem.used .pk-used').length,
@@ -222,10 +220,10 @@ class V214CuesheetDndTest(unittest.TestCase):
                 total_w = geo["side"]["x"] + geo["side"]["w"] - geo["picker"]["x"]
                 self.assertGreaterEqual(total_w / 1920, 0.96)
                 self.assertEqual(geo["sw"], geo["iw"])
-                # 큰 [＋ 기사 추가] 버튼(높이 44px↑, 글자 16px↑, 파란 primary)
-                self.assertGreaterEqual(geo["addBtn"]["h"], 44)
-                self.assertGreaterEqual(geo["addFont"], 16)
-                self.assertEqual(geo["addBg"], "rgb(29, 78, 216)")
+                # v2.2.1 — 상단 [기사 추가] 버튼 제거, 큐시트 표 바로 위 큰 액션 바(더블클릭·드래그로 편성)
+                self.assertIsNone(geo["addBtn"])
+                self.assertIsNotNone(geo["actionbar"])
+                self.assertGreaterEqual(geo["actionbar"]["h"], 60)
                 # 촘촘한 표: 행 높이가 예전(약 130px)의 절반 수준
                 self.assertLessEqual(geo["rowH"], 90, f"행 높이 {geo['rowH']}px — 촘촘해야 함")
                 # 이미 편성된 기사는 '편성됨'으로 표시
@@ -283,8 +281,12 @@ class V214CuesheetDndTest(unittest.TestCase):
                 page.wait_for_timeout(700)
                 self.assertEqual(self.row_titles(page), titles2)
 
-                # ── 4) 큰 [＋ 기사 추가] → 기사 선택 팝업 → 큰 [이 기사로 편성] 버튼 클릭 ──
-                page.click("#cue-add-article")
+                # ── 4) 기사 우클릭 → [상세 미리보기] 팝업 → 큰 [이 기사로 편성] 버튼 클릭 ──
+                pick0 = page.locator("#pick-list .pickitem:not(.used)").first.locator(".t b")
+                bb0 = pick0.bounding_box()
+                page.mouse.click(bb0["x"] + bb0["width"] / 2, bb0["y"] + bb0["height"] / 2, button="right")
+                page.wait_for_selector("#nd-ctx-menu:not(.hidden)", timeout=4000)
+                page.locator("#nd-ctx-menu button.nd-ctx-item", has_text="상세 미리보기").first.click()
                 page.wait_for_selector("#article-picker:not(.hidden)")
                 page.wait_for_selector("#ap-list .ap-item", timeout=8000)
                 page.locator("#ap-list .ap-item:not(.used)").first.click()
