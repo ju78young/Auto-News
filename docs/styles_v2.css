@@ -3556,3 +3556,15 @@ html[data-theme="dark"] .chipbtn:hover { border-color: #60a5fa; background: #1c2
 html[data-theme="dark"] .chipbtn.on, html[data-theme="dark"] .filters .chipbtn.on { background: #2563eb; border-color: #60a5fa; color: #fff; }
 .cgh-kpi { border-radius: 12px; border: 1.5px solid #cbd5e1; }
 .cgh-kpi.on { border-color: #1d4ed8; box-shadow: 0 0 0 2px #93c5fd; }
+
+/* v2.2.2 — 슬림 상태바 한 줄 유지: 뉴스 이름 칩은 머리글과 중복이라 숨기고, 방송 완료 칩은 2000px 이상에서만 */
+#view-cuesheet .cue-statusbar .cuesummary .sum:first-child { display: none; }
+@media (max-width: 1999px) {
+  #view-cuesheet .cue-statusbar .cuesummary .sum:last-child { display: none; }
+}
+
+/* v2.2.2 — 1920 폭에서도 상태바 한 줄: BACK-TIMING 글자 라벨은 2000px 이상에서만(그 아래는 값·여유 배지로 표시) */
+@media (max-width: 1999px) {
+  #view-cuesheet .cue-statusbar .btbar .bt-lbl,
+  #view-cuesheet .cue-statusbar .btbar .bt-val { display: none; }
+}

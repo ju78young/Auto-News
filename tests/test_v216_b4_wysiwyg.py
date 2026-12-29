@@ -286,7 +286,7 @@ class V216BrowserTest(unittest.TestCase):
                 self.assertIsNotNone(geo["toggleVisible"])
                 # v2.2.2 — 9칸 대형 KPI 카드 → 슬림 상태바 인라인 칩(같은 높이 · 36px 이하), 예상 낭독 보조문구 inline
                 self.assertEqual(len(geo["sums"]), 9)
-                ws = [s["w"] for s in geo["sums"]]; hs = [s["h"] for s in geo["sums"]]
+                hs = [s["h"] for s in geo["sums"] if s["h"] > 0]
                 self.assertLessEqual(max(hs) - min(hs), 2, f"요약 칩 높이가 들쭉날쭉: {hs}")
                 self.assertLessEqual(max(hs), 36, f"요약 칩이 슬림 상태바여야 한다: {hs}")
                 self.assertIn("예상 낭독", geo["sums"][4]["k"])

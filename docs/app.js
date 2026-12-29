@@ -2071,8 +2071,9 @@
     const used = bt.used_text || '00:00', target = bt.target_text || '00:00';
     const detail = bt.target_sec ? `누적 ${used} / 목표 ${target} (${kind || '적정'})` : '목표 방송 시간 미설정';
     bar.className = 'btbar ' + (state === 'over' ? 'over' : state === 'under' ? 'under' : state === 'normal' ? 'normal' : '');
+    // v2.2.2 — 슬림 상태바 한 줄용: 누적·목표 상세는 요약 칩과 겹치므로 빼고 목표 종료·현재 시각만(간격 분리)
     bar.innerHTML = `<span class="bt-lbl">BACK-TIMING</span><span class="bt-val">${esc(diff)}</span>${badgeHtml}`
-      + `<span class="bt-meta">목표 종료 <b>${esc(end)}</b> · 현재 <b class="bt-now">${nowText}</b> · ${esc(detail)}</span><span class="spacer"></span>`
+      + `<span class="bt-meta">목표 종료 <b>${esc(end)}</b> · 현재 <b class="bt-now">${nowText}</b></span><span class="spacer"></span>`
       + `<span class="bt-tag">FLOAT ${bt.float_count || 0}</span><span class="bt-tag">BREAK ${bt.break_count || 0}</span>`;
   }
   function startBtTimer() {

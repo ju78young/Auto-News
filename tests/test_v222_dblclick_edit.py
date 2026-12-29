@@ -298,6 +298,8 @@ class BrowserV222Test(unittest.TestCase):
                 # 슬림 상태바(요약 칩 높이 ≤ 36), BACK-TIMING 간격 버그 없음
                 self.assertEqual(len(geo["sumHs"]), 9)
                 self.assertLessEqual(max(geo["sumHs"]), 36, geo["sumHs"])
+                # 상태바는 1920에서 한 줄(≤ 56px)로 슬림하게
+                self.assertLessEqual(geo["status"]["h"], 56, geo["status"])
                 self.assertNotRegex(geo["btText"], r"\d{2}:\d{2}:\d{2}\s*누적")
                 self.assertIn("현재", geo["btText"])
                 # 상단 압축: 첫 행이 화면 위쪽(≤ 560px)에서 시작한다
@@ -374,6 +376,16 @@ class BrowserV222Test(unittest.TestCase):
                 page.wait_for_timeout(400)
                 self.assertTrue(page.locator("#b4-side-body .b4s-item").is_visible())
                 self.assertIn("02", page.locator("#b4-side-body .b4s-no").inner_text())
+                # 다크 모드 1920 전체 화면 — 상단부터 B4 큐시트 행까지(사용자 실제 환경)
+                page.click("#b4-side-body [data-b4s='clear']")
+                page.wait_for_timeout(300)
+                page.click('#theme-seg button[data-theme-set="dark"]')
+                page.wait_for_timeout(500)
+                page.evaluate("() => window.scrollTo(0, 0)")
+                page.wait_for_timeout(250)
+                page.screenshot(path=os.path.join(SHOTS, "an_v222_dark_b4_1920.png"))
+                page.click('#theme-seg button[data-theme-set="light"]')
+                page.wait_for_timeout(200)
                 self.assertEqual(errors, [], errors)
             finally:
                 ctx.close()
