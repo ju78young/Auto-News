@@ -2,8 +2,12 @@
 """안드로이드 APK 빌드 — docs/ 의 웹앱을 assets/www 로 넣고 gradle 로 조립한다.
 
   python3 android/build_apk.py                # debug(서명됨) APK
-  python3 android/build_apk.py --release      # release 빌드(디버그 키로 서명)
+  python3 android/build_apk.py --release      # release 빌드 — 키스토어 설정(환경변수/Gradle 속성) 필요
   NEWSDESK_GOOGLE_CLIENT_ID=... python3 android/build_apk.py
+
+릴리즈 서명(저장소에 키스토어·비밀번호를 커밋하지 않는다):
+  NEWSDESK_KEYSTORE_PATH / NEWSDESK_KEYSTORE_PASSWORD / NEWSDESK_KEY_ALIAS / NEWSDESK_KEY_PASSWORD
+  로컬 시험 빌드에서만 디버그 키 서명: python3 android/build_apk.py --release --allow-debug-signing
 
 결과: dist/NewsDesk_Android_v<버전>.apk
 """
@@ -39,9 +43,11 @@ def sync_assets():
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="뉴스 데스크 안드로이드 APK 빌드")
-    ap.add_argument("--version", default="2.2.2")
-    ap.add_argument("--version-code", default="22")
+    ap.add_argument("--version", default="2.2.3")
+    ap.add_argument("--version-code", default="23")
     ap.add_argument("--release", action="store_true")
+    ap.add_argument("--allow-debug-signing", action="store_true",
+                    help="릴리즈 빌드를 디버그 키로 서명(로컬 시험용 전용 — 정식 배포 금지)")
     ap.add_argument("--out", default=os.path.join(ROOT, "dist"))
     args = ap.parse_args(argv)
 
@@ -55,7 +61,10 @@ def main(argv=None) -> int:
     env["PATH"] = f"{JAVA_HOME}/bin:" + env.get("PATH", "")
     task = ":app:assembleRelease" if args.release else ":app:assembleDebug"
     log(f"[gradle] {task}")
-    proc = subprocess.run([GRADLE, "-p", HERE, task, "--console=plain", "-q"], env=env)
+    cmd = [GRADLE, "-p", HERE, task, "--console=plain", "-q"]
+    if args.allow_debug_signing:
+        cmd.append("-PallowDebugSigning=true")
+    proc = subprocess.run(cmd, env=env)
     if proc.returncode != 0:
         raise SystemExit("gradle 빌드 실패")
     variant = "release" if args.release else "debug"

@@ -436,9 +436,16 @@
   }
 
   async function loadTemplates() {
-    if (!API.templatesList) return;
-    try { S.templates = await API.templatesList(); } catch (e) { S.templates = []; }
-    renderTemplateMenu();
+    // v2.2.3 — API.listTemplates(서버·데모 공통)를 부른다. 없거나 실패하면 멈춘 문구 대신 안내를 보여 준다
+    if (!API.listTemplates) { S.templates = []; renderTemplateMenu('템플릿 기능을 사용할 수 없습니다.'); return; }
+    try {
+      const list = await API.listTemplates();
+      S.templates = Array.isArray(list) ? list : [];
+      renderTemplateMenu();
+    } catch (e) {
+      S.templates = [];
+      renderTemplateMenu('템플릿을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.');
+    }
   }
 
   function updateNavToday() {
@@ -498,7 +505,7 @@
     const cls = mode === 'drive' ? 'mode-drive' : isCloud ? 'mode-cloud'
       : mode === 'demo' ? 'mode-demo' : 'mode-local';
     [chip, chip2].forEach(el => { if (el) { el.textContent = label; el.className = 'chip ' + cls; } });
-    const ver = (S.status && S.status.version) || '2.2.2';
+    const ver = (S.status && S.status.version) || '2.2.3';
     if ($('#app-ver')) $('#app-ver').textContent = 'v' + ver;
     if ($('#server-chip')) {
       const okServer = API.mode === 'server';
@@ -1080,9 +1087,10 @@
     } catch (e) { box.innerHTML = '<p class="hint tiny">오늘의 기획을 불러오지 못했습니다.</p>'; }
   }
 
-  function renderTemplateMenu() {
+  function renderTemplateMenu(errorText) {
     const pop = $('#tpl-pop');
     if (!pop) return;
+    if (errorText) { pop.innerHTML = `<p class="hint tiny" style="padding:4px 8px;margin:0">${esc(errorText)}</p>`; return; }
     if (!S.templates.length) { pop.innerHTML = '<p class="hint tiny" style="padding:4px 8px;margin:0">등록된 템플릿이 없습니다.</p>'; return; }
     pop.innerHTML = S.templates.map(t => `<button type="button" data-tpl="${esc(t.id)}"><b>${esc(t.name)}</b> <i>${esc(t.type || '')}</i></button>`).join('');
   }
@@ -2997,7 +3005,7 @@
                    it.id === S.selItemId ? 'sel' : '', it.float ? 'float' : '', it.break ? 'break' : '',
                    isPh ? 'placeholder' : ''].join(' ');      const flags = `${it.float ? '<span class="badge" data-badge="FLOAT">FLOAT</span>' : ''}${it.break ? '<span class="badge" data-badge="BREAK">BREAK</span>' : ''}`;
       const titleHtml = isPh
-        ? `<span class="rtitle" title="더블클릭하면 기사 선택"><span class="slot-title">${esc(it.title)}</span><span class="slot-cta">＋ 기사 선택</span></span>`
+        ? `<span class="rtitle" title="더블클릭하면 기사 선택"><span class="slot-title">${esc(it.title)}</span><span class="slot-cta">더블클릭으로 기사 선택</span></span>`
         : `<span class="rtitle" title="더블클릭하면 행 수정 · 기사 선택">${it.breaking ? '<span class="chip breaking">속보</span> ' : ''}${esc(it.title)}</span>`;
       return `
       <div class="ritem ${cls}" data-item="${esc(it.id)}" data-idx="${i}" draggable="${(locked || ro) ? 'false' : 'true'}">
@@ -7267,8 +7275,8 @@
     if ($('#panel-sync')) $('#panel-sync').classList.toggle('hidden', API.mode === 'cloud');
     if ($('#panel-admin-pw')) $('#panel-admin-pw').classList.toggle('hidden', !builtinAdmin);
     if ($('#panel-my-pin')) $('#panel-my-pin').classList.toggle('hidden', builtinAdmin || !isAdmin());
-    if ($('#app-version')) $('#app-version').textContent = 'v' + ((S.status && S.status.version) || '2.2.2');
-    if ($('#app-ver')) $('#app-ver').textContent = 'v' + ((S.status && S.status.version) || '2.2.2');
+    if ($('#app-version')) $('#app-version').textContent = 'v' + ((S.status && S.status.version) || '2.2.3');
+    if ($('#app-ver')) $('#app-ver').textContent = 'v' + ((S.status && S.status.version) || '2.2.3');
     await refreshStatus();
     if (!isAdmin()) return;
     S.settings = await API.getSettings().catch(() => null);

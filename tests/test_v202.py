@@ -292,12 +292,12 @@ class StoreV202Test(unittest.TestCase):
         self.assertIn(".micchip", prcss)
 
     def test_09_version_2_0_2_defaults(self):
-        self.assertEqual(server.VERSION, "2.2.2")
-        self.assertIn('default="2.2.2"', open(os.path.join(DESKTOP, "build_pc.py"), encoding="utf-8").read())
-        self.assertIn('default="2.2.2"', open(os.path.join(DESKTOP, "build_setup.py"), encoding="utf-8").read())
+        self.assertEqual(server.VERSION, "2.2.3")
+        self.assertIn('default="2.2.3"', open(os.path.join(DESKTOP, "build_pc.py"), encoding="utf-8").read())
+        self.assertIn('default="2.2.3"', open(os.path.join(DESKTOP, "build_setup.py"), encoding="utf-8").read())
         apk = open(os.path.join(ROOT, "android", "build_apk.py"), encoding="utf-8").read()
-        self.assertIn('ap.add_argument("--version", default="2.2.2")', apk)
-        self.assertIn('ap.add_argument("--version-code", default="22")', apk)
+        self.assertIn('ap.add_argument("--version", default="2.2.3")', apk)
+        self.assertIn('ap.add_argument("--version-code", default="23")', apk)
 
     # ── v2.0.2 최종 다듬기: 컨텍스트별 팝업 필터링 규칙(정적) ──
     def test_10_context_picker_filter_rules(self):
@@ -605,6 +605,19 @@ class UiV202FinalBrowserTest(unittest.TestCase):
             cue = cls.call(f"/api/cuesheets/{cls.ui_date}/news1/skeleton", "POST", {}, cls.adm)[1]["cuesheet"]
             slot = next(i for i in cue["items"] if i.get("placeholder"))
             arts = cls.call("/api/articles?status=approved", token=cls.adm)[1]["articles"]
+            # v2.2.3 — NEWSDESK_NO_SAMPLE_SEED=1 이라 승인 기사가 0건이다. 없으면 시험 기사 1건을 만들어 연결한다
+            if not arts:
+                st, made = cls.call("/api/articles", "POST", {
+                    "title": "v2.0.2 브라우저 시험 기사 — 기본 편집 점검용", "type": "리포트",
+                    "anchor": "앵커 멘트", "body": "본문 " * 20, "author": "김기자",
+                    "duration_sec": 70, "status": "approved"}, cls.adm)
+                art = (made or {}).get("article") or {}
+                if st == 201 and art.get("status") != "approved":
+                    art = cls.call(f"/api/articles/{art['id']}/review", "POST", {
+                        "decision": "approve"}, cls.adm)[1]["article"]
+                arts = [art] if art.get("id") else []
+            if not arts:
+                raise RuntimeError("승인 기사를 만들지 못했습니다")
             cls.call(f"/api/cuesheets/{cls.ui_date}/news1/items/{slot['id']}/article", "POST", {"article_id": arts[0]["id"]}, cls.adm)
             cls.pw = sync_playwright().start()
             try:

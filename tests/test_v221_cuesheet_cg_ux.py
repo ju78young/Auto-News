@@ -173,27 +173,27 @@ class StaticV221Test(unittest.TestCase):
         for item_type in ("로고", "광고", "오프닝 타이틀", "엔딩 타이틀", "예고", "날씨", "시보"):
             self.assertIn(f'"{item_type}"', st, item_type)
         srv = open(os.path.join(ROOT, "desktop", "server.py"), encoding="utf-8").read()
-        for needle in ('VERSION = "2.2.2"', "/api/crew-presets", "/send", "/clone",
+        for needle in ('VERSION = "2.2.3"', "/api/crew-presets", "/send", "/clone",
                        "api_cue_send", "api_cue_clone", "api_crew_presets"):
             self.assertIn(needle, srv, needle)
-        self.assertEqual(server_mod.VERSION, "2.2.2")
+        self.assertEqual(server_mod.VERSION, "2.2.3")
         idx = read_doc("index.html")
         for asset in ("styles_v2.css", "print.css", "print_v2.css", "sync.js", "app.js"):
-            self.assertIn(f"{asset}?v=2.2.2", idx, asset)
+            self.assertIn(f"{asset}?v=2.2.3", idx, asset)
         for doc in ("prompter.html", "viewer.html", "print.html"):
-            self.assertIn("?v=2.2.2", read_doc(doc), doc)
+            self.assertIn("?v=2.2.3", read_doc(doc), doc)
         app = read_doc("app.js"); sync = read_doc("sync.js")
-        self.assertIn("'2.2.2'", app)
-        self.assertIn("'2.2.2'", sync)
+        self.assertIn("'2.2.3'", app)
+        self.assertIn("'2.2.3'", sync)
         gradle = open(os.path.join(ROOT, "android", "app", "build.gradle.kts"), encoding="utf-8").read()
-        self.assertIn('?: "2.2.2"', gradle)
-        self.assertIn('?: "22"', gradle)
+        self.assertIn('?: "2.2.3"', gradle)
+        self.assertIn('?: "23"', gradle)
         apk = open(os.path.join(ROOT, "android", "build_apk.py"), encoding="utf-8").read()
-        self.assertIn('default="2.2.2"', apk)
-        self.assertIn('default="22"', apk)
+        self.assertIn('default="2.2.3"', apk)
+        self.assertIn('default="23"', apk)
         readme = open(os.path.join(ROOT, "README.md"), encoding="utf-8").read()
-        self.assertIn("v2.2.2 새 기능", readme)
-        self.assertIn("--version 2.2.2", readme)
+        self.assertIn("v2.2.3 새 기능", readme)
+        self.assertIn("--version 2.2.3", readme)
 
     def test_03_pii_zero_hits(self):
         # 실명은 소스에 리터럴로 남기지 않는다(v2.1.9 PII 검사가 이 파일 자체를 잡지 않도록 코드포인트로 만든다)

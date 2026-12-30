@@ -94,7 +94,7 @@ class LauncherTest(unittest.TestCase):
         with urllib.request.urlopen(self.base + "/api/health", timeout=5) as r:
             health = json.loads(r.read().decode("utf-8"))
         self.assertEqual(health["app"], "NewsDesk")
-        self.assertEqual(health["version"], "2.2.2")
+        self.assertEqual(health["version"], "2.2.3")
         with urllib.request.urlopen(self.base + "/api/status", timeout=5) as r:
             status = json.loads(r.read().decode("utf-8"))
         self.assertIn("local_url", status["server"]["lan"])
@@ -195,7 +195,8 @@ class LauncherTest(unittest.TestCase):
     def test_11_open_window_api(self):
         """/api/open-window 는 실행기에 연결된 창 열기를 부른다(이 PC에서만)."""
         req = urllib.request.Request(self.base + "/api/open-window", data=b"{}", method="POST",
-                                     headers={"Content-Type": "application/json"})
+                                     headers={"Content-Type": "application/json",
+                                              "X-NewsDesk-Launcher": "newsdesk-desktop"})
         try:
             with urllib.request.urlopen(req, timeout=5) as r:
                 body = json.loads(r.read().decode("utf-8"))
@@ -266,7 +267,7 @@ class LauncherTest(unittest.TestCase):
 
         class H(BaseHTTPRequestHandler):
             def do_GET(self):
-                body = json.dumps({"app": "NewsDesk", "version": "2.2.2"}).encode()
+                body = json.dumps({"app": "NewsDesk", "version": "2.2.3"}).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))
@@ -292,9 +293,9 @@ class LauncherTest(unittest.TestCase):
             try:
                 servers = launcher.scan_running_servers(port, 3)
                 self.assertIn(port, servers)
-                self.assertEqual(servers[port]["version"], "2.2.2")
+                self.assertEqual(servers[port]["version"], "2.2.3")
                 self.assertEqual(call["n"], 1, "열린 포트 1개에만 health 를 불러야 한다")
-                self.assertEqual(launcher.find_running(port, 3, version="2.2.2"), port)
+                self.assertEqual(launcher.find_running(port, 3, version="2.2.3"), port)
                 self.assertIsNone(launcher.find_running(port, 3, version="0.0.1"))
             finally:
                 launcher.health_info = orig
@@ -305,7 +306,8 @@ class LauncherTest(unittest.TestCase):
     def test_99_shutdown_stops_server(self):
         """/api/shutdown 은 서버를 정상 종료한다(창 닫기와 다르다)."""
         req = urllib.request.Request(self.base + "/api/shutdown", data=b"{}", method="POST",
-                                     headers={"Content-Type": "application/json"})
+                                     headers={"Content-Type": "application/json",
+                                              "X-NewsDesk-Launcher": "newsdesk-desktop"})
         with urllib.request.urlopen(req, timeout=5) as r:
             body = json.loads(r.read().decode("utf-8"))
         self.assertTrue(body["ok"])

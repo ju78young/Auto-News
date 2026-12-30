@@ -6,10 +6,10 @@
     자동으로 들어가고 settings.sample_seeded_once 가 true 로 저장된다
   · 그 기사를 전부 삭제한 뒤 다시 기동해도 되살아나지 않는다(1회성)
   · 이미 기사가 있는 DB 로 열면 건드리지 않는다(기존 기사 보존, 이후 삭제해도 다시 안 채움)
-  · docs/index.html: 상단 #demo-sample-seed · [data-sample="seed"] 제거, 캐시 버스팅 ?v=2.2.2
+  · docs/index.html: 상단 #demo-sample-seed · [data-sample="seed"] 제거, 캐시 버스팅 ?v=2.2.3
   · docs/sync.js: 정적·클라우드 로컬 엔진도 articles 0건 && !meta.sample_seeded_once 일 때만 1회 자동 채움
   · launcher.py: 포트에 옛 버전 서버가 떠 있으면 /api/shutdown 으로 내리고 새 버전으로 교체 기동
-  · 버전 2.2.2 (Android versionCode 19)
+  · 버전 2.2.3 (Android versionCode 23)
 
 실행:
     LD_LIBRARY_PATH=/workspace/pwlibs/lib python3 -m pytest tests/test_v213_auto_samples.py -q
@@ -55,6 +55,8 @@ def call(base, path, method="GET", body=None, token=None):
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(base + urllib.parse.quote(path, safe="/?=&:%,."), data=data, method=method)
     req.add_header("Content-Type", "application/json")
+    # v2.2.3 — 로컬 제어 API(/api/shutdown 등)는 실행기 헤더가 있어야 통과한다
+    req.add_header("X-NewsDesk-Launcher", "newsdesk-desktop")
     if token:
         req.add_header("Authorization", "Bearer " + token)
     try:
@@ -114,7 +116,7 @@ class V213AutoSeedApiTest(unittest.TestCase):
     def test_01_first_boot_auto_seeds_50_cue_cg_and_flag(self):
         self.proc, base = start_server(self.data)
         health = call(base, "/api/health")[1]
-        self.assertEqual(health["version"], "2.2.2")
+        self.assertEqual(health["version"], "2.2.3")
         adm = login_admin(base)
         arts = call(base, "/api/articles", token=adm)[1]["articles"]
         samples = [a for a in arts if a.get("is_sample")]
@@ -221,25 +223,25 @@ class V213UiStaticCheckTest(unittest.TestCase):
     def test_02_cache_busting_version_2_1_3(self):
         html = open(os.path.join(ROOT, "docs", "index.html"), encoding="utf-8").read()
         for asset in ("styles_v2.css", "demo_samples.js", "sync.js", "app.js"):
-            self.assertIn(f'{asset}?v=2.2.2', html, asset)
-        self.assertEqual(server.VERSION, "2.2.2")
+            self.assertIn(f'{asset}?v=2.2.3', html, asset)
+        self.assertEqual(server.VERSION, "2.2.3")
         appjs = open(os.path.join(ROOT, "docs", "app.js"), encoding="utf-8").read()
         self.assertNotIn("'2.1.2'", appjs)
-        self.assertIn("'2.2.2'", appjs)
+        self.assertIn("'2.2.3'", appjs)
         sync = open(os.path.join(ROOT, "docs", "sync.js"), encoding="utf-8").read()
         self.assertNotIn("'2.1.2'", sync)
-        self.assertIn("'2.2.2'", sync)
+        self.assertIn("'2.2.3'", sync)
         for rel in ("build_pc.py", "build_setup.py"):
             src = open(os.path.join(DESKTOP, rel), encoding="utf-8").read()
-            self.assertIn('default="2.2.2"', src, rel)
+            self.assertIn('default="2.2.3"', src, rel)
         apk = open(os.path.join(ROOT, "android", "build_apk.py"), encoding="utf-8").read()
-        self.assertIn('ap.add_argument("--version", default="2.2.2")', apk)
-        self.assertIn('ap.add_argument("--version-code", default="22")', apk)
+        self.assertIn('ap.add_argument("--version", default="2.2.3")', apk)
+        self.assertIn('ap.add_argument("--version-code", default="23")', apk)
         gradle = open(os.path.join(ROOT, "android", "app", "build.gradle.kts"), encoding="utf-8").read()
-        self.assertIn('?: "2.2.2"', gradle)
-        self.assertIn('?: "22"', gradle)
+        self.assertIn('?: "2.2.3"', gradle)
+        self.assertIn('?: "23"', gradle)
         readme = open(os.path.join(ROOT, "README.md"), encoding="utf-8").read()
-        self.assertIn("--version 2.2.2", readme)
+        self.assertIn("--version 2.2.3", readme)
         self.assertNotIn("--version 2.1.2", readme)
 
     def test_03_sync_js_local_engine_auto_seed_logic(self):
@@ -343,7 +345,7 @@ class V213LauncherVersionTest(unittest.TestCase):
                 except Exception:
                     pass
                 time.sleep(0.15)
-            self.assertEqual(ver, "2.2.2", "옛 서버(v2.1.1)를 내리고 같은 포트에 새 버전이 떠야 한다")
+            self.assertEqual(ver, "2.2.3", "옛 서버(v2.1.1)를 내리고 같은 포트에 새 버전이 떠야 한다")
             self.assertEqual(handler.shutdown_hits, 1, "옛 서버에 /api/shutdown 을 보냈다")
             # 새 서버는 빈 DB 로 첫 기동이므로 예시 50건이 자동으로 들어 있다
             adm = login_admin(base)

@@ -6,6 +6,14 @@
 기사·큐시트·공지는 **Supabase 클라우드 DB(메인)** 또는 **구글 드라이브**와 양방향 동기화되고,
 전산실 중계서버에는 **로컬 SQLite 캐시**(기본 12초 주기, 5~300초 설정)를 두어 오프라인에서도 그대로 동작합니다.
 
+> **v2.2.3 새 기능 — 템플릿 메뉴 복구 · 로컬 제어 API CSRF 방어 · Android 브리지/업데이트 검증 · 릴리즈 서명 분리**
+> · **템플릿 메뉴 복구** — 기사 화면 `템플릿 ▾` 가 "불러오는 중…" 에서 멈추던 버그를 고쳤습니다(`API.listTemplates` 호출, 실패하면 안내 문구). 서버·데모 모두 기본 템플릿 5개가 뜨고 하나를 누르면 새 기사가 그 템플릿으로 열립니다.
+> · **로컬 제어 API CSRF 방어** — `/api/shutdown` · `/api/startup` · `/api/open-window` 는 `Content-Type: application/json` 이 아니면 415, `Sec-Fetch-Site: cross-site` 나 다른 `Origin` 은 403으로 거부합니다. 관리자 토큰 · 로컬 실행기 헤더(`X-NewsDesk-Launcher`) · 같은 출처(same-origin) 요청 중 하나여야 실행되며, 데스크 화면의 [서버 완전 종료]와 실행기의 옛 서버 교체는 그대로 동작합니다.
+> · **Android WebView 브리지·업데이트 검증** — `NewsDeskNative` 의 권한 있는 호출(`setServerUrl`·`restoreFromDrive`·`installUpdate`·구글 로그인/백업·업데이트 확인)은 현재 페이지가 내장 화면(`file:///android_asset/`) 또는 설정된 서버와 같은 출처일 때만 실행됩니다. `installUpdate(apkUrl)` 은 `https://github.com/ju78young/Auto-News/releases/.../*.apk` 와 GitHub 객체 저장소 HTTPS 리다이렉트만 허용하며, 리다이렉트를 직접 검증하고 크기 상한(200MB)·최소 크기(100KB)를 확인합니다. `android:allowBackup="false"` 로 백업 노출도 막았습니다.
+> · **릴리즈 APK 서명 분리** — release 빌드는 디버그 키 대신 `NEWSDESK_KEYSTORE_PATH`·`NEWSDESK_KEYSTORE_PASSWORD`·`NEWSDESK_KEY_ALIAS`·`NEWSDESK_KEY_PASSWORD`(Gradle 속성/환경변수)를 사용합니다. 값이 없으면 릴리즈 빌드가 명확한 설정 오류로 멈추고, 로컬 시험용으로만 `-PallowDebugSigning=true`(또는 `build_apk.py --release --allow-debug-signing`)를 허용합니다. 키스토어·비밀번호는 저장소에 넣지 않습니다(`android/README.md` 참고).
+> · **SSE·로그·정적 경로·공개 사용자 목록 정리** — 로그아웃 시 SSE 연결을 닫고 401/미인증은 지수 백오프(최대 5회·30초)로 재연결을 멈춥니다. 서버 요청 로그의 `?token=` 은 `[REDACTED]` 로 가립니다. 정적 파일 경로는 `realpath` + `commonpath` 로 검사해 같은 접두사의 형제 폴더를 차단합니다. `/api/users/public` 은 로그인 전 이름 선택에 필요한 `id`·`name`·`role`·`active` 만 반환합니다.
+> · **자잘한 정리** — v2.0.2 브라우저 회귀 테스트가 기사 0건으로 항상 skip 되던 문제를 고쳐 전체 테스트가 실제로 실행됩니다. 문서 `<title>`·부제의 오래된 `v2.1` 표기를 `v2.2.3` 로 맞췄고, 빈 줄의 `＋ 기사 선택` 문구를 **`더블클릭으로 기사 선택`** 으로 바꿨습니다.
+
 > **v2.2.2 새 기능 — 큐시트 행 더블클릭 수정 · 상단 4줄 압축 · 버튼형 내비/큰 뉴스 탭 · 3단 레이아웃 폭 조절·숨김 · 글씨 상향**
 > · **큐시트 행은 더블클릭으로 수정** — 인쇄지 편집(B4)·기본 편집 모두 **단일 클릭은 행 선택(하이라이트)만**, **더블클릭**이면 행 수정 창(빈 칸 행은 기사 선택 창)이 열립니다. 인라인 칸 클릭·포커스만으로 속성 패널이 튀어나오지 않고, 속성 패널(아나운서·상태·형식·방송 아이콘)은 **행 우클릭 → `속성 패널 열기`** 또는 제목 칸 아이콘 배지로 엽니다. 기사 풀의 단일 클릭 미리보기 / 더블클릭 편성은 그대로입니다.
 > · **상단 4줄 압축** — ① 브랜드 헤더 ② **버튼형 메인 내비**(`기사`·`큐시트`·`CG 홈`·`CG 의뢰`·`기획`·`수신함`·`공지`·`설정`, 활성 탭 파란 채움) ③ **날짜·모드 + 큰 뉴스 탭(40px+)+ 보조 도구**를 한 줄로 ④ **슬림 상태바(항목·총 소요·목표·여유·자막·예상 낭독·실방송·FLOAT/BREAK·BACK-TIMING)** + **액션 바 한 줄**(`큐시트 작성 완료`·`큐시트 전송`·`큐시트 복제하기`·`프롬프터`·`큐시트 인쇄`·`저장`·`태블릿 뷰어` + `광고/로고 추가`·`제작진 명단`·패널 숨김 토글). 거대한 9칸 KPI 카드와 별도 BACK-TIMING 줄을 없애 큐시트가 위로 200px 이상 올라왔고, `현재 15:26:21누적 20:19`처럼 붙던 간격도 고쳤습니다. 큐시트 화면에서는 내비 우측의 중복 `프롬프터`·`태블릿 뷰어`를 숨깁니다.
@@ -282,9 +290,10 @@
 - **구글 드라이브 백업** — 폰이 사내망 밖일 때 작성 내용을 내 드라이브(앱 전용 공간)에 백업/복원.
   구글 클라이언트 ID는 PC와 같은 값(데스크톱 앱 유형)을 앱 설정에 붙여 넣으면 됩니다.
 - **자동 업데이트** — 앱 안 [업데이트 확인] → 새 APK 내려받기 → 안드로이드 설치 화면
-- 빌드: `python3 android/build_apk.py --version 1.0.0` (JDK17 + Android SDK 필요)
+- 빌드: `python3 android/build_apk.py --version 2.2.3` (JDK17 + Android SDK 필요)
   `NEWSDESK_GOOGLE_CLIENT_ID` 환경변수나 `android/oauth.properties` 로 클라이언트 ID를 넣으면
   앱에 기본값으로 들어갑니다(코드·깃에는 남지 않음).
+- **릴리즈 서명**: release 빌드는 `NEWSDESK_KEYSTORE_PATH`·`NEWSDESK_KEYSTORE_PASSWORD`·`NEWSDESK_KEY_ALIAS`·`NEWSDESK_KEY_PASSWORD`(환경변수 또는 Gradle 속성)가 필요하며, 없으면 빌드가 설정 오류로 멈춥니다. 로컬 시험용으로만 `--allow-debug-signing`(`-PallowDebugSigning=true`)을 쓸 수 있습니다. 키스토어·비밀번호는 커밋하지 않습니다 — 자세한 절차는 `android/README.md`.
 
 ---
 
@@ -527,13 +536,13 @@ Playwright 실행에는 브라우저 라이브러리가 필요합니다(Linux �
 
 ```bash
 # 포터블 ZIP (파이썬 런타임 포함)
-python3 desktop/build_pc.py --version 2.2.2
+python3 desktop/build_pc.py --version 2.2.3
 
 # 개인용(로고 미리 적용) — 공개 배포물에는 절대 포함하지 않음
-python3 desktop/build_pc.py --version 2.2.2 --brand-logo path/to/logo.png --personal
+python3 desktop/build_pc.py --version 2.2.3 --brand-logo path/to/logo.png --personal
 
 # Windows 설치파일 (NSIS 필요)
-python3 desktop/build_setup.py --version 2.2.2
+python3 desktop/build_setup.py --version 2.2.3
 ```
 
 릴리즈 자산 이름 규칙: `NewsDesk_Portable_v<버전>.zip`, `NewsDesk_Setup_v<버전>.exe`

@@ -23,6 +23,9 @@ SERVER = os.path.join(ROOT, "desktop", "server.py")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from mock_supabase import MockPostgrest   # noqa: E402
 
+# v2.2.3 — 로컬 제어 API(/api/startup·/api/open-window·/api/shutdown)는 실행기 헤더가 있어야 통과한다
+LAUNCHER_HEADERS = {"X-NewsDesk-Launcher": "newsdesk-desktop"}
+
 
 def free_port() -> int:
     with socket.socket() as s:
@@ -60,13 +63,15 @@ class ApiTest(unittest.TestCase):
         shutil.rmtree(cls.data, ignore_errors=True)
 
     # ------------------------------------------------------------ 도우미
-    def call(self, path, method="GET", body=None, token=None, raw=False):
+    def call(self, path, method="GET", body=None, token=None, raw=False, extra_headers=None):
         data = json.dumps(body).encode() if body is not None else None
         path = urllib.parse.quote(path, safe="/?=&:%,.")
         req = urllib.request.Request(self.base + path, data=data, method=method)
         req.add_header("Content-Type", "application/json")
         if token:
             req.add_header("Authorization", "Bearer " + token)
+        for k, v in (extra_headers or {}).items():
+            req.add_header(k, v)
         try:
             with urllib.request.urlopen(req, timeout=20) as r:
                 payload = r.read()
@@ -385,7 +390,7 @@ class ApiTest(unittest.TestCase):
         # 실행기·설정 화면이 읽는 값
         s, b = self.call("/api/status")
         self.assertEqual(s, 200, b)
-        self.assertEqual(b["version"], "2.2.2")
+        self.assertEqual(b["version"], "2.2.3")
         self.assertIn("lan", b["server"])
         self.assertIn("stats", b)
         self.assertTrue(b["local_client"])            # 이 PC(127.0.0.1)에서 연 화면
@@ -394,13 +399,13 @@ class ApiTest(unittest.TestCase):
         s, b = self.call("/api/startup")
         self.assertEqual(s, 200, b)
         self.assertIn("supported", b)
-        s, b = self.call("/api/startup", "POST", {"enabled": True})
+        s, b = self.call("/api/startup", "POST", {"enabled": True}, extra_headers=LAUNCHER_HEADERS)
         if b.get("supported"):
             self.assertEqual(s, 200, b)
         else:
             self.assertEqual(s, 400, b)
         # 실행기로 시작하지 않았으면 [전용 창으로 열기]는 안내만 한다(서버는 그대로)
-        s, b = self.call("/api/open-window", "POST", {})
+        s, b = self.call("/api/open-window", "POST", {}, extra_headers=LAUNCHER_HEADERS)
         self.assertEqual(s, 400, b)
         self.assertEqual(b["error"], "no_launcher")
         self.assertEqual(self.call("/api/health")[0], 200)

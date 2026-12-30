@@ -775,7 +775,7 @@
         const d = db();
         const extra = opts.statusExtra ? (opts.statusExtra(d) || {}) : {};
         return {
-          app: 'NewsDesk', version: opts.version || '2.2.2', mode: api.mode, first_run: false,
+          app: 'NewsDesk', version: opts.version || '2.2.3', mode: api.mode, first_run: false,
           server: { host: '0.0.0.0', port: 0, lan: { local_url: location.href, lan_urls: [], primary_lan_url: null } },
           settings: d.settings, drive: d.settings.drive, sync: { last_sync: null },
           stats: { articles: d.articles.length, cuesheets: d.cuesheets.length, notices: d.notices.length, users: d.users.length,
@@ -1753,7 +1753,7 @@
       async driveConnect() { throw new ApiError('데모 모드에서는 구글 연결을 쓸 수 없습니다. PC 서버에서 연결하세요.', 400); },
       async driveSync() { throw new ApiError('데모 모드에서는 동기화할 드라이브가 없습니다.', 400); },
       async driveDisconnect() { throw new ApiError('데모 모드입니다.', 400); },
-      async checkUpdate() { return { current: opts.version || '2.2.2', latest: opts.version || '2.2.2', update_available: false, demo: true }; },
+      async checkUpdate() { return { current: opts.version || '2.2.3', latest: opts.version || '2.2.3', update_available: false, demo: true }; },
       async applyUpdate() { throw new ApiError('데모 모드에서는 업데이트할 수 없습니다.', 400); },
       async startupState() { return { supported: false, enabled: false, command: '' }; },
       async setStartup() { throw new ApiError('서버로 실행할 때만 설정할 수 있습니다.', 400); },
@@ -1935,10 +1935,14 @@
     token = t || ''; me = u || null;
     if (token) localStorage.setItem(TOKEN_KEY, token); else localStorage.removeItem(TOKEN_KEY);
     if (me) localStorage.setItem(USER_KEY, JSON.stringify(me)); else localStorage.removeItem(USER_KEY);
+    // v2.2.3 — 새 세션으로 로그인하면 실시간 이벤트 스트림을 다시 연다
+    if (token && mode === 'server') attachEventSource();
   }
   function clearSession() {
     token = ''; me = null;
     localStorage.removeItem(TOKEN_KEY); localStorage.removeItem(USER_KEY);
+    // v2.2.3 — 로그아웃·401 때 SSE 연결을 닫고 재연결 예약도 취소한다
+    closeEventSource();
   }
   function mmss(s) { s = Math.max(0, Math.floor(s || 0)); return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0'); }
   function mimeFor(fmt) { return { json: 'application/json', csv: 'text/csv', xml: 'application/xml', sony: 'application/xml', txt: 'text/plain', evcr: 'application/json' }[fmt] || 'application/octet-stream'; }
@@ -2158,6 +2162,28 @@
   const LOCAL_EVENT_KEY = 'nd.events.v1';
   const eventSubs = [];
   let eventSource = null, bcChannel = null, localBound = false, cloudHooked = false;
+  // v2.2.3 — SSE 재연결은 지수 백오프 + 최대 횟수 제한(401/미인증 무한 1.5초 재연결 방지)
+  const EVENT_RETRY_MIN_MS = 1500, EVENT_RETRY_MAX_MS = 30000, EVENT_RETRY_MAX_TRIES = 5;
+  let eventRetryTimer = null, eventRetryMs = 0, eventRetryTries = 0;
+  function closeEventSource() {
+    if (eventRetryTimer) { clearTimeout(eventRetryTimer); eventRetryTimer = null; }
+    if (eventSource) { try { eventSource.close(); } catch (e) { /* 무시 */ } eventSource = null; }
+    eventRetryMs = 0; eventRetryTries = 0;
+  }
+  async function scheduleEventReconnect() {
+    if (eventRetryTimer || mode !== 'server' || !token) return;
+    // 토큰이 만료·무효(401/403)면 재연결을 멈춘다(다음 일반 API 호출의 401 이 세션을 정리한다)
+    try {
+      const res = await fetch('/api/me', { headers: { Authorization: 'Bearer ' + token } });
+      if (res.status === 401 || res.status === 403) { eventRetryTries = 0; eventRetryMs = 0; return; }
+    } catch (e) { /* 네트워크 오류면 백오프로 다시 시도 */ }
+    if (eventRetryTimer || mode !== 'server' || !token) return;
+    eventRetryTries += 1;
+    if (eventRetryTries > EVENT_RETRY_MAX_TRIES) { eventRetryMs = 0; eventRetryTries = 0; return; }
+    eventRetryMs = eventRetryMs ? Math.min(eventRetryMs * 2, EVENT_RETRY_MAX_MS) : EVENT_RETRY_MIN_MS;
+    const wait = eventRetryMs;
+    eventRetryTimer = setTimeout(() => { eventRetryTimer = null; attachEventSource(); }, wait);
+  }
   try { if (typeof BroadcastChannel !== 'undefined') bcChannel = new BroadcastChannel('nd-events'); } catch (e) { bcChannel = null; }
   function dispatchEvent(ev) {
     if (!ev || !ev.type) return;
@@ -2169,9 +2195,10 @@
     try { localStorage.setItem(LOCAL_EVENT_KEY, JSON.stringify(msg)); } catch (e) { /* 무시 */ }
   }
   function attachEventSource() {
-    if (eventSource || mode !== 'server' || !token) return;
+    if (eventSource || eventRetryTimer || mode !== 'server' || !token) return;
     try {
       eventSource = new EventSource('/api/events?token=' + encodeURIComponent(token));
+      eventSource.onopen = () => { eventRetryMs = 0; eventRetryTries = 0; };
       eventSource.onmessage = (e) => {
         try { const d = JSON.parse(e.data); if (d && d.type) dispatchEvent(d); } catch (err) { /* 무시 */ }
       };
@@ -2179,10 +2206,10 @@
         if (eventSource && eventSource.readyState === 2) {
           try { eventSource.close(); } catch (e) { /* 무시 */ }
           eventSource = null;
-          setTimeout(attachEventSource, 1500);
+          scheduleEventReconnect();
         }
       };
-    } catch (e) { eventSource = null; }
+    } catch (e) { eventSource = null; scheduleEventReconnect(); }
   }
   function bindLocalEvents() {
     if (localBound) return;

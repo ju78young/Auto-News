@@ -227,9 +227,14 @@ def find_running(port: int, span: int = 12, version: str | None = None) -> int |
 
 
 def request_shutdown(port: int, timeout: float = 2.0) -> bool:
-    """옛 버전 서버에 /api/shutdown 을 보낸다(127.0.0.1 에서만 허용)."""
+    """옛 버전 서버에 /api/shutdown 을 보낸다(127.0.0.1 에서만 허용).
+
+    v2.2.3 — 서버의 CSRF 방어(_guard_local_control)가 로컬 실행기 요청만 통과시키도록
+    실행기 헤더(X-NewsDesk-Launcher)를 함께 보낸다.
+    """
     req = urllib.request.Request(f"http://127.0.0.1:{port}/api/shutdown", data=b"{}", method="POST")
     req.add_header("Content-Type", "application/json")
+    req.add_header("X-NewsDesk-Launcher", "newsdesk-desktop")
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             resp.read()

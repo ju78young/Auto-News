@@ -43,11 +43,19 @@ import supabase as supabase_mod   # noqa: E402
 import ubc_adapter   # noqa: E402
 import updater       # noqa: E402
 
-VERSION = "2.2.2"
+VERSION = "2.2.3"
 APP_NAME = "NewsDesk"
 KST = timezone(timedelta(hours=9))
 DATE_RX = r"\d{4}-\d{2}-\d{2}"
 NEWS_RX = r"[a-z0-9_]{1,24}"
+# v2.2.3 — 로컬 전용 제어 API(/api/shutdown·/api/startup·/api/open-window) CSRF 방어용 실행기 헤더
+LAUNCHER_HEADER = "X-NewsDesk-Launcher"
+LAUNCHER_HEADER_VALUE = "newsdesk-desktop"
+LOCAL_CONTROL_MESSAGES = {
+    "/api/shutdown": "서버 종료는 이 PC(127.0.0.1)에서만 할 수 있습니다.",
+    "/api/open-window": "창 열기는 이 PC(127.0.0.1)에서만 할 수 있습니다.",
+    "/api/startup": "시작프로그램 설정은 이 PC(127.0.0.1)에서만 할 수 있습니다.",
+}
 
 # v2.2.0 (1단계 최적화) — 정적 자산·JSON 응답 gzip 압축과 ETag/304 캐시 검증
 GZIP_MIN_BYTES = 1024
@@ -638,10 +646,74 @@ class Handler(BaseHTTPRequestHandler):
     app: App  # 서버 생성 시 주입
 
     # ------------------------------------------------------------ 공통
+    _TOKEN_QS_RX = re.compile(r"([?&]token=)[^&\s\"]+")
+
     def log_message(self, fmt, *args):
         if os.environ.get("NEWSDESK_QUIET"):
             return
-        log(f"{self.address_string()} - {fmt % args}")
+        msg = fmt % args
+        # v2.2.3 — SSE 토큰(?token=…)이 서버 로그에 그대로 남지 않게 가린다
+        msg = self._TOKEN_QS_RX.sub(r"\1[REDACTED]", msg)
+        log(f"{self.address_string()} - {msg}")
+
+    # ------------------------------------------------------------ 로컬 제어 API 방어
+    @staticmethod
+    def _origin_matches_host(origin: str, host_header: str) -> bool:
+        """Origin 헤더가 요청 Host(호스트+포트)와 같은 출처인지 확인한다."""
+        try:
+            o = urllib.parse.urlsplit(origin)
+            h = urllib.parse.urlsplit("http://" + host_header)
+        except ValueError:
+            return False
+        if o.scheme not in ("http", "https") or not o.hostname or not h.hostname:
+            return False
+        if o.hostname.lower() != h.hostname.lower():
+            return False
+        o_port = o.port if o.port is not None else (443 if o.scheme == "https" else 80)
+        h_port = h.port if h.port is not None else 80
+        return o_port == h_port
+
+    def _guard_local_control(self, ctx: dict, local_message: str) -> None:
+        """로컬 전용 제어 API CSRF 방어(v2.2.3).
+
+        브라우저의 교차 사이트 요청(simple request·form·no-cors fetch)을 막는다.
+          · 이 PC(127.0.0.1) 에서 온 요청만
+          · Content-Type: application/json 만 허용(아니면 415) — 교차 사이트 simple request 는 preflight 없이 이 형식을 못 보낸다
+          · Sec-Fetch-Site: cross-site → 403, Origin 이 있으면 Host 와 같은 출처여야 한다
+          · 관리자 토큰 · 로컬 실행기 헤더 · 같은 출처(same-origin) 요청 중 하나여야 통과
+        """
+        ip = str(ctx.get("ip") or "")
+        if not is_local_ip(ip):
+            raise ApiError(403, "local_only", local_message)
+        headers = ctx.get("headers") if ctx.get("headers") is not None else self.headers
+        ctype = str(headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if ctype != "application/json":
+            raise ApiError(415, "unsupported_media_type", "Content-Type: application/json 으로 보내 주세요.")
+        site = str(headers.get("Sec-Fetch-Site") or "").strip().lower()
+        if site == "cross-site":
+            raise ApiError(403, "cross_site", "다른 사이트에서 보낸 요청은 허용하지 않습니다.")
+        origin = str(headers.get("Origin") or "").strip()
+        host_header = str(headers.get("Host") or "").strip()
+        if origin:
+            if not self._origin_matches_host(origin, host_header):
+                raise ApiError(403, "forbidden_origin", "허용되지 않는 출처의 요청입니다.")
+            if site and site not in ("same-origin", "none"):
+                raise ApiError(403, "cross_site", "다른 사이트에서 보낸 요청은 허용하지 않습니다.")
+        # 1) 관리자 토큰이 있는 요청 — 토큰이 있는데 관리자가 아니면 허용하지 않는다
+        if str(headers.get("Authorization") or "").strip() or (ctx.get("query") or {}).get("token"):
+            actor = ctx.get("actor")
+            if not actor:
+                raise ApiError(401, "unauthorized", "로그인이 필요합니다.")
+            if actor.get("role") != "admin":
+                raise ApiError(403, "forbidden", "데스크(관리자) 권한이 필요합니다.")
+            return
+        # 2) 로컬 데스크톱 실행기(launcher.py) 헤더
+        if secrets.compare_digest(str(headers.get(LAUNCHER_HEADER) or ""), LAUNCHER_HEADER_VALUE):
+            return
+        # 3) 같은 출처(same-origin) 브라우저 요청
+        if site == "same-origin":
+            return
+        raise ApiError(403, "forbidden", "허용되지 않은 요청입니다. 데스크 화면에서 다시 시도해 주세요.")
 
     def _json(self, status: int, payload) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -738,6 +810,13 @@ class Handler(BaseHTTPRequestHandler):
                 "headers": self.headers,
             }
             try:
+                # v2.2.3 — 로컬 제어 API 는 본문을 읽기 전에 Content-Type·출처를 먼저 검사한다(교차 사이트 요청은 415/403)
+                if method == "POST" and path in LOCAL_CONTROL_MESSAGES:
+                    try:
+                        self._guard_local_control(ctx, LOCAL_CONTROL_MESSAGES[path])
+                    except ApiError:
+                        self.close_connection = True   # 안 읽은 요청 본문이 남지 않게 연결을 닫는다
+                        raise
                 if method in ("POST", "PUT", "PATCH", "DELETE"):
                     # 사진 첨부 업로드(Base64)는 한 장 15MB → 본문 24MB 까지 허용
                     limit = 24 * 1024 * 1024 if path == "/api/attachments" else 16 * 1024 * 1024
@@ -839,7 +918,13 @@ class Handler(BaseHTTPRequestHandler):
             path = "/viewer.html"
         rel = path.lstrip("/")
         target = os.path.normpath(os.path.join(self.app.docs_dir, rel))
-        if not target.startswith(self.app.docs_dir):
+        # v2.2.3 — 접두사 비교 대신 실제 경로(realpath)의 공통 상위 경로로 확인(같은 접두사의 형제 폴더 차단)
+        docs_root = os.path.realpath(self.app.docs_dir)
+        try:
+            inside = os.path.commonpath([docs_root, os.path.realpath(target)]) == docs_root
+        except ValueError:
+            inside = False
+        if not inside:
             return self._json(403, {"error": "forbidden", "message": "허용되지 않는 경로입니다."})
         if not os.path.isfile(target):
             if "." not in os.path.basename(rel):
@@ -928,19 +1013,16 @@ class Handler(BaseHTTPRequestHandler):
         """이 PC에서만: 서버를 정상 종료한다(설정 → [서버 완전 종료]).
 
         창을 닫는 것(X)만으로는 여기에 오지 않으므로, 실수로 서버가 꺼지지 않는다.
+        v2.2.3 — CSRF 방어: JSON Content-Type + (관리자 토큰 · 실행기 헤더 · 같은 출처) 확인.
         """
-        ip = str(ctx.get("ip") or "")
-        if not is_local_ip(ip):
-            raise ApiError(403, "local_only", "서버 종료는 이 PC(127.0.0.1)에서만 할 수 있습니다.")
+        self._guard_local_control(ctx, "서버 종료는 이 PC(127.0.0.1)에서만 할 수 있습니다.")
         ctx["app"].request_shutdown()
         return {"ok": True, "message": "서버를 종료합니다."}
 
     @route("POST", r"/api/open-window")
     def api_open_window(self, ctx):
         """이 PC에서만: 뉴스 데스크 전용 창을 다시 연다(실행기로 시작했을 때)."""
-        ip = str(ctx.get("ip") or "")
-        if not is_local_ip(ip):
-            raise ApiError(403, "local_only", "창 열기는 이 PC(127.0.0.1)에서만 할 수 있습니다.")
+        self._guard_local_control(ctx, "창 열기는 이 PC(127.0.0.1)에서만 할 수 있습니다.")
         return ctx["app"].open_main_window()
 
     @route("GET", r"/api/startup")
@@ -949,16 +1031,17 @@ class Handler(BaseHTTPRequestHandler):
 
     @route("POST", r"/api/startup")
     def api_startup_set(self, ctx):
-        ip = str(ctx.get("ip") or "")
-        if not is_local_ip(ip):
-            raise ApiError(403, "local_only", "시작프로그램 설정은 이 PC(127.0.0.1)에서만 할 수 있습니다.")
+        self._guard_local_control(ctx, "시작프로그램 설정은 이 PC(127.0.0.1)에서만 할 수 있습니다.")
         enabled = bool((ctx.get("body") or {}).get("enabled"))
         return set_startup(enabled)
 
     @route("GET", r"/api/users/public")
     def api_users_public(self, ctx):
-        return {"users": ctx["app"].store.list_users(),
-                "admin_configured": ctx["app"].store.admin_configured}
+        # v2.2.3 — 로그인 전 이름 선택에 필요한 최소 필드만(id·name·role·active) 내보낸다
+        users = [{"id": u.get("id"), "name": u.get("name"),
+                  "role": u.get("role", "reporter"), "active": bool(u.get("active", True))}
+                 for u in ctx["app"].store.list_users()]
+        return {"users": users, "admin_configured": ctx["app"].store.admin_configured}
 
     @route("GET", r"/api/programs")
     def api_programs(self, ctx):
