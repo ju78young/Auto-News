@@ -6,7 +6,7 @@
 
 ```bash
 python3 android/build_apk.py
-# 결과: dist/NewsDesk_Android_v2.2.4.apk  (디버그 키 서명)
+# 결과: dist/NewsDesk_Android_v2.2.5.apk  (디버그 키 서명)
 ```
 
 ## 릴리즈 서명 (v2.2.3 부터 필수)

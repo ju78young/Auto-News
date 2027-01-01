@@ -6,6 +6,12 @@
 기사·큐시트·공지는 **Supabase 클라우드 DB(메인)** 또는 **구글 드라이브**와 양방향 동기화되고,
 전산실 중계서버에는 **로컬 SQLite 캐시**(기본 12초 주기, 5~300초 설정)를 두어 오프라인에서도 그대로 동작합니다.
 
+> **v2.2.5 새 기능 — 프롬프터 수동·자동·음성 원클릭 모드 · 다음 기사 즉시 넘기기 · 오프라인 한국어 맞춤법 검사(외부 전송 0)**
+> · **프롬프터 모드 바(`#pmodebar`)** — 상단에서 `수동 / 자동 / 음성` 을 원클릭으로 전환하고 현재 모드를 배지로 보여 줍니다(`수동 대기` / `자동 스크롤` / `음성 추적`, 일시정지 중에는 `음성 추적 · 일시정지`). 그 옆에 현재 꼭지와 전체 `3 / 10` · `다음 ▸ 다음 기사 제목` 을 한 줄로 표시합니다. 페이지를 다시 열면 **항상 수동 대기**로 시작하고 마지막 음성 방식(볼륨 감지/단어 추적)만 기억해 `[음성]` 을 누를 때 바로 켭니다.
+> · **이전 기사 / 다음 기사 즉시 넘기기** — 버튼을 `이전 기사`·`다음 기사` 로 넓히고(124×52px, 고정 헤더 한 줄 유지) 누르면 부드러운 애니메이션 없이 **고정 헤더·꼭지 바 바로 아래 6px** 로 정확히 이동합니다. 자동 스크롤 중 넘기면 새 기사 맨 위부터 자동 스크롤이 그대로 이어지고, 자동 중 휠·터치를 만지면 즉시 `수동 대기` 로 멈춥니다. 음성 추적 중에는 넘긴 뒤에도 모드를 유지하고 기준선을 다시 잡으며, `Space` 로 일시정지/재개합니다. 키 반복·버튼 포커스 때문에 `Space` 가 두 번 넘기거나 토글이 뒤집히지 않도록 막았습니다.
+> · **오프라인 한국어 맞춤법 검사(`POST /api/spellcheck`)** — `sjw0328/matchum`(MIT)을 `desktop/vendor/` 에 vendoring(표준 라이브러리만 · 네트워크 호출 0회 · 규칙 1,202개). 기사 작성창의 **`맞춤법 검사`** 버튼으로 제목·앵커 멘트·리포트 본문을 각각 검사해 원문 빨강 → 제안 초록, `ERROR`(바로 교정 가능)/`WARNING`(문맥에 따라 맞을 수 있음) 배지, **항목별 적용** · **전체 적용(ERROR 기준 · WARNING 은 남김)** 을 제공합니다. 한 번에 50,000자까지(초과 422), 로그인(관리자·기자) 필요, 브라우저 데모 모드에서는 안내만 표시합니다.
+> · **테스트** — `tests/test_v225_prompter_controls.py` 5건 + `tests/test_spellcheck.py` 9건 추가 — 전체 **347 passed / 0 failed**.
+
 > **v2.2.4 새 기능 — 방송 종료 후 유튜브 다시보기(전체·항목별 링크) · 채널 RSS 제목 매칭 자동 추천 · 기사 연계**
 > · **큐시트 유튜브 다시보기 링크 (전체 · 항목별)** — 큐시트 상단 `▶ 유튜브 다시보기` 바에서 방송 전체 다시보기 주소를 저장하고, 항목마다 `▶` 배지로 그 기사의 영상 링크를 답니다. 링크 모달에서 저장·수정·삭제하며 확정·방송완료된 큐시트에서도 편집 권한자는 고칠 수 있습니다. `youtube.com`·`youtu.be` 등 유튜브 영상 주소만 허용하고(`javascript:`·`data:`·다른 도메인 차단, `t=` 시작 시간 보존) 서버 `youtube_replay.py` 와 화면이 같은 규칙을 씁니다.
 > · **채널 RSS 제목 매칭 자동 추천** — 설정에 채널 ID(`UC` + 22자)를 넣으면 서버가 공식 YouTube RSS만 요청(SSRF 차단 · 6초 타임아웃 · 최근 15개)해 제목을 비교합니다. 말머리 `[단독]`·`[속보]`·`(영상)` 과 채널 꼬리말 `| UBC 뉴스` 를 지운 뒤 **정확 일치(1순위)** → 없을 때만 포함·토큰 유사도 순으로 추천하고, 추천은 후보만 보여 주며 **`[적용]`을 눌러야 저장**됩니다(자동 덮어쓰기 없음).
@@ -296,7 +302,7 @@
 - **구글 드라이브 백업** — 폰이 사내망 밖일 때 작성 내용을 내 드라이브(앱 전용 공간)에 백업/복원.
   구글 클라이언트 ID는 PC와 같은 값(데스크톱 앱 유형)을 앱 설정에 붙여 넣으면 됩니다.
 - **자동 업데이트** — 앱 안 [업데이트 확인] → 새 APK 내려받기 → 안드로이드 설치 화면
-- 빌드: `python3 android/build_apk.py --version 2.2.4` (JDK17 + Android SDK 필요)
+- 빌드: `python3 android/build_apk.py --version 2.2.5` (JDK17 + Android SDK 필요)
   `NEWSDESK_GOOGLE_CLIENT_ID` 환경변수나 `android/oauth.properties` 로 클라이언트 ID를 넣으면
   앱에 기본값으로 들어갑니다(코드·깃에는 남지 않음).
 - **릴리즈 서명**: release 빌드는 `NEWSDESK_KEYSTORE_PATH`·`NEWSDESK_KEYSTORE_PASSWORD`·`NEWSDESK_KEY_ALIAS`·`NEWSDESK_KEY_PASSWORD`(환경변수 또는 Gradle 속성)가 필요하며, 없으면 빌드가 설정 오류로 멈춥니다. 로컬 시험용으로만 `--allow-debug-signing`(`-PallowDebugSigning=true`)을 쓸 수 있습니다. 키스토어·비밀번호는 커밋하지 않습니다 — 자세한 절차는 `android/README.md`.
@@ -542,13 +548,13 @@ Playwright 실행에는 브라우저 라이브러리가 필요합니다(Linux �
 
 ```bash
 # 포터블 ZIP (파이썬 런타임 포함)
-python3 desktop/build_pc.py --version 2.2.4
+python3 desktop/build_pc.py --version 2.2.5
 
 # 개인용(로고 미리 적용) — 공개 배포물에는 절대 포함하지 않음
-python3 desktop/build_pc.py --version 2.2.4 --brand-logo path/to/logo.png --personal
+python3 desktop/build_pc.py --version 2.2.5 --brand-logo path/to/logo.png --personal
 
 # Windows 설치파일 (NSIS 필요)
-python3 desktop/build_setup.py --version 2.2.4
+python3 desktop/build_setup.py --version 2.2.5
 ```
 
 릴리즈 자산 이름 규칙: `NewsDesk_Portable_v<버전>.zip`, `NewsDesk_Setup_v<버전>.exe`
@@ -571,5 +577,20 @@ python3 desktop/build_setup.py --version 2.2.4
 - 로그인 실패가 반복되면 IP 단위로 잠시 차단합니다.
 - 사내망 서버는 인터넷에 노출하지 마세요.
 
+## 오픈소스 기반 · 출처와 라이선스
+
+이 프로그램이 활용하는 오픈소스·외부 기술과 각각의 출처·라이선스입니다. 소스 코드를 저장소 안에 복사해 둔 것은 `matchum` 하나이고, 나머지는 설치된 서비스·내장 라이브러리를 선택적으로 호출하는 방식입니다.
+
+| 기술 | 쓰임 | 출처 | 라이선스 |
+|---|---|---|---|
+| **PostgreSQL / Supabase (PostgREST)** | 선택적 클라우드 DB 동기화(`desktop/supabase.py`·`docs/cloud.js`, 외부 라이브러리 없이 `urllib`·`fetch` 만 사용) | <https://github.com/supabase/supabase> · <https://www.postgresql.org> | Supabase **Apache-2.0** · PostgreSQL **PostgreSQL License** — 서비스로만 이용 |
+| **SQLite FTS5** | 로컬 전문 검색 · AI 의미 검색의 자동 폴백(`sqlite3` 표준 라이브러리에 포함) | <https://www.sqlite.org/fts5.html> | SQLite **Public Domain** — Python 표준 라이브러리 내장 |
+| **Ollama · bge-m3** | 선택적 로컬 AI 문단·의미 검색 임베딩(`/api/embed`, 기본 모델 `bge-m3`) | <https://github.com/ollama/ollama> · <https://huggingface.co/BAAI/bge-m3> | Ollama **MIT** · bge-m3 **MIT** — 로컬에 설치한 경우에만 호출 |
+| **sjw0328/matchum** | 오프라인 한국어 맞춤법 검사 — `desktop/vendor/matchum.py` 로 vendoring(소스 포함, 커밋 `d9fb2ae`) | <https://github.com/sjw0328/matchum> | **MIT** © 2026 sjw0328 — 라이선스 원문 `desktop/vendor/LICENSE` |
+
+- `matchum` 은 소스를 수정하지 않고 그대로 복사했으며, 원 라이선스 고지(`desktop/vendor/LICENSE`)를 `app/vendor/` 에 함께 넣어 배포합니다. 출처·커밋 기록은 `desktop/vendor/README.md` 에 있습니다.
+- Supabase·PostgreSQL·SQLite·Ollama·bge-m3 는 별도 설치·가입이 필요하며 각 프로젝트의 라이선스를 따릅니다. 이 저장소는 그 소스 코드를 포함하지 않습니다.
+
 ## 라이선스
 MIT — `LICENSE` 참고.
+포함된 오픈소스 고지는 위 「오픈소스 기반 · 출처와 라이선스」와 `desktop/vendor/LICENSE` 에 있습니다.

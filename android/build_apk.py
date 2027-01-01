@@ -43,8 +43,8 @@ def sync_assets():
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="뉴스 데스크 안드로이드 APK 빌드")
-    ap.add_argument("--version", default="2.2.4")
-    ap.add_argument("--version-code", default="24")
+    ap.add_argument("--version", default="2.2.5")
+    ap.add_argument("--version-code", default="25")
     ap.add_argument("--release", action="store_true")
     ap.add_argument("--allow-debug-signing", action="store_true",
                     help="릴리즈 빌드를 디버그 키로 서명(로컬 시험용 전용 — 정식 배포 금지)")

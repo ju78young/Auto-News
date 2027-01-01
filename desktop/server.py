@@ -45,7 +45,7 @@ import updater       # noqa: E402
 import youtube_replay   # noqa: E402
 from vendor import matchum as matchum_mod   # noqa: E402  (v2.2.5 — 오프라인 맞춤법 검사, 외부 전송 0)
 
-VERSION = "2.2.4"
+VERSION = "2.2.5"
 # v2.2.5 — 맞춤법 검사 한 번에 허용하는 최대 글자 수(오남용·과부하 방어)
 SPELLCHECK_MAX_CHARS = 50_000
 APP_NAME = "NewsDesk"

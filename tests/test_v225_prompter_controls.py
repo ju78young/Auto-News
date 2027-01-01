@@ -89,10 +89,10 @@ class StaticV225Test(unittest.TestCase):
                        'id="pprev"', 'id="pplay"', 'id="pnext"', 'id="pmirror"', 'id="pkeys"',
                        'id="ks-list"', 'id="ks-reset"', 'id="jump"'):
             self.assertIn(needle, html, needle)
-        # 프롬프터 자산 캐시 갱신 (2.2.5) — 다른 자산의 2.2.4 표기는 유지
+        # 프롬프터 자산 캐시 갱신 (2.2.5) — 동반 스크립트까지 2.2.5
         self.assertIn("prompter.css?v=2.2.5", html)
         self.assertIn("prompter.js?v=2.2.5", html)
-        self.assertIn("sync.js?v=2.2.4", html)
+        self.assertIn("sync.js?v=2.2.5", html)
 
     def test_02_css_mode_bar_badge_and_big_jump_buttons(self):
         css = read_doc("prompter.css")

@@ -149,25 +149,25 @@ class StaticV222Test(unittest.TestCase):
 
     def test_02_version_and_docs(self):
         srv = open(os.path.join(ROOT, "desktop", "server.py"), encoding="utf-8").read()
-        self.assertIn('VERSION = "2.2.4"', srv)
-        self.assertEqual(server_mod.VERSION, "2.2.4")
+        self.assertIn('VERSION = "2.2.5"', srv)
+        self.assertEqual(server_mod.VERSION, "2.2.5")
         idx = read_doc("index.html")
         for asset in ("styles_v2.css", "print.css", "print_v2.css", "sync.js", "app.js"):
-            self.assertIn(f"{asset}?v=2.2.4", idx, asset)
+            self.assertIn(f"{asset}?v=2.2.5", idx, asset)
         for doc in ("prompter.html", "viewer.html", "print.html"):
-            self.assertIn("?v=2.2.4", read_doc(doc), doc)
+            self.assertIn("?v=2.2.5", read_doc(doc), doc)
         app = read_doc("app.js"); sync = read_doc("sync.js")
-        self.assertIn("'2.2.4'", app)
-        self.assertIn("'2.2.4'", sync)
+        self.assertIn("'2.2.5'", app)
+        self.assertIn("'2.2.5'", sync)
         gradle = open(os.path.join(ROOT, "android", "app", "build.gradle.kts"), encoding="utf-8").read()
-        self.assertIn('?: "2.2.4"', gradle)
-        self.assertIn('?: "24"', gradle)
+        self.assertIn('?: "2.2.5"', gradle)
+        self.assertIn('?: "25"', gradle)
         apk = open(os.path.join(ROOT, "android", "build_apk.py"), encoding="utf-8").read()
-        self.assertIn('default="2.2.4"', apk)
-        self.assertIn('default="24"', apk)
+        self.assertIn('default="2.2.5"', apk)
+        self.assertIn('default="25"', apk)
         readme = open(os.path.join(ROOT, "README.md"), encoding="utf-8").read()
-        self.assertIn("v2.2.4 새 기능", readme)
-        self.assertIn("--version 2.2.4", readme)
+        self.assertIn("v2.2.5 새 기능", readme)
+        self.assertIn("--version 2.2.5", readme)
 
     def test_03_pii_literals_zero(self):
         # 코드포인트로 조합 — 이 파일 자체에도 개인정보 리터럴을 남기지 않는다
