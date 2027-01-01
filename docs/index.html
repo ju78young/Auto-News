@@ -1045,6 +1045,7 @@
     <div class="sheet-actions" role="toolbar" aria-label="기사 작성 핵심 동작">
       <button type="button" class="btn tiny ed-act ed-act-att" id="ed-att-top" title="현장 사진 첨부 (JPG·PNG, 최대 20장)"><svg class="ic"><use href="#i-image"/></svg><span>사진</span><i class="ed-act-n" id="ed-att-top-count"></i></button>
       <button type="button" class="btn tiny soft ed-act ed-act-cg" id="ed-cg-request" title="현재 기사로 CG실 작업 의뢰"><svg class="ic"><use href="#i-cg"/></svg><span>CG 의뢰</span></button>
+      <button type="button" class="btn tiny soft ed-act ed-act-spell" id="ed-spell" title="맞춤법 검사 — 제목·앵커 멘트·리포트 본문을 이 PC 안에서 오프라인 검사 (외부 전송 0회)"><svg class="ic"><use href="#i-sparkle"/></svg><span>맞춤법 검사</span></button>
       <button type="button" class="btn tiny ghost js-ed-copy ed-act" id="ed-copy-top" title="제목·앵커·본문·자막·키워드를 텍스트로 복사"><svg class="ic"><use href="#i-copy"/></svg><span>복사</span></button>
       <button type="button" class="btn tiny soft ed-act ed-act-tts" id="ed-tts" title="TTS 미리듣기 — 앵커 멘트·리포트 본문 낭독 (Web Speech)"><span aria-hidden="true">🔊</span><span>미리듣기</span></button>
       <button type="button" class="btn tiny ghost ed-act ed-act-pv" id="ed-pv-toggle" title="미리보기 숨기기 (Alt+P)" aria-pressed="true"><svg class="ic"><use href="#i-eye"/></svg><span>미리보기</span></button>
@@ -1707,6 +1708,25 @@
       <span id="yt-suggest-foot" class="hint tiny"></span><span class="spacer"></span>
       <button type="button" class="btn tiny" id="yt-suggest-refresh">새로고침</button>
       <button type="button" class="btn tiny ghost" id="yt-suggest-close2">닫기</button>
+    </footer>
+  </div>
+</div>
+
+<div id="spell-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="spell-title">
+  <div class="modal-card spell-card">
+    <header class="picker-head-row">
+      <div class="picker-title"><span id="spell-title">맞춤법 검사</span><span id="spell-sub" class="hint tiny"></span></div>
+      <button type="button" class="btn tiny ghost" id="spell-close">✕ 닫기</button>
+    </header>
+    <div class="spell-body">
+      <div class="spell-offline" id="spell-offline"><svg class="ic"><use href="#i-lock"/></svg><span>오프라인 검사 — 이 PC 안의 규칙 엔진(약 1,200규칙 · 한국어 맞춤법)만 사용하며, 글이 외부 서버로 전송되지 않습니다(0회).</span></div>
+      <div class="spell-summary" id="spell-summary"></div>
+      <div id="spell-list" class="spell-list" aria-live="polite"></div>
+    </div>
+    <footer class="picker-foot">
+      <span id="spell-foot" class="hint tiny"></span><span class="spacer"></span>
+      <button type="button" class="btn tiny" id="spell-apply-errors" title="ERROR 등급만 모두 적용합니다. WARNING 은 문맥에 따라 맞을 수 있어 남겨 둡니다.">전체 적용 (ERROR 기준)</button>
+      <button type="button" class="btn tiny ghost" id="spell-close2">닫기</button>
     </footer>
   </div>
 </div>

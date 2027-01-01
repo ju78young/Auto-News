@@ -81,6 +81,10 @@
       return this._json('/api/articles/search/smart?' + q.toString(), 'GET');
     },
     async aiStatus() { return this._json('/api/ai/status', 'GET'); },
+    /* v2.2.5 — 오프라인 한국어 맞춤법 검사(서버에 vendored 된 matchum · 외부 서버 전송 0회) */
+    async spellcheck(text, applyWarnings) {
+      return this._json('/api/spellcheck', 'POST', { text: text == null ? '' : text, apply_warnings: !!applyWarnings });
+    },
     async getArticle(id) { return (await this._json('/api/articles/' + id, 'GET')).article; },
     async createArticle(data) { return (await this._json('/api/articles', 'POST', data)).article; },
     async updateArticle(id, data, baseRev) {
@@ -949,6 +953,10 @@
         return { ok: true, engine: 'fts5', ai_online: false, enabled: false,
           ollama: { url: '', reachable: false, model: '', model_found: false, models: [], error: '브라우저 모드에서는 로컬 Ollama를 쓸 수 없습니다.', probed: false },
           index: { fts5: false, tokenizer: 'local-demo', indexed: (d.articles || []).length, articles: (d.articles || []).length, embeddings: 0, embeddings_for_model: 0 } };
+      },
+      /* v2.2.5 — 브라우저 데모 모드에는 맞춤법 검사 엔진이 없다(프로그램·사내 서버 모드에서만 오프라인 동작). */
+      async spellcheck() {
+        throw new ApiError('맞춤법 검사는 프로그램(사내 서버) 모드에서 동작합니다. 외부로는 어떤 글도 보내지 않습니다.', 400, 'spellcheck_unavailable');
       },
       async getArticle(id) {
         const d = db(); const a = d.articles.find(x => x.id === id);

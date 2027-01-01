@@ -1438,6 +1438,179 @@
     renderEditorPreview();
   }
 
+  /* ═══════════ v2.2.5 — 오프라인 맞춤법 검사 (제목 · 앵커 멘트 · 리포트 본문) ═══════════
+     서버에 vendored 된 matchum(약 1,200규칙 · 표준 라이브러리만)으로 이 PC 안에서만 검사한다.
+     결과는 빨간 원문 → 초록 제안으로 보여 주고, [항목별 적용]·[전체 적용(ERROR 기준)]을 누른 것만
+     원고에 반영된다. 닫기만 하면 원본은 그대로다. */
+  const SPELL_FIELD_LABELS = { title: '제목', anchor: '앵커 멘트', body: '리포트 본문' };
+  const SPELL_CAT_LABELS = { spelling: '맞춤법', spacing: '띄어쓰기', style: '표준어·문체' };
+  function spellTargets() {
+    return [
+      { key: 'title', el: $('#ed-title') },
+      { key: 'anchor', el: $('#ed-anchor') },
+      { key: 'body', el: $('#ed-body') },
+    ].filter(f => f.el);
+  }
+  // matchum(파이썬) 인덱스는 유니코드 코드포인트 기준 → JS 문자열은 Array.from 으로 코드포인트 배열로 다룬다(이모지 안전)
+  function cpArray(text) { return Array.from(String(text == null ? '' : text)); }
+  function cpSlice(text, start, end) { return cpArray(text).slice(start, end).join(''); }
+  function spellRebuild(fieldKey) {
+    const sp = S.spell;
+    if (!sp || !sp.base || !(fieldKey in sp.base)) return null;
+    const cps = cpArray(sp.base[fieldKey]);
+    (sp.appliedItems || []).filter(it => it.field === fieldKey && it.applied)
+      .slice().sort((a, b) => b.start - a.start)
+      .forEach(it => cps.splice(it.start, Math.max(0, it.end - it.start), ...cpArray(it.suggestion)));
+    return cps.join('');
+  }
+  function spellApplyToField(fieldKey) {
+    const target = spellTargets().find(f => f.key === fieldKey);
+    if (!target) return;
+    const next = spellRebuild(fieldKey);
+    if (next == null || target.el.value === next) return;
+    target.el.value = next;
+    target.el.dispatchEvent(new Event('input', { bubbles: true }));   // 예상 시간·미리보기·변경 표시 갱신
+  }
+  function spellSummaryHtml() {
+    const sp = S.spell;
+    if (!sp) return '';
+    if (sp.error) return '<span class="spell-count err">검사하지 못했습니다</span>';
+    const total = sp.items.length + sp.applied;
+    const err = sp.items.filter(x => x.level === 'ERROR').length;
+    const warn = sp.items.filter(x => x.level === 'WARNING').length;
+    if (!total) return `<span class="spell-ok">✓ 맞춤법 오류가 없습니다.</span> <span class="hint tiny">${Number(sp.checked || 0).toLocaleString()}자 검사</span>`;
+    return `<span class="spell-count"><b>${total}</b>건 발견</span> <span class="spell-tag err">ERROR ${err}</span> <span class="spell-tag warn">WARNING ${warn}</span> <span class="hint tiny">${Number(sp.checked || 0).toLocaleString()}자 검사 · 남은 ${sp.items.length}건</span>`;
+  }
+  function renderSpellModal() {
+    const sp = S.spell;
+    const box = $('#spell-list');
+    if (!sp || !box) return;
+    $('#spell-summary').innerHTML = spellSummaryHtml();
+    const errLeft = sp.items.filter(x => x.level === 'ERROR').length;
+    const foot = $('#spell-foot');
+    if (foot) {
+      foot.textContent = sp.error ? '닫기만 하면 원본은 그대로입니다.'
+        : (sp.items.length ? ('남은 항목 ' + sp.items.length + '건 · ERROR ' + errLeft + '건 · 적용한 항목만 원고에 반영됩니다.')
+          : (sp.applied ? '교정 ' + sp.applied + '건을 반영했습니다. [닫기]를 누르면 그대로 원고에 남습니다.' : '고칠 항목이 없습니다. [닫기]를 누르면 원본 그대로입니다.'));
+    }
+    const btnAll = $('#spell-apply-errors');
+    if (btnAll) {
+      btnAll.disabled = !errLeft;
+      btnAll.textContent = '전체 적용 (ERROR 기준' + (errLeft ? ' · ' + errLeft + '건' : '') + ')';
+    }
+    if (sp.error) { box.innerHTML = `<div class="spell-empty err">${esc(sp.error)}</div>`; return; }
+    if (!sp.items.length) {
+      box.innerHTML = `<div class="spell-empty ok">${sp.applied ? '✓ 교정을 모두 적용했습니다.' : '✓ 맞춤법 오류가 없습니다.'}</div>`;
+      return;
+    }
+    box.innerHTML = sp.items.map(it => {
+      const warn = it.level === 'WARNING';
+      return `<div class="spell-row ${warn ? 'warn' : 'err'}" data-sid="${esc(it.id)}">
+        <div class="spell-row-top">
+          <span class="spell-lv ${warn ? 'warn' : 'err'}">${esc(it.level)}</span>
+          <span class="spell-field">${esc(it.fieldLabel)}</span>
+          <span class="spell-diff"><del class="spell-old">${esc(it.original)}</del><span class="spell-arrow" aria-hidden="true">→</span><ins class="spell-new">${esc(it.suggestion)}</ins></span>
+          <button type="button" class="btn tiny spell-apply-one" data-spell-apply="${esc(it.id)}">항목별 적용</button>
+        </div>
+        <div class="spell-msg">${esc(it.message || '')}${it.categoryLabel ? ` <span class="spell-cat">${esc(it.categoryLabel)}</span>` : ''}</div>
+      </div>`;
+    }).join('');
+  }
+  function spellApplyIds(ids) {
+    const sp = S.spell;
+    if (!sp) return 0;
+    const set = new Set(ids || []);
+    const touched = new Set();
+    let n = 0;
+    sp.appliedItems = sp.appliedItems || [];
+    sp.items.forEach(it => {
+      if (!set.has(it.id) || it.applied) return;
+      it.applied = true; sp.applied += 1; n += 1; touched.add(it.field); sp.appliedItems.push(it);
+    });
+    touched.forEach(k => spellApplyToField(k));
+    sp.items = sp.items.filter(it => !it.applied);
+    renderSpellModal();
+    return n;
+  }
+  function closeSpellModal() {
+    const m = $('#spell-modal');
+    if (m) m.classList.add('hidden');
+    S.spell = null;
+  }
+  function bindSpellModal() {
+    const modal = $('#spell-modal');
+    if (!modal) return;
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal) { closeSpellModal(); return; }
+      const b = e.target.closest('[data-spell-apply]');
+      if (b) {
+        const n = spellApplyIds([b.dataset.spellApply]);
+        if (n) toast('교정 ' + n + '건을 원고에 반영했습니다.');
+      }
+    });
+    ['#spell-close', '#spell-close2'].forEach(sel => { const b = $(sel); if (b) b.addEventListener('click', closeSpellModal); });
+    const all = $('#spell-apply-errors');
+    if (all) all.addEventListener('click', () => {
+      const ids = ((S.spell && S.spell.items) || []).filter(x => x.level === 'ERROR').map(x => x.id);
+      if (!ids.length) return toast('적용할 ERROR 항목이 없습니다. (WARNING 은 문맥에 따라 맞을 수 있어 남겨 둡니다)');
+      const n = spellApplyIds(ids);
+      toast('교정 ' + n + '건을 원고에 반영했습니다. (ERROR 기준)');
+    });
+    // 모달이 열려 있을 때 Esc 는 모달만 닫는다(작성창·입력 내용은 그대로)
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !modal.classList.contains('hidden')) {
+        e.preventDefault(); e.stopPropagation(); closeSpellModal();
+      }
+    }, true);
+    document.addEventListener('click', guard(async (e) => {
+      const b = e.target.closest('#ed-spell');
+      if (!b || !S.editing) return;
+      await openSpellModal();
+    }));
+  }
+  async function openSpellModal() {
+    if (!S.editing) return;
+    const targets = spellTargets();
+    if (!targets.some(f => (f.el.value || '').trim())) return toast('검사할 제목·앵커 멘트·본문이 없습니다.');
+    S.spell = { base: {}, items: [], appliedItems: [], applied: 0, checked: 0, error: '' };
+    targets.forEach(f => { S.spell.base[f.key] = f.el.value || ''; });
+    const sub = $('#spell-sub');
+    if (sub) sub.textContent = '제목 · 앵커 멘트 · 리포트 본문';
+    const modal = $('#spell-modal');
+    modal.classList.remove('hidden');
+    $('#spell-summary').innerHTML = '<span class="hint tiny">검사 중…</span>';
+    $('#spell-list').innerHTML = '<div class="spell-empty">이 PC 안에서 오프라인으로 검사하고 있습니다…</div>';
+    const cur = S.spell;
+    let results;
+    try {
+      results = await Promise.all(targets.map(async (f) => {
+        const text = cur.base[f.key];
+        if (!text.trim()) return { key: f.key, res: { ok: true, checked: '', errors: 0, corrections: [] } };
+        return { key: f.key, res: await API.spellcheck(text, false) };
+      }));
+    } catch (e) {
+      if (S.spell === cur) { cur.error = (e && e.message) || '맞춤법 검사를 하지 못했습니다.'; renderSpellModal(); }
+      throw e;
+    }
+    if (S.spell !== cur || modal.classList.contains('hidden')) return;   // 그사이 닫았다
+    let seq = 0, checkedChars = 0;
+    results.forEach(({ key, res }) => {
+      const src = cur.base[key] || '';
+      const cpsLen = cpArray(src).length;
+      checkedChars += cpsLen;
+      ((res && res.corrections) || []).forEach(c => {
+        const st = Number(c.start) || 0, en = Number(c.end) || 0;
+        cur.items.push({ id: 'sp' + (++seq), field: key, fieldLabel: SPELL_FIELD_LABELS[key] || key,
+          start: st, end: en, original: cpSlice(src, st, en) || String(c.original || ''),
+          suggestion: String(c.suggestion == null ? '' : c.suggestion), message: String(c.message || ''),
+          level: String(c.level || 'ERROR').toUpperCase(), category: String(c.category || ''),
+          categoryLabel: SPELL_CAT_LABELS[c.category] || String(c.category || ''), applied: false });
+      });
+    });
+    cur.checked = checkedChars;
+    renderSpellModal();
+  }
+
   function switchEdTab(tab) {
     S.edTab = tab;
     $$('#ed-tabs button[data-etab]').forEach(b => b.classList.toggle('on', b.dataset.etab === tab));
@@ -1711,6 +1884,7 @@
     if (histBtn) histBtn.addEventListener('click', () => switchEdTab('history'));
     const cgBtn = $('#ed-cg-request');
     if (cgBtn) cgBtn.addEventListener('click', guard(openCgModalForEditor));
+    bindSpellModal();   // v2.2.5 — 맞춤법 검사 모달(#ed-spell 열기 포함)
     const gotoS = $('#ed-goto-subs');
     if (gotoS) gotoS.addEventListener('click', () => {
       switchEdTab('tv');

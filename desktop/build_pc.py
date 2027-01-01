@@ -35,13 +35,15 @@ ROOT = os.path.dirname(BASE)
 PY_EMBED_URL = ("https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip")
 
 # desktop/ 아래 하위 패키지(docs·__pycache__ 제외) — 빠지면 서버가 import 오류로 죽는다.
-APP_SUBPACKAGES = ("ubc_adapter",)
+# v2.2.5 — vendor(오프라인 맞춤법 검사 matchum) 포함: 포터블·설치판에서도 그대로 동작한다.
+APP_SUBPACKAGES = ("ubc_adapter", "vendor")
 # 포터블 app\ 폴더에 반드시 있어야 하는 파일(빌드 후 확인).
 REQUIRED_APP_FILES = (
     "server.py", "launcher.py", "app.ico", "docs/index.html",
     "demo_articles.py", "demo_samples.py", "docs/demo_samples.js",
     "docs/sync.js", "docs/app.js", "docs/styles_v2.css",
     "ubc_adapter/__init__.py", "ubc_adapter/codes.py", "ubc_adapter/mock_repo.py",
+    "vendor/__init__.py", "vendor/matchum.py", "vendor/LICENSE",
 )
 # 임베디드 파이썬 ._pth 에 넣을 app 폴더( runtime 폴더 기준 상대경로 )
 PTH_APP_LINE = r"..\app"

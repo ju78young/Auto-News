@@ -43,8 +43,11 @@ import supabase as supabase_mod   # noqa: E402
 import ubc_adapter   # noqa: E402
 import updater       # noqa: E402
 import youtube_replay   # noqa: E402
+from vendor import matchum as matchum_mod   # noqa: E402  (v2.2.5 — 오프라인 맞춤법 검사, 외부 전송 0)
 
 VERSION = "2.2.4"
+# v2.2.5 — 맞춤법 검사 한 번에 허용하는 최대 글자 수(오남용·과부하 방어)
+SPELLCHECK_MAX_CHARS = 50_000
 APP_NAME = "NewsDesk"
 KST = timezone(timedelta(hours=9))
 DATE_RX = r"\d{4}-\d{2}-\d{2}"
@@ -2203,6 +2206,38 @@ class Handler(BaseHTTPRequestHandler):
     @route("GET", r"/api/export/formats")
     def api_formats(self, ctx):
         return {"formats": exporters.FORMATS}
+
+    @route("POST", r"/api/spellcheck")
+    def api_spellcheck(self, ctx):
+        """v2.2.5 — 오프라인 한국어 맞춤법 검사(vendored matchum · 표준 라이브러리만 · 외부 전송 0회).
+
+        요청: { text, apply_warnings? }  · 응답: { ok, checked, errors, corrections: [...] }
+        """
+        need_auth(ctx)
+        body = ctx.get("body") or {}
+        text = body.get("text", "")
+        if text is None:
+            text = ""
+        if not isinstance(text, str):
+            raise ApiError(422, "bad_text", "검사할 글은 문자열이어야 합니다.")
+        if len(text) > SPELLCHECK_MAX_CHARS:
+            raise ApiError(422, "too_long", f"맞춤법 검사는 한 번에 {SPELLCHECK_MAX_CHARS:,}자까지 할 수 있습니다.")
+        apply_warnings = bool(body.get("apply_warnings"))
+        try:
+            result = matchum_mod.check(text, apply_warnings=apply_warnings)
+        except Exception as exc:  # pragma: no cover - 규칙 엔진 내부 오류
+            log(f"[spellcheck] {exc!r}")
+            raise ApiError(500, "spellcheck_failed", "맞춤법 검사 중 오류가 났습니다.")
+        corrections = [{
+            "original": c.original,
+            "suggestion": c.suggestion,
+            "message": c.message,
+            "level": c.level.value.upper(),      # ERROR(바로 교정 가능) / WARNING(문맥에 따라 맞을 수 있음)
+            "category": c.category.value,
+            "start": c.start,
+            "end": c.end,
+        } for c in result.corrections]
+        return {"ok": True, "checked": result.checked, "errors": result.errors, "corrections": corrections}
 
 
 def tempfile_dir() -> str:
