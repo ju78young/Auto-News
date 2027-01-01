@@ -486,3 +486,74 @@ body { padding-bottom: 92px; }
   .script { padding-bottom: 130px; }
   body { padding-bottom: 92px; }
 }
+
+/* ═══════════════════════════════════════════════════════════════════
+   v2.2.5 — 수동 / 자동 / 음성 원클릭 모드 · 모드 배지 · 현재/다음 기사 ·
+             이전/다음 기사 즉시 넘기기 강조
+   ═══════════════════════════════════════════════════════════════════ */
+.pmodebar {
+  flex: 1 1 100%; display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap;
+  padding: 5px 0 3px; border-top: 1px solid rgba(34, 48, 68, .7); margin-top: 2px;
+}
+.pmode {
+  display: inline-flex; align-items: center; gap: 3px; background: #121b28;
+  border: 1px solid var(--line); border-radius: 12px; padding: 3px; flex: none;
+}
+.pmode button {
+  display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 9px;
+  background: transparent; color: #a8b7c9; min-height: 40px; padding: 0 16px;
+  font-size: 15px; font-weight: 900; letter-spacing: -.2px; cursor: pointer; white-space: nowrap;
+}
+.pmode button .pic { width: 17px; height: 17px; stroke-width: 2.2; }
+.pmode button:hover { color: #e5edf7; background: #1a2636; }
+.pmode button.on { color: #fff; box-shadow: 0 1px 5px rgba(0, 0, 0, .45); }
+.pmode button[data-mode="manual"].on { background: #475569; }
+.pmode button[data-mode="auto"].on { background: #1d4ed8; }
+.pmode button[data-mode="voice"].on { background: #15803d; }
+
+.pmode-badge {
+  display: inline-flex; align-items: center; justify-content: center; min-width: 104px;
+  min-height: 38px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--line);
+  font-size: 14px; font-weight: 900; letter-spacing: -.2px; white-space: nowrap;
+  color: #e2e8f0; background: #1b2532; border-color: #475569;
+}
+.pmode-badge.auto {
+  color: #fff; background: #1d4ed8; border-color: #60a5fa; box-shadow: 0 0 0 3px rgba(59, 130, 246, .22);
+}
+.pmode-badge.voice {
+  color: #04220f; background: #86efac; border-color: #4ade80; box-shadow: 0 0 0 3px rgba(74, 222, 128, .22);
+}
+.pmode-badge.voice.paused { color: #fde68a; background: #3b2f0b; border-color: #a16207; box-shadow: none; }
+
+.pitinfo { display: inline-flex; align-items: center; gap: 10px; min-width: 0; font-size: 14px; font-weight: 700; color: #cbd5e1; }
+.pitinfo b {
+  color: #fff; background: #1e293b; border: 1px solid #334155; border-radius: 8px;
+  padding: 5px 10px; font-size: 15px; font-weight: 900; font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.pitnext { color: #93c5fd; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: min(46vw, 560px); }
+.pitnext.end { color: #8fa2b6; }
+
+/* 이전 / 다음 기사 — 생방송에서 빗나가지 않는 큰 즉시 넘기기 버튼 (높이는 기존 한 줄 52px 유지) */
+.pcontrols button.jumpnav { min-width: 124px; font-size: 16px; font-weight: 900; letter-spacing: -.2px; }
+.pcontrols button.jumpnav .plbl { font-size: 16px; font-weight: 900; }
+.pcontrols button.jumpnav.prev { background: #1b2a3d; border-color: #3b5b86; color: #dbeafe; }
+.pcontrols button.jumpnav.prev:hover { background: #22344c; border-color: #4c74a8; }
+.pcontrols button.jumpnav.next { background: #0f6b43; border-color: #34d399; color: #fff; box-shadow: 0 0 0 2px rgba(52, 211, 153, .2); }
+.pcontrols button.jumpnav.next:hover { background: #128052; border-color: #6ee7b7; }
+@media (max-width: 1500px) {
+  .pcontrols button.jumpnav { min-width: 104px; }
+  .pcontrols button.jumpnav .plbl { font-size: 15px; }
+}
+@media (max-width: 760px) {
+  .pmode button { padding: 0 12px; font-size: 14px; }
+  .pmode-badge { min-width: 0; font-size: 13px; padding: 0 11px; }
+  .pitnext { max-width: 52vw; }
+  .pcontrols button.jumpnav { min-width: 92px; }
+  .pcontrols button.jumpnav .plbl { font-size: 14px; }
+}
+
+/* 꼭지 점프 바 — 활성 꼭지를 더 또렷하게 */
+.jump { padding: 7px 12px; gap: 7px; }
+.jump button { padding: 8px 15px; font-size: 14.5px; }
+.jump button b { font-size: 15px; }
+.jump button.on { border-width: 2px; font-weight: 800; box-shadow: 0 0 0 2px rgba(102, 178, 255, .2); }

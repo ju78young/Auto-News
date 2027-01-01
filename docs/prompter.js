@@ -49,6 +49,11 @@
   let shownItems = [];
   let voiceMode = localStorage.getItem('nd.p.voice') || 'off';
   if (!['off', 'volume', 'word'].includes(voiceMode)) voiceMode = 'off';
+  // v2.2.5 — 열면 항상 '수동 대기'로 시작한다. 마지막 음성 방식(볼륨 감지/단어 추적)은 기억해 두었다가 [음성] 을 누를 때 바로 켠다.
+  let lastVoiceFlavor = localStorage.getItem('nd.p.vlast') || 'volume';
+  if (!['volume', 'word'].includes(lastVoiceFlavor)) lastVoiceFlavor = 'volume';
+  if (voiceMode !== 'off') { lastVoiceFlavor = voiceMode; voiceMode = 'off'; }
+  let jumpPin = null;               // 방금 넘긴 꼭지 — 짧은 꼭지 옆에서 detectActive 가 다음 꼭지로 넘겨짚지 않게 고정
   let voicePausedByUser = false;
   let voiceHoldUntil = 0;          // 휠/터치 조작 직후 잠시 수동 제어 우선
   let wordHoldUntil = 0;
@@ -227,11 +232,13 @@
         if (el) {
           document.querySelectorAll('.item.start-focus').forEach(x => x.classList.remove('start-focus'));
           el.classList.add('start-focus');
-          window.scrollTo(0, Math.max(0, el.getBoundingClientRect().top + window.scrollY - 108));
+          window.scrollTo(0, itemTargetTop(el));
+          jumpPin = { idx, y: window.scrollY };
           activeIndex = idx;
           document.body.dataset.activeIndex = String(idx);
           document.querySelectorAll('#jump button').forEach((b, i) => b.classList.toggle('on', i === idx));
           window.__activeIndex = idx;
+          updateNowInfo();
         }
       }
     }
@@ -273,6 +280,12 @@
       const b = e.target.closest('button[data-vmode]');
       if (b) setVoiceMode(b.dataset.vmode);
     });
+    // v2.2.5 — 수동 / 자동 / 음성 원클릭 전환
+    const mbar = $('#pmode');
+    if (mbar) mbar.addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-mode]');
+      if (b) selectMode(b.dataset.mode);
+    });
     const thr = $('#pvoice-threshold');
     if (thr) thr.addEventListener('input', () => {
       wordThreshold = Math.max(4, Math.min(60, Number(thr.value) || 16));
@@ -291,7 +304,9 @@
     const gotop = $('#pgotop');
     if (gotop) gotop.addEventListener('click', () => {
       pause();
+      jumpPin = null;
       window.scrollTo({ top: 0, behavior: 'smooth' });
+      if (voiceMode !== 'off') { voiceHoldUntil = 0; wordHoldUntil = 0; wordCursor = window.innerHeight * 0.28; }
       detectActive();
     });
     $('#pnews-sel').addEventListener('change', async (e) => {
@@ -348,10 +363,19 @@
       }
       const action = keyMap()[e.code];
       if (!action) return;
+      if (e.repeat && action === 'toggle') return;   // Space 꾹 누름으로 재생/정지가 연달아 뒤집히지 않게
       e.preventDefault();
       runAction(action);
     });
-    // 손으로 스크롤하면 잠시 멈춘다(아나운서가 위치를 잡을 때) — 음성 추적도 즉시 수동 우선으로 양보
+    // 버튼을 눌러 포커스가 남은 상태에서 Space/Enter 를 놓을 때 그 버튼이 또 눌리지 않게(넘기기 두 번·튕김 방지)
+    document.addEventListener('keyup', (e) => {
+      if (capturing) return;
+      const tag = (e.target.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'select' || tag === 'textarea') return;
+      if (e.ctrlKey || e.altKey || e.metaKey) return;
+      if (keyMap()[e.code]) e.preventDefault();
+    });
+    // 손으로 스크롤하면 즉시 수동으로 잡는다(아나운서가 위치를 잡을 때) — 자동 스크롤은 멈추고, 음성 추적은 잠시 양보
     const manualYield = () => {
       if (playing) pause();
       if (voiceMode !== 'off') {
@@ -360,6 +384,7 @@
         if (voiceMode === 'word') wordCursor = window.scrollY + window.innerHeight * 0.28;
         setVoiceState('수동 제어 우선', 'warn');
       }
+      updateModeUi();
     };
     window.addEventListener('wheel', manualYield, { passive: true });
     window.addEventListener('touchmove', manualYield, { passive: true });
@@ -632,16 +657,18 @@
     $('#script').innerHTML = '<div id="pfilter" class="pfilter hidden"></div>'
       + '<p class="loading">이 뉴스·날짜의 큐시트가 아직 없습니다.<br>데스크에서 기사를 편성하고 확정하면 여기에 나타납니다.</p>';
     $('#jump').innerHTML = '';
-    shownItems = [];
+    shownItems = []; activeIndex = -1; jumpPin = null;
+    updateNowInfo();
   }
 
   function renderMismatch(data) {
-    script = null; signature = ''; shownItems = [];
+    script = null; signature = ''; shownItems = []; activeIndex = -1; jumpPin = null;
     $('#script').innerHTML = '<div id="pfilter" class="pfilter hidden"></div>'
       + `<p class="loading">요청한 날짜·뉴스와 다른 큐시트입니다. 표시하지 않았습니다.<br>`
       + `요청 ${esc(date)} · ${esc(news)} / 받은 ${esc((data && data.date) || '')} · ${esc((data && data.news_id) || '')}</p>`;
     $('#jump').innerHTML = '';
     $('#psync').textContent = '날짜·뉴스 불일치';
+    updateNowInfo();
   }
 
   function render(anchor) {
@@ -662,6 +689,7 @@
       $('#script').innerHTML = filterBarHtml(allItems.length, 0)
         + '<p class="loading">프롬프터(P) 표시가 켜진 항목이 없습니다.<br>[전체 보기]를 누르면 전체 큐시트가 보입니다.</p>';
       restoreReadingAnchor(anchor);
+      activeIndex = -1; updateNowInfo();
       return;
     }
     const READ = { male: '남자 앵커', female: '여자 앵커', both: '남+여 투샷', vcr: 'VCR 완제품',
@@ -724,6 +752,100 @@
     const on = voiceMode !== 'off' ? !voicePausedByUser : playing;
     setBtn(btn, on ? 'p-pause' : 'p-play', on ? '일시정지' : '재생');
     btn.classList.toggle('on', on);
+    updateModeUi();
+  }
+  /* ── v2.2.5 — 스크롤 모드(수동 대기 / 자동 스크롤 / 음성 추적) ── */
+  function chromeH() {
+    const top = $('#ptop') ? $('#ptop').offsetHeight : 58;
+    const jump = $('#jump') ? $('#jump').offsetHeight : 0;
+    return top + jump;
+  }
+  // 새 꼭지의 맨 위가 고정 헤더·목표 바 바로 아래에 오도록 하는 목표 스크롤 위치
+  function itemTargetTop(el) {
+    return Math.max(0, el.getBoundingClientRect().top + window.scrollY - chromeH() - 6);
+  }
+  // 읽고 있는 줄(현재 꼭지 판정 기준) — 상단 바 아래쪽부터 잡고, 큰 화면에서는 화면 32% 줄
+  function readingLine() {
+    return Math.max(chromeH() + 60, window.innerHeight * 0.32);
+  }
+  function modeKey() { return voiceMode !== 'off' ? 'voice' : (playing ? 'auto' : 'manual'); }
+  function updateNowInfo() {
+    const num = $('#pitnum'), nx = $('#pitnext');
+    if (!num) return;
+    const n = (shownItems || []).length;
+    if (!n) { num.textContent = '– / –'; if (nx) { nx.textContent = ''; nx.className = 'pitnext'; } return; }
+    const i = Math.max(0, Math.min(n - 1, activeIndex < 0 ? 0 : activeIndex));
+    num.textContent = (i + 1) + ' / ' + n;
+    if (nx) {
+      const nxt = shownItems[i + 1];
+      nx.textContent = nxt ? ('다음 ▸ ' + (nxt.title || '제목 없음')) : '마지막 꼭지';
+      nx.className = 'pitnext' + (nxt ? '' : ' end');
+    }
+  }
+  function updateModeUi() {
+    const m = modeKey();
+    $$('#pmode button[data-mode]').forEach(b => {
+      const on = b.dataset.mode === m;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    const badge = $('#pmode-badge');
+    if (badge) {
+      let txt = '수동 대기', cls = 'manual';
+      if (m === 'auto') { txt = '자동 스크롤'; cls = 'auto'; }
+      else if (m === 'voice') {
+        txt = voicePausedByUser ? '음성 추적 · 일시정지' : '음성 추적';
+        cls = 'voice' + (voicePausedByUser ? ' paused' : '');
+      }
+      badge.textContent = txt;
+      badge.className = 'pmode-badge ' + cls;
+      badge.dataset.mode = m;
+    }
+    document.body.dataset.pmode = m;
+    updateNowInfo();
+  }
+  function rememberFlavor(mode) {
+    if (mode !== 'volume' && mode !== 'word') return;
+    lastVoiceFlavor = mode;
+    try { localStorage.setItem('nd.p.vlast', mode); } catch (e) { /* 저장 실패해도 이번만은 동작 */ }
+  }
+  function stopVoiceQuietly() {
+    stopVoiceEngines();
+    voiceMode = 'off'; voicePausedByUser = false;
+    voiceHoldUntil = 0; wordHoldUntil = 0;
+    localStorage.setItem('nd.p.voice', 'off');
+    applyVoiceUi();
+    const lv = $('#pvoice-level'); if (lv) lv.style.width = '0%';
+    setVoiceState('꺼짐 — 수동 제어', '');
+  }
+  /* 원클릭 전환 — 수동: 자동·음성 모두 끄고 대기 / 자동: 음성을 끄고 일정 속도 스크롤 / 음성: 기억한 음성 방식으로 추적 */
+  function selectMode(mode) {
+    if (mode === 'manual') {
+      if (modeKey() === 'manual' && voiceMode === 'off') { updateModeUi(); return; }
+      if (playing) pause();
+      if (voiceMode !== 'off') stopVoiceQuietly();
+      updateModeUi();
+      toast('수동 대기 — 휠·Space·페달로 직접 움직입니다.');
+      return;
+    }
+    if (mode === 'auto') {
+      if (voiceMode !== 'off') stopVoiceQuietly();
+      if (!playing) {
+        play();
+        if (playing) toast('자동 스크롤 — 속도 ' + speed + '로 내려갑니다.');
+      }
+      updateModeUi();
+      return;
+    }
+    if (mode === 'voice') {
+      if (voiceMode !== 'off') {
+        if (voicePausedByUser) togglePlay();   // 일시정지 상태에서 [음성]을 다시 누르면 이어서 추적
+        updateModeUi();
+        return;
+      }
+      if (playing) pause();
+      setVoiceMode(lastVoiceFlavor);
+    }
   }
   /* ── 자동 스크롤 ── */
   function togglePlay() {
@@ -760,7 +882,7 @@
     const dt = Math.min(0.1, (ts - lastTs) / 1000);
     lastTs = ts;
     const max = document.body.scrollHeight - window.innerHeight;
-    if (window.scrollY >= max - 1) { pause(); return; }
+    if (window.scrollY >= max - 1) { pause(); toast('끝까지 내려왔습니다 — 수동 대기'); return; }
     const next = Math.min(max, window.scrollY + speed * dt);
     window.scrollTo(0, next);
     rafId = requestAnimationFrame(tick);
@@ -771,9 +893,12 @@
   function detectActive() {
     const secs = Array.from(document.querySelectorAll('.item'));
     if (!secs.length) return;
-    const line = window.innerHeight * 0.32;
+    const line = readingLine();
     let idx = 0;
     secs.forEach((sec, i) => { if (sec.getBoundingClientRect().top <= line) idx = i; });
+    // 방금 넘긴 자리에 그대로 있으면(맨 아래 꼭지 등) 넘긴 꼭지를 그대로 유지한다
+    if (jumpPin && Math.abs(window.scrollY - jumpPin.y) < 3) idx = Math.min(secs.length - 1, jumpPin.idx);
+    else if (jumpPin) jumpPin = null;
     if (idx !== activeIndex) {
       activeIndex = idx;
       document.body.dataset.activeIndex = String(activeIndex);
@@ -787,19 +912,41 @@
       }
     }
     window.__activeIndex = idx;
+    updateNowInfo();
   }
 
+  /* 바로 다음/이전 기사 넘기기 — 자동·음성 모드 중에도 즉시 새 꼭지 맨 위로 정확히 내리고 모드는 그대로 이어 간다 */
   function jumpItem(i) {
     if (!shownItems || !shownItems.length) return;
     const clamped = Math.max(0, Math.min(shownItems.length - 1, i));
     const el = document.getElementById('it-' + clamped);
     if (!el) return;
-    pause();
+    const wasAuto = playing;
+    if (wasAuto) pause();                              // 진행 중 tick 을 먼저 멈춰 스크롤 충돌을 없앤다
+    const target = itemTargetTop(el);
+    jumpPin = { idx: clamped, y: target };             // scrollTo 직후 실제 위치로 아래에서 보정
+    window.scrollTo(0, target);                        // 생방송에서 바로 넘기도록 즉시(애니메이션 없이) 정확히
+    jumpPin.y = window.scrollY;
     activeIndex = clamped;
     document.body.dataset.activeIndex = String(activeIndex);   // 현재 꼭지(점검·자동화용)
-    window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY - 108, behavior: 'smooth' });
-    wordCursor = window.scrollY + el.getBoundingClientRect().top + 108 + window.innerHeight * 0.2;
-    setTimeout(detectActive, 320);
+    window.__activeIndex = clamped;
+    document.querySelectorAll('#jump button').forEach((b, k) => {
+      const on = k === clamped;
+      b.classList.toggle('on', on);
+      if (on && b.parentElement) {
+        const p = b.parentElement;
+        if (b.offsetLeft < p.scrollLeft || b.offsetLeft + b.offsetWidth > p.scrollLeft + p.clientWidth) {
+          p.scrollTo({ left: Math.max(0, b.offsetLeft - 40), behavior: 'smooth' });
+        }
+      }
+    });
+    // 음성 추적: 새 꼭지 기준으로 추적 기준선을 다시 잡고 휠 유예를 풀어 바로 따라가게
+    if (voiceMode !== 'off') {
+      voiceHoldUntil = 0; wordHoldUntil = 0;
+      if (voiceMode === 'word') wordCursor = target + window.innerHeight * 0.28;
+    }
+    updateModeUi();
+    if (wasAuto) play();                              // 자동 스크롤이었으면 새 꼭지 맨 위부터 그대로 이어 간다
   }
 
   /* ═══════════ v2.0.2 — 음성 자동 스크롤 3단 ═══════════ */
@@ -815,8 +962,7 @@
     if (v) v.classList.toggle('hidden', voiceMode !== 'volume');
     if (w) w.classList.toggle('hidden', voiceMode !== 'word');
     updatePlayBtn();
-  }
-  function stopVoiceEngines() {
+  }  function stopVoiceEngines() {
     if (wordRaf) { cancelAnimationFrame(wordRaf); wordRaf = 0; }
     if (wordStream) { try { wordStream.getTracks().forEach(t => t.stop()); } catch (e) {} wordStream = null; }
     if (wordCtx) { try { wordCtx.close(); } catch (e) {} wordCtx = null; }
@@ -831,12 +977,14 @@
     voicePausedByUser = false;
     voiceHoldUntil = 0; wordHoldUntil = 0;
     localStorage.setItem('nd.p.voice', mode);
+    if (mode !== 'off') rememberFlavor(mode);
     if (playing) pause();
     applyVoiceUi();
+    updateModeUi();
     const lv = $('#pvoice-level'); if (lv) lv.style.width = '0%';
     if (mode === 'off') {
       setVoiceState('꺼짐 — 수동 제어', '');
-      toast('음성 자동 스크롤을 껐습니다. (Space·휠·페달로 수동 제어)');
+      toast('음성 자동 스크롤을 껐습니다. (수동 대기 — Space·휠·페달로 제어)');
       return;
     }
     if (mode === 'volume') { await startVolumeMode(); }
@@ -924,6 +1072,7 @@
     voiceMode = 'off'; voicePausedByUser = false;
     localStorage.setItem('nd.p.voice', 'off');
     applyVoiceUi();
+    updateModeUi();
     const st = $('#pvoice-state'); if (st) { st.textContent = '꺼짐 (수동)'; st.className = 'vstate'; }
   }
 
@@ -1033,8 +1182,9 @@
     pollTimer = setInterval(() => { if (!document.hidden) loadScript(false); }, 8000);
   }
 
-  // 테스트/점검용 훅 — 단어 매칭 전진 전용 규칙을 브라우저에서 직접 검증한다.
+  // 테스트/점검용 훅 — 단어 매칭 전진 전용 규칙·모드 전환을 브라우저에서 직접 검증한다.
   window.__NDPrompter = { bigramsOf, normalizeWords, pickForwardY, setVoiceMode, getVoiceMode: () => voiceMode,
+                          selectMode, getMode: () => modeKey(), jumpItem, getActiveIndex: () => activeIndex,
                           localSig, captureReadingAnchor, getSignature: () => signature };
   document.addEventListener('DOMContentLoaded', boot);
   if (document.readyState !== 'loading') boot();

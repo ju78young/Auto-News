@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#0b0f14">
 <title>프롬프터 — 뉴스 데스크</title>
 <link rel="icon" href="icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="prompter.css?v=2.2.4">
+<link rel="stylesheet" href="prompter.css?v=2.2.5">
 </head>
 <body>
 
@@ -31,6 +31,8 @@
   <symbol id="p-top" viewBox="0 0 24 24"><path d="M12 19V5M6.4 10.6 12 5l5.6 5.6M5 20.6h14"/></symbol>
   <symbol id="p-mic" viewBox="0 0 24 24"><rect x="8.6" y="3" width="6.8" height="11.4" rx="3.4"/><path d="M5.4 11.2a6.6 6.6 0 0 0 13.2 0M12 17.8V21M8.8 21h6.4"/></symbol>
   <symbol id="p-eye" viewBox="0 0 24 24"><path d="M2.6 12S6.2 5.6 12 5.6 21.4 12 21.4 12 17.8 18.4 12 18.4 2.6 12 2.6 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="p-stop" viewBox="0 0 24 24"><rect x="6.4" y="6.4" width="11.2" height="11.2" rx="2.2"/></symbol>
+  <symbol id="p-auto" viewBox="0 0 24 24"><path d="M5 6.6 12 12l-7 5.4V6.6ZM13 6.6 20 12l-7 5.4V6.6Z"/></symbol>
 </svg>
 
 <header class="ptop" id="ptop">
@@ -49,9 +51,18 @@
     <button type="button" id="prefresh" class="pbtn" title="지금 새로고침"><svg class="pic"><use href="#p-refresh"/></svg><span class="plbl">새로고침</span></button>
     <button type="button" id="pclose" class="pbtn" title="닫기"><svg class="pic"><use href="#p-close"/></svg><span class="plbl">닫기</span></button>
   </div>
+  <div class="pmodebar" id="pmodebar">
+    <div class="pmode" id="pmode" role="tablist" aria-label="스크롤 모드 — 수동 / 자동 / 음성">
+      <button type="button" data-mode="manual" class="on" role="tab" aria-selected="true" title="수동 — 휠·Space·페달로 직접 움직입니다"><svg class="pic" aria-hidden="true"><use href="#p-stop"/></svg><span>수동</span></button>
+      <button type="button" data-mode="auto" role="tab" aria-selected="false" title="자동 스크롤 — 정한 속도로 계속 내려갑니다"><svg class="pic" aria-hidden="true"><use href="#p-auto"/></svg><span>자동</span></button>
+      <button type="button" data-mode="voice" role="tab" aria-selected="false" title="음성 추적 — 아나운서 말소리를 따라 내려갑니다"><svg class="pic" aria-hidden="true"><use href="#p-mic"/></svg><span>음성</span></button>
+    </div>
+    <span class="pmode-badge manual" id="pmode-badge" data-mode="manual" role="status" aria-live="polite">수동 대기</span>
+    <span class="pitinfo" id="pitem-info" title="현재 꼭지 / 전체 · 다음 기사"><b id="pitnum">– / –</b><span class="pitnext" id="pitnext"></span></span>
+  </div>
   <div class="pvoice" id="pvoice">
     <div class="pgroup vmode">
-      <span class="lab"><svg class="pic"><use href="#p-mic"/></svg>음성 자동 스크롤</span>
+      <span class="lab"><svg class="pic"><use href="#p-mic"/></svg>음성 방식</span>
       <div class="vseg" id="pvoice-mode" role="tablist" aria-label="음성 자동 스크롤 모드">
         <button type="button" data-vmode="off" class="on" title="수동 제어(Space·휠·페달)">꺼짐</button>
         <button type="button" data-vmode="volume" title="100% 오프라인 — 라인 입력(오디오 믹서) 음량 감지">볼륨 감지</button>
@@ -83,9 +94,9 @@
 
 <footer class="pcontrols" id="pcontrols">
   <div class="pgroup">
-    <button type="button" id="pprev" class="pbtn" title="이전 꼭지 (P)" aria-label="이전 꼭지"><svg class="pic"><use href="#p-prev"/></svg><span class="plbl">이전</span></button>
+    <button type="button" id="pprev" class="pbtn jumpnav prev" title="이전 기사 — 맨 위로 바로 넘기기 (4/←/P/PageUp)" aria-label="이전 기사"><svg class="pic"><use href="#p-prev"/></svg><span class="plbl">이전 기사</span></button>
     <button type="button" id="pplay" class="play pbtn" title="재생/일시정지 (Space)" aria-label="재생/일시정지"><svg class="pic"><use href="#p-play"/></svg><span class="plbl">재생</span></button>
-    <button type="button" id="pnext" class="pbtn" title="다음 꼭지 (N)" aria-label="다음 꼭지"><svg class="pic"><use href="#p-next"/></svg><span class="plbl">다음</span></button>
+    <button type="button" id="pnext" class="pbtn jumpnav next" title="다음 기사 — 맨 위로 바로 넘기기 (6/→/N/PageDown)" aria-label="다음 기사"><svg class="pic"><use href="#p-next"/></svg><span class="plbl">다음 기사</span></button>
   </div>
   <div class="pgroup gspeed">
     <span class="lab"><svg class="pic"><use href="#p-gauge"/></svg>속도</span>
@@ -131,6 +142,6 @@
 <script src="cloud.js"></script>
 <script src="sync.js?v=2.2.4"></script>
 <script src="tts.js?v=2.2.4"></script>
-<script src="prompter.js?v=2.2.4"></script>
+<script src="prompter.js?v=2.2.5"></script>
 </body>
 </html>
