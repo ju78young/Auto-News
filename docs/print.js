@@ -140,6 +140,19 @@
   const FMT_LIST = ['', '리포트', '단신', '스트레이트', '앵커리드', '전화', '중계', '자막', '대담', '인터뷰', '스팟', '영상'];
 
   function escAttr(s) { return String(s || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+  /* v2.2.4 — 항목 유튜브 다시보기 배지(화면 B4 편집 모드 전용 · 인쇄에는 찍히지 않는다) */
+  function ytMiniHref(raw) {
+    const s = String(raw || '').trim();
+    if (!/^https?:\/\//i.test(s)) return '';
+    let u; try { u = new URL(s); } catch (e) { return ''; }
+    if (!['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be', 'youtube-nocookie.com', 'www.youtube-nocookie.com'].includes(u.hostname.toLowerCase())) return '';
+    return u.href;
+  }
+  function ytMiniBadge(it) {
+    const u = ytMiniHref(it && it.youtube_url);
+    if (!u) return '';
+    return `<a class="yt-mini no-print" href="${escAttr(u)}" target="_blank" rel="noopener noreferrer" title="유튜브 다시보기 열기 — 새 탭" aria-label="유튜브 다시보기 열기">▶<span class="yt-mini-l">다시보기</span></a>`;
+  }
 
   function iconAbbr(key) {
     if (window.NDIcons) {
@@ -305,7 +318,7 @@
       <td class="c no"><span class="no-num">${String(it.order).padStart(2, '0')}</span></td>
       <td class="c mono dur"><span class="b4-inline b4-dur" data-b4-edit="dur" contenteditable="true" spellcheck="false" title="클릭해 소요 시간(분:초) 수정 — 예 01:30">${durText}</span></td>
       <td class="c mono cum">${cumText}</td>
-      <td class="t title">${it.breaking ? '<b class="brk brk-live">🚨 속보</b> ' : ''}${it.float ? '<b class="brk">FLOAT</b> ' : ''}${it.break ? '<b class="brk brk-b">BREAK</b> ' : ''}${it.skipped ? '<b class="brk brk-skip">SKIP</b> ' : ''}${titleEdit}</td>
+      <td class="t title">${it.breaking ? '<b class="brk brk-live">🚨 속보</b> ' : ''}${it.float ? '<b class="brk">FLOAT</b> ' : ''}${it.break ? '<b class="brk brk-b">BREAK</b> ' : ''}${it.skipped ? '<b class="brk brk-skip">SKIP</b> ' : ''}${titleEdit}${ytMiniBadge(it)}</td>
       <td class="${vidCls}" data-b4-cell="video">${videoCell(it)}</td>
       <td class="${audCls}" data-b4-cell="audio">${audioCell(it)}</td>
       <td class="c wr">${wrBody}</td>

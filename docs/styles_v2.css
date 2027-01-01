@@ -3568,3 +3568,73 @@ html[data-theme="dark"] .chipbtn.on, html[data-theme="dark"] .filters .chipbtn.o
   #view-cuesheet .cue-statusbar .btbar .bt-lbl,
   #view-cuesheet .cue-statusbar .btbar .bt-val { display: none; }
 }
+
+/* ═══════════════ v2.2.4 — 유튜브 다시보기 (전체 방송 · 항목별 ▶ · 채널 RSS 추천) ═══════════════ */
+.cue-yt-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 12px; margin: 0 0 8px; background: #fff; border: 1px solid #e3e8ef; border-radius: 12px; box-shadow: 0 1px 2px rgba(15, 23, 42, .04); }
+.cue-yt-bar .yt-bar-lbl { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; font-weight: 800; color: #334155; letter-spacing: -.01em; }
+.yt-play { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 5px; background: #e11d48; color: #fff; font-size: 9px; line-height: 1; flex: 0 0 auto; }
+a.yt-watch.btn, a.yt-watch { text-decoration: none; display: inline-flex; align-items: center; gap: 6px; background: #fee2e2; color: #b91c1c; border: 1px solid #fecaca; font-weight: 800; }
+a.yt-watch.btn:hover, a.yt-watch:hover { background: #fecaca; }
+a.yt-watch.btn.yt-watch-lg { font-size: 13.5px; padding: 7px 14px; border-radius: 10px; }
+.yt-badge { display: inline-flex; align-items: center; gap: 3px; height: 24px; padding: 0 7px; border-radius: 999px; background: #e11d48; color: #fff; font-size: 11.5px; font-weight: 800; text-decoration: none; white-space: nowrap; flex: 0 0 auto; box-shadow: 0 1px 2px rgba(225, 29, 72, .25); }
+.yt-badge:hover { background: #be123c; }
+.yt-badge .yt-play { width: 14px; height: 14px; background: transparent; font-size: 8px; }
+.yt-badge .yt-lbl { line-height: 1; }
+.yt-modal-card, .yt-suggest-card { padding: 0; overflow: hidden; display: flex; flex-direction: column; }
+.yt-modal-card { max-width: 560px; }
+.yt-modal-body { padding: 14px 16px 6px; }
+.yt-suggest-card { max-width: 840px; max-height: 86vh; }
+.yt-suggest-body { padding: 10px 16px; overflow-y: auto; flex: 1; min-height: 0; }
+.yt-sg-loading, .yt-sg-empty { padding: 26px 12px; text-align: center; color: #475569; font-size: 13.5px; }
+.yt-sg-loading i { color: #94a3b8; font-style: normal; }
+.yt-spin { display: inline-block; animation: ytPulse 1s infinite ease-in-out; color: #e11d48; }
+@keyframes ytPulse { 50% { opacity: .35; transform: scale(.9); } }
+.yt-sg-empty b { display: block; margin: 8px 0 4px; font-size: 14.5px; color: #0f172a; }
+.yt-sg-empty p { margin: 4px 0; font-size: 12.5px; }
+.yt-sg-ico { width: 34px; height: 34px; margin: 0 auto; border-radius: 10px; background: #fee2e2; color: #e11d48; display: flex; align-items: center; justify-content: center; font-size: 15px; }
+.yt-sg-sec { margin-bottom: 14px; }
+.yt-sg-h { display: flex; align-items: baseline; gap: 8px; padding: 4px 2px 7px; border-bottom: 1px solid #eef2f7; margin-bottom: 8px; }
+.yt-sg-h b { font-size: 14.5px; color: #0f172a; }
+.yt-sg-h span { font-size: 11.5px; color: #64748b; font-weight: 600; }
+.yt-sg-item { border: 1px solid #e8edf4; border-radius: 12px; padding: 9px 10px; margin-bottom: 8px; background: #fbfcfe; }
+.yt-sg-item-h { display: flex; align-items: center; gap: 6px; font-size: 13px; margin-bottom: 6px; color: #0f172a; }
+.yt-sg-no { font-size: 11px; font-weight: 800; color: #1d4ed8; background: #e0e7ff; padding: 1px 6px; border-radius: 6px; }
+.yt-cand { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid #e6ebf2; border-radius: 10px; background: #fff; margin-bottom: 6px; }
+.yt-cand:last-child { margin-bottom: 0; }
+.yt-cand.exact { border-color: #fda4af; background: #fff5f6; box-shadow: 0 0 0 1px #fb7185 inset; }
+.yt-cand-main { min-width: 0; flex: 1; }
+.yt-cand-title { font-size: 13.5px; font-weight: 700; color: #0f172a; line-height: 1.35; overflow-wrap: anywhere; }
+.yt-cand-meta { font-size: 11.5px; color: #64748b; margin-top: 2px; }
+.yt-match { display: inline-block; font-size: 10.5px; font-weight: 800; padding: 1px 6px; border-radius: 5px; background: #e2e8f0; color: #475569; vertical-align: 1px; }
+.yt-match.exact { background: #e11d48; color: #fff; }
+.yt-cand-btns { display: flex; gap: 5px; flex: 0 0 auto; align-items: center; }
+.yt-applied { color: #047857; }
+.yt-sg-none { font-size: 12.5px; color: #64748b; padding: 8px 4px; margin: 0; }
+.yt-none { color: #94a3b8; }
+.b4s-yt-state { margin: 4px 0 6px; }
+a.yt-watch.b4s-yt-link { font-size: 12.5px; padding: 5px 10px; border-radius: 8px; }
+.yt-mini { display: inline-flex; align-items: center; gap: 2px; margin-left: 5px; padding: 1px 5px; border-radius: 6px; background: #e11d48; color: #fff !important; font-size: 10px; font-weight: 800; text-decoration: none; vertical-align: 1px; white-space: nowrap; }
+.yt-mini-l { font-size: 9.5px; }
+html[data-theme="dark"] .cue-yt-bar { background: #141f31; border-color: #223149; }
+html[data-theme="dark"] .cue-yt-bar .yt-bar-lbl { color: #cbd5e1; }
+html[data-theme="dark"] a.yt-watch.btn, html[data-theme="dark"] a.yt-watch { background: #3b1219; color: #fecdd3; border-color: #7f1d1d; }
+html[data-theme="dark"] .yt-sg-h b, html[data-theme="dark"] .yt-cand-title, html[data-theme="dark"] .yt-sg-item-h { color: var(--ink); }
+html[data-theme="dark"] .yt-sg-empty b { color: var(--ink); }
+html[data-theme="dark"] .yt-cand { background: #111b2b; border-color: #223149; }
+html[data-theme="dark"] .yt-cand.exact { background: #2a1218; border-color: #9f1239; }
+html[data-theme="dark"] .yt-sg-item { background: #0f1826; border-color: #223149; }
+html[data-theme="dark"] .yt-sg-h { border-bottom-color: #223149; }
+html[data-theme="dark"] .yt-sg-empty, html[data-theme="dark"] .yt-cand-meta, html[data-theme="dark"] .yt-sg-none { color: #94a3b8; }
+html[data-theme="dark"] .yt-match { background: #334155; color: #cbd5e1; }
+html[data-theme="dark"] .yt-match.exact { background: #e11d48; color: #fff; }
+@media (max-width: 600px) {
+  .cue-yt-bar { padding: 6px 8px; gap: 5px; margin-bottom: 6px; }
+  .cue-yt-bar .btn { font-size: 12px; padding: 5px 9px; }
+  .yt-badge { padding: 0 6px; }
+  .yt-badge .yt-lbl { display: none; }
+  .yt-cand { flex-direction: column; align-items: stretch; }
+  .yt-cand-btns { justify-content: flex-end; }
+  .yt-suggest-card { max-width: 100%; max-height: 90vh; }
+  .yt-mini-l { display: none; }
+}
+@media print { .cue-yt-bar { display: none !important; } }

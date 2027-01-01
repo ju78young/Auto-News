@@ -42,6 +42,7 @@ import store as store_mod   # noqa: E402
 import supabase as supabase_mod   # noqa: E402
 import ubc_adapter   # noqa: E402
 import updater       # noqa: E402
+import youtube_replay   # noqa: E402
 
 VERSION = "2.2.3"
 APP_NAME = "NewsDesk"
@@ -261,6 +262,9 @@ class App:
         # v2.1.8 — E-VCR(Play-Recoder) 클립 목록 프록시 캐시
         self._evcr_cache: dict = {"url": "", "clips": [], "fetched_at": 0.0, "at": "", "error": ""}
         self._evcr_lock = threading.Lock()
+        # v2.2.4 — 유튜브 채널 RSS 피드 캐시(채널 ID별 · 5분) · 동시 요청 잠금
+        self._yt_feed_cache: dict = {"channel_id": "", "videos": [], "fetched_at": 0.0, "at": ""}
+        self._yt_lock = threading.Lock()
         self.httpd = None                     # 실행기(launcher)·main 이 연결한다
         self.open_window = None               # 실행기가 연결한다(전용 창 다시 열기)
         self.shutdown_requested = threading.Event()
@@ -313,6 +317,42 @@ class App:
             httpd.shutdown()
 
         threading.Thread(target=_stop, daemon=True, name="newsdesk-shutdown").start()
+
+    # ------------------------------------------------------------ v2.2.4 유튜브 채널 RSS
+    def youtube_feed(self, channel_id: str | None = None, refresh: bool = False) -> dict:
+        """유튜브 채널 RSS 최근 영상 — 실패해도 예외 대신 친절한 JSON(ok:false)으로 답한다.
+
+        요청 주소는 youtube_replay.feed_url 이 검증된 채널 ID로 만든 유튜브 공식 피드 하나뿐이다.
+        """
+        raw_cid = channel_id if channel_id not in (None, "") else (self.store.settings.get("youtube_channel_id") or "")
+        try:
+            cid = youtube_replay.normalize_channel_id(raw_cid)
+        except youtube_replay.YouTubeURLError as exc:
+            raise ApiError(422, "invalid_channel_id", str(exc)) from exc
+        if not cid:
+            return {"ok": False, "channel_id": "", "videos": [], "count": 0, "cached": False,
+                    "message": "설정 → 유튜브 다시보기에 채널 ID(UC…)를 먼저 저장해 주세요."}
+        now = time.time()
+        with self._yt_lock:
+            cache = dict(self._yt_feed_cache)
+        if (not refresh and cache.get("channel_id") == cid and cache.get("videos")
+                and now - float(cache.get("fetched_at") or 0) < 300):
+            return {"ok": True, "channel_id": cid, "videos": cache["videos"], "count": len(cache["videos"]),
+                    "cached": True, "fetched_at": cache.get("at") or "",
+                    "message": "최근 유튜브 영상 " + str(len(cache["videos"])) + "개를 불러왔습니다."}
+        try:
+            videos = youtube_replay.fetch_feed(cid, timeout=youtube_replay.FEED_TIMEOUT_SEC)
+        except youtube_replay.YouTubeURLError as exc:
+            raise ApiError(422, "invalid_channel_id", str(exc)) from exc
+        except youtube_replay.FeedError as exc:
+            return {"ok": False, "channel_id": cid, "videos": [], "count": 0, "cached": False,
+                    "message": str(exc)}
+        at = datetime.now(KST).isoformat(timespec="seconds")
+        with self._yt_lock:
+            self._yt_feed_cache = {"channel_id": cid, "videos": videos, "fetched_at": time.time(), "at": at}
+        return {"ok": True, "channel_id": cid, "videos": videos, "count": len(videos),
+                "cached": False, "fetched_at": at,
+                "message": "최근 유튜브 영상 " + str(len(videos)) + "개를 불러왔습니다."}
 
     # ------------------------------------------------------------ 동기화 예약
     def sync_mode(self) -> str:
@@ -1390,6 +1430,54 @@ class Handler(BaseHTTPRequestHandler):
         clip = body.get("clip") if "clip" in body else body.get("evcr_clip")
         return {"cuesheet": ctx["app"].store.set_item_evcr_clip(
             ctx["params"]["date"], ctx["params"]["news"], ctx["params"]["item"], clip, actor)}
+
+    # ───────────────────────── v2.2.4 — 유튜브 다시보기 링크 · 채널 RSS 추천 ─────────────────────────
+    @route("PUT", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")/youtube")
+    def api_cue_youtube(self, ctx):
+        """큐시트 전체(방송) 유튜브 다시보기 링크 저장·수정·삭제 — 편집 권한자(cue.edit), 확정본도 허용."""
+        actor = need_desk(ctx, message="유튜브 링크는 데스크만 편집할 수 있습니다.")
+        body = ctx["body"] if isinstance(ctx["body"], dict) else {}
+        return {"cuesheet": ctx["app"].store.set_cue_youtube(
+            ctx["params"]["date"], ctx["params"]["news"], body.get("url"), actor)}
+
+    @route("POST", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")/items/(?P<item>[A-Za-z0-9_\-]+)/youtube")
+    def api_cue_item_youtube(self, ctx):
+        """큐시트 항목 하나의 유튜브 다시보기 링크 저장·수정·삭제 — 편집 권한자(cue.edit), 확정본도 허용."""
+        actor = need_desk(ctx, message="유튜브 링크는 데스크만 편집할 수 있습니다.")
+        body = ctx["body"] if isinstance(ctx["body"], dict) else {}
+        return {"cuesheet": ctx["app"].store.set_item_youtube(
+            ctx["params"]["date"], ctx["params"]["news"], ctx["params"]["item"], body.get("url"), actor)}
+
+    @route("GET", r"/api/cuesheets/(?P<date>" + DATE_RX + r")/(?P<news>" + NEWS_RX + r")/youtube-suggest")
+    def api_cue_youtube_suggest(self, ctx):
+        """v2.2.4 — 채널 RSS 최근 영상으로 전체 방송·항목별 유튜브 후보를 추천(저장하지 않음)."""
+        need_perm(ctx, "cues.view", "큐시트 보기 권한이 없습니다.")
+        app: App = ctx["app"]
+        cue = app.store.get_cuesheet(ctx["params"]["date"], ctx["params"]["news"], create=False)
+        feed = app.youtube_feed()
+        if not feed.get("ok"):
+            return {"ok": False, "channel_id": feed.get("channel_id", ""), "videos_count": 0,
+                    "broadcast": [], "items": [], "message": feed.get("message") or "유튜브 채널 정보를 가져오지 못했습니다."}
+        sug = youtube_replay.suggest_for_cue(cue, feed.get("videos") or [])
+        return {"ok": True, "channel_id": feed.get("channel_id", ""), "videos_count": sug.get("videos_count", 0),
+                "cached": bool(feed.get("cached")), "fetched_at": feed.get("fetched_at", ""),
+                "broadcast": sug.get("broadcast") or [], "items": sug.get("items") or [],
+                "message": feed.get("message") or ""}
+
+    @route("GET", r"/api/youtube/feed")
+    def api_youtube_feed_get(self, ctx):
+        """유튜브 채널 RSS 최근 15개 — channel_id 미지정이면 설정값, 실패도 친절한 JSON(ok:false)."""
+        need_perm(ctx, "cues.view", "큐시트 보기 권한이 없습니다.")
+        q = ctx["query"]
+        refresh = str(q.get("refresh") or "").strip().lower() in ("1", "true", "yes")
+        return ctx["app"].youtube_feed(q.get("channel_id") or None, refresh=refresh)
+
+    @route("POST", r"/api/youtube/feed")
+    def api_youtube_feed_post(self, ctx):
+        need_perm(ctx, "cues.view", "큐시트 보기 권한이 없습니다.")
+        body = ctx["body"] if isinstance(ctx["body"], dict) else {}
+        refresh = bool(body.get("refresh", True))
+        return ctx["app"].youtube_feed(body.get("channel_id") or None, refresh=refresh)
 
     @route("GET", r"/api/evcr/clips")
     def api_evcr_clips(self, ctx):

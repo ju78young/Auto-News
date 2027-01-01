@@ -56,6 +56,8 @@
     // v2.1.7 — B4 편집은 시트+우측 '선택 항목 편집' 패널(cueB4Sel) · 패널 접기(cueSideCollapsed)
     cueMode: cueModeFromStorage(),
     cueB4Sel: null, cueB4Row: null, deepItem: '', cuePoolCollapsed: false, cueSideCollapsed: false,
+    // v2.2.4 — 유튜브 다시보기 링크 모달·채널 RSS 추천
+    ytLink: null, ytSuggest: null,
     // v2.1.8 — E-VCR(Play-Recoder) 클립 목록·선택 모달
     evcr: { loaded: false, status: 'unconfigured', clips: [], count: 0, message: '', fetchedAt: '', serverUrl: '' },
     evcrItemId: null, evcrQ: '',
@@ -970,6 +972,7 @@
     const keys = Array.isArray(art.keywords) ? art.keywords : [];
     const atts = Array.isArray(art.attachments) ? art.attachments : [];
     const cgBadge = cgBadgeHtml(S.cgByArticle[art.id]);
+    const ytUrl = ytSafeUrl(art.youtube_url);
     box.innerHTML = `
       <div class="pv-title">${esc(art.title)}</div>
       <div class="pv-meta">
@@ -1001,6 +1004,7 @@
       ${clip ? `<div class="clip"><span class="muted">CLIP ID</span><b>${esc(clip)}</b></div>` : ''}
       ${keys.length ? `<div class="pv-kw"><span class="muted">키워드</span>${keys.map(k => `<span class="hook-pill">#${esc(k)}</span>`).join('')}</div>` : ''}
       <div class="row wrap" style="margin-top:4px">
+        ${ytUrl ? `<a class="btn tiny yt-watch" ${ytWatchAttrs(ytUrl)} title="유튜브 방송 영상 보기 — 새 탭"><span class="yt-play" aria-hidden="true">▶</span>방송 영상 보기</a>` : ''}
         <button type="button" class="btn tiny primary" id="art-side-edit">편집 열기</button>
         <button type="button" class="btn tiny" id="art-side-copytext">기사 복사</button>
         <button type="button" class="btn tiny ghost" id="art-side-copy">복사해 새 기사</button>
@@ -1405,7 +1409,8 @@
         + (author ? `<span>기자 ${esc(author)}</span>` : '')
         + `<span class="chip ${esc(st)}">${esc(STATUS_LABEL[st] || st)}</span>`
         + (breaking ? '<span class="chip breaking">속보</span>' : '')
-        + (embargo ? `<span class="chip embargo">엠바고 ${esc(embargoText(embargo))}</span>` : '');
+        + (embargo ? `<span class="chip embargo">엠바고 ${esc(embargoText(embargo))}</span>` : '')
+        + (ytSafeUrl(S.editing && S.editing.youtube_url) ? ` <a class="btn tiny yt-watch edpv-yt" ${ytWatchAttrs(ytSafeUrl(S.editing.youtube_url))} title="유튜브 방송 영상 보기 — 새 탭"><span class="yt-play" aria-hidden="true">▶</span>방송 영상 보기</a>` : '');
     }
     const aEl = $('#edpv-anchor');
     if (aEl) { aEl.textContent = anchor.trim() ? anchor : '앵커 멘트를 입력하면 여기에 그대로 보입니다.'; aEl.classList.toggle('empty', !anchor.trim()); }
@@ -2650,8 +2655,11 @@
     const noEdit = isDesk() ? '잠금된 큐시트 — 먼저 잠금 해제' : '데스크만 편집할 수 있습니다';
     const dis = (flag) => !writable || !!flag;
     const evcr = evcrClipOf(it);
+    const ytUrl = ytSafeUrl(it.youtube_url);
     const out = [
       { header: `No.${String(it.order || idx + 1).padStart(2, '0')} · ${String(it.title || '').slice(0, 28)}${it.skipped ? ' · SKIP' : ''}` },
+      ...(ytUrl ? [{ label: '▶ 유튜브 다시보기 열기', icon: '▶', action: () => window.open(ytUrl, '_blank', 'noopener,noreferrer') }] : []),
+      { label: ytUrl ? '유튜브 링크 수정…' : '유튜브 링크 설정…', icon: '▶', disabled: !can('cue.edit'), hint: can('cue.edit') ? '' : '데스크만 편집할 수 있습니다', action: () => openYtLinkModal('item', itemId) },
       { label: '위에 빈 줄 추가', icon: '＋', disabled: dis(), hint: writable ? '' : noEdit, action: () => cueInsertBlankAt(itemId, 'before') },
       { label: '아래에 빈 줄 추가', icon: '＋', disabled: dis(), hint: writable ? '' : noEdit, action: () => cueInsertBlankAt(itemId, 'after') },
       { label: '복제', icon: '⧉', disabled: dis(), hint: writable ? 'Ctrl+D' : noEdit, action: () => cueDuplicateItem(itemId) },
@@ -2683,7 +2691,12 @@
     ];
     if (S.cueUndo.length) out.push({ label: '되돌리기', icon: '↩', disabled: !writable, hint: 'Ctrl+Z' + (S.cueUndo[S.cueUndo.length - 1].label ? ' · ' + S.cueUndo[S.cueUndo.length - 1].label : ''), action: () => cueUndo() });
     if (blankRow) out.push({ label: '이 줄에 기사 넣기…', icon: '📄', disabled: !writable, action: () => openArticlePicker(null, 'append') });
+    const cueYt = ytSafeUrl((S.cue || {}).youtube_url);
+    if (cueYt) out.push({ label: '▶ 전체 방송 유튜브 다시보기 열기', icon: '▶', action: () => window.open(cueYt, '_blank', 'noopener,noreferrer') });
     out.push(
+      { label: cueYt ? '전체 방송 유튜브 링크 수정…' : '전체 방송 유튜브 링크 추가…', icon: '▶', disabled: !can('cue.edit'), action: () => openYtLinkModal('cue') },
+      { label: '유튜브 채널에서 다시보기 가져오기…', icon: '📺', action: () => openYtSuggestModal() },
+      { sep: true },
       { label: '맨 아래에 빈 줄 추가', icon: '＋', disabled: !writable, action: () => cueAppendBlank() },
       { label: '기사 추가 (기사 선택…)', icon: '📄', disabled: !writable, action: () => openArticlePicker(null, 'append') },
       { label: '비기사 항목 추가…', icon: '＋', disabled: !writable, action: () => openCustomItemSheet() },
@@ -2889,6 +2902,226 @@
       + '</button>';
   }
 
+  /* ───────────── v2.2.4 — 유튜브 다시보기 (전체 · 항목별 · 채널 RSS 추천) ─────────────
+     링크는 youtube.com·youtu.be 영상 주소만 허용한다(javascript:·data:·타 도메인 차단).
+     채널 RSS 후보는 [적용]을 눌러야만 저장된다 — 자동 덮어쓰기 없음. */
+  const YT_HOSTS = ['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be', 'youtube-nocookie.com', 'www.youtube-nocookie.com'];
+  function ytSafeUrl(raw) {
+    const s = String(raw || '').trim();
+    if (!s || /\s/.test(s)) return '';
+    let u; try { u = new URL(s); } catch (e) { return ''; }
+    if (!/^https?:$/.test(u.protocol)) return '';
+    if (u.username || u.password) return '';
+    const host = u.hostname.toLowerCase().replace(/\.$/, '');
+    if (!YT_HOSTS.includes(host)) return '';
+    let vid = '';
+    if (host === 'youtu.be') { const seg = u.pathname.split('/').filter(Boolean); vid = seg[0] || ''; }
+    else if (/^\/watch$/.test(u.pathname)) vid = u.searchParams.get('v') || '';
+    else if (host.indexOf('youtube-nocookie.com') >= 0) { const m = /^\/embed\/([A-Za-z0-9_-]+)/.exec(u.pathname); vid = m ? m[1] : ''; }
+    else { const m = /^\/(?:shorts|embed|live|v)\/([A-Za-z0-9_-]+)/.exec(u.pathname); vid = m ? m[1] : ''; }
+    if (!/^[A-Za-z0-9_-]{6,20}$/.test(vid)) return '';
+    const t = (u.searchParams.get('t') || '').trim();
+    const tOk = !!t && /^(?:\d{1,2}h)?(?:\d{1,3}m)?(?:\d{1,5}s?)?$/.test(t) && /\d/.test(t);
+    return 'https://www.youtube.com/watch?v=' + vid + (tOk ? '&t=' + t.slice(0, 12) : '');
+  }
+  function ytWatchAttrs(u) { return `href="${escAttr(u)}" target="_blank" rel="noopener noreferrer"`; }
+  function ytItemBadgeHtml(it) {
+    const u = ytSafeUrl(it && it.youtube_url);
+    if (!u) return '';
+    return `<a class="yt-badge" ${ytWatchAttrs(u)} title="이 항목 유튜브 다시보기 열기 — 새 탭" aria-label="이 항목 유튜브 다시보기 열기"><span class="yt-play" aria-hidden="true">▶</span><span class="yt-lbl">다시보기</span></a>`;
+  }
+  function ytCueBarHtml(c) {
+    const u = ytSafeUrl(c && c.youtube_url);
+    const edit = can('cue.edit');
+    const parts = [];
+    if (u) {
+      parts.push(`<a class="btn tiny yt-watch yt-watch-lg" ${ytWatchAttrs(u)} title="전체 방송 유튜브 다시보기 — 새 탭에서 열기"><span class="yt-play" aria-hidden="true">▶</span>유튜브 다시보기</a>`);
+    } else if (edit) {
+      parts.push('<button type="button" class="btn tiny soft yt-watch-add" data-yt-act="edit-cue" title="전체 방송 유튜브 다시보기 링크를 추가합니다"><span class="yt-play" aria-hidden="true">▶</span>유튜브 링크 추가</button>');
+    } else {
+      parts.push('<span class="yt-none hint tiny">유튜브 다시보기 링크가 아직 없습니다.</span>');
+    }
+    if (edit && u) parts.push('<button type="button" class="btn tiny soft" data-yt-act="edit-cue" title="전체 방송 유튜브 링크 수정">✏ 링크 수정</button>');
+    if (edit) parts.push('<button type="button" class="btn tiny ghost" data-yt-act="suggest" title="유튜브 채널 최근 영상에서 제목이 맞는 다시보기를 찾아 [적용]으로 저장">채널에서 가져오기</button>');
+    return `<span class="yt-bar-lbl"><span class="yt-play" aria-hidden="true">▶</span> 다시보기</span>` + parts.join('');
+  }
+  function renderCueYtBar(c) {
+    const bar = $('#cue-yt-bar');
+    if (bar) bar.innerHTML = ytCueBarHtml(c || {});
+  }
+  function openYtLinkModal(scope, itemId) {
+    if (!can('cue.edit')) return toast('유튜브 링크는 데스크만 편집할 수 있습니다.');
+    const it = scope === 'item' ? cueItemById(itemId) : null;
+    if (scope === 'item' && !it) return;
+    S.ytLink = { scope, itemId: itemId || null };
+    const cur = scope === 'item' ? (it.youtube_url || '') : ((S.cue || {}).youtube_url || '');
+    $('#yt-link-title').textContent = scope === 'item' ? ('No.' + String(it.order).padStart(2, '0') + ' 항목 유튜브 다시보기') : '전체 방송 유튜브 다시보기';
+    $('#yt-link-sub').textContent = scope === 'item' ? (it.title || '') : (((S.cue || {}).news_name || newsName(currentNews()) || '') + ' · ' + (S.cueDate || ''));
+    $('#yt-link-input').value = cur || '';
+    $('#yt-link-hint').textContent = '유튜브 영상 주소만 저장됩니다. 타임스탬프(t=120)는 그대로 보존합니다.';
+    $('#yt-link-remove').classList.toggle('hidden', !cur);
+    $('#yt-link-modal').classList.remove('hidden');
+    setTimeout(() => { const inp = $('#yt-link-input'); if (inp) { inp.focus(); inp.select(); } }, 30);
+  }
+  function closeYtLinkModal() {
+    S.ytLink = null;
+    const m = $('#yt-link-modal');
+    if (m) m.classList.add('hidden');
+  }
+  async function saveYtLink(rawValue) {
+    if (!S.ytLink) return false;
+    const raw = String(rawValue || '').trim();
+    let clean = '';
+    if (raw) {
+      clean = ytSafeUrl(raw);
+      if (!clean) {
+        $('#yt-link-hint').textContent = '유튜브(youtube.com · youtu.be) 영상 주소만 넣을 수 있습니다. 예: https://youtu.be/영상ID';
+        toast('유튜브 영상 주소만 넣을 수 있습니다.');
+        return false;
+      }
+    }
+    const link = S.ytLink;
+    try {
+      if (link.scope === 'item') S.cue = await API.setCueItemYoutube(S.cueDate, currentNews(), link.itemId, clean);
+      else S.cue = await API.setCueYoutube(S.cueDate, currentNews(), clean);
+    } catch (err) {
+      $('#yt-link-hint').textContent = (err && err.message) || '유튜브 링크를 저장하지 못했습니다.';
+      toast((err && err.message) || '유튜브 링크를 저장하지 못했습니다.');
+      return false;
+    }
+    closeYtLinkModal();
+    S.artCache = {};
+    renderCue();
+    if (S.selArticleId) selectArticlePreview(S.selArticleId);
+    toast(clean ? '유튜브 다시보기 링크를 저장했습니다.' : '유튜브 다시보기 링크를 삭제했습니다.');
+    return true;
+  }
+  function ytCandidateCardHtml(c, scope, itemId) {
+    const u = ytSafeUrl(c.url);
+    const applied = scope === 'item'
+      ? ytSafeUrl((cueItemById(itemId) || {}).youtube_url) === u
+      : ytSafeUrl((S.cue || {}).youtube_url) === u;
+    const exact = c.match_type === 'exact';
+    const pub = String(c.published || '').slice(0, 10);
+    return `<div class="yt-cand${exact ? ' exact' : ''}">
+      <div class="yt-cand-main">
+        <div class="yt-cand-title">${exact ? '<span class="yt-match exact">정확 일치</span>' : `<span class="yt-match">${esc(c.match_label || '유사')}</span>`} ${esc(c.title || '')}</div>
+        <div class="yt-cand-meta">${pub ? esc(pub) + ' · ' : ''}유사도 ${Math.round((Number(c.score) || 0) * 100)}%${applied ? ' · <b class="yt-applied">적용됨</b>' : ''}</div>
+      </div>
+      <div class="yt-cand-btns">
+        ${u ? `<a class="btn tiny ghost" ${ytWatchAttrs(u)} title="새 탭에서 열어 확인">▶ 열기</a>` : ''}
+        <button type="button" class="btn tiny ${applied ? '' : 'primary'}" data-yt-apply="1" data-yt-scope="${scope}" data-yt-item="${escAttr(itemId || '')}" data-yt-url="${escAttr(u)}" ${applied || !u ? 'disabled' : ''}>${applied ? '적용됨' : '적용'}</button>
+      </div>
+    </div>`;
+  }
+  function renderYtSuggestModal(r) {
+    const body = $('#yt-suggest-body');
+    if (!body) return;
+    r = r || {};
+    if (!r.ok) {
+      body.innerHTML = `<div class="yt-sg-empty"><div class="yt-sg-ico" aria-hidden="true">▶</div>
+        <b>채널에서 다시보기를 가져오지 못했습니다</b>
+        <p>${esc(r.message || '유튜브 채널 정보를 가져오지 못했습니다.')}</p>
+        <p class="hint tiny">인터넷 연결·사내망 차단을 확인하거나, 설정 → 유튜브 다시보기에 채널 ID(UC… 24자)를 저장해 주세요. 링크는 [유튜브 링크 추가]로 직접 넣을 수도 있습니다.</p></div>`;
+      $('#yt-suggest-foot').textContent = '';
+      return;
+    }
+    const b = r.broadcast || [];
+    const items = r.items || [];
+    let html = '';
+    html += `<section class="yt-sg-sec"><div class="yt-sg-h"><b>전체 방송 후보</b><span>${b.length}건 · 날짜·프로그램명·제목 비교</span></div>`;
+    html += b.length ? b.map(c => ytCandidateCardHtml(c, 'cue', '')).join('')
+      : '<p class="yt-sg-none">큐시트 날짜·프로그램명과 맞는 전체 방송 영상을 찾지 못했습니다. [유튜브 링크 추가]로 직접 넣을 수 있습니다.</p>';
+    html += '</section>';
+    html += `<section class="yt-sg-sec"><div class="yt-sg-h"><b>항목별 후보</b><span>${items.length}개 항목 · 제목이 같으면 <b>정확 일치</b> 우선</span></div>`;
+    if (!items.length) html += '<p class="yt-sg-none">큐시트 항목 제목과 맞는 영상을 찾지 못했습니다.</p>';
+    items.forEach(group => {
+      html += `<div class="yt-sg-item"><div class="yt-sg-item-h"><span class="yt-sg-no">No.${String(group.order || '').padStart(2, '0')}</span><b>${esc(group.title || '')}</b></div>`
+        + (group.candidates || []).map(c => ytCandidateCardHtml(c, 'item', group.item_id)).join('') + '</div>';
+    });
+    html += '</section>';
+    body.innerHTML = html;
+    const at = String(r.fetched_at || '').replace('T', ' ').slice(0, 16);
+    $('#yt-suggest-foot').textContent = `최근 영상 ${r.videos_count || 0}개 비교${at ? ' · ' + at : ''} · [적용]을 누르면 바로 저장됩니다(자동 저장 없음)`;
+  }
+  async function openYtSuggestModal() {
+    const m = $('#yt-suggest-modal');
+    if (!m) return;
+    m.classList.remove('hidden');
+    $('#yt-suggest-sub').textContent = (((S.cue || {}).news_name || newsName(currentNews()) || '') + ' · ' + (S.cueDate || '') + ' — [적용]을 눌러야 저장됩니다');
+    $('#yt-suggest-body').innerHTML = '<div class="yt-sg-loading"><span class="yt-spin" aria-hidden="true">▶</span> 유튜브 채널의 최근 영상을 확인하는 중… <i>(최대 6초)</i></div>';
+    $('#yt-suggest-foot').textContent = '';
+    let r = null;
+    try { r = await API.youtubeSuggest(S.cueDate, currentNews()); }
+    catch (e) { r = { ok: false, message: (e && e.message) || '유튜브 채널 정보를 가져오지 못했습니다.' }; }
+    if (!r || typeof r !== 'object') r = { ok: false, message: '유튜브 채널 정보를 가져오지 못했습니다.' };
+    S.ytSuggest = r;
+    renderYtSuggestModal(r);
+  }
+  function closeYtSuggestModal() {
+    S.ytSuggest = null;
+    const m = $('#yt-suggest-modal');
+    if (m) m.classList.add('hidden');
+  }
+  async function applyYtSuggestion(btn) {
+    if (!can('cue.edit')) return toast('유튜브 링크는 데스크만 편집할 수 있습니다.');
+    const url = ytSafeUrl(btn.dataset.ytUrl);
+    const scope = btn.dataset.ytScope === 'item' ? 'item' : 'cue';
+    const itemId = btn.dataset.ytItem || '';
+    if (!url) return toast('올바른 유튜브 주소가 아닙니다.');
+    btn.disabled = true;
+    try {
+      if (scope === 'item') S.cue = await API.setCueItemYoutube(S.cueDate, currentNews(), itemId, url);
+      else S.cue = await API.setCueYoutube(S.cueDate, currentNews(), url);
+    } catch (err) {
+      btn.disabled = false;
+      return toast((err && err.message) || '유튜브 링크를 적용하지 못했습니다.');
+    }
+    S.artCache = {};
+    renderCue();
+    renderYtSuggestModal(Object.assign({}, S.ytSuggest || {}, { ok: true }));
+    toast(scope === 'item' ? '항목에 유튜브 다시보기 링크를 적용했습니다.' : '전체 방송 유튜브 다시보기를 적용했습니다.');
+  }
+  function bindYoutubeReplay() {
+    const bar = $('#cue-yt-bar');
+    if (bar) bar.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-yt-act]');
+      if (!b) return;
+      if (b.dataset.ytAct === 'edit-cue') openYtLinkModal('cue');
+      else if (b.dataset.ytAct === 'suggest') openYtSuggestModal();
+    });
+    const linkModal = $('#yt-link-modal');
+    if (linkModal) {
+      $('#yt-link-close').addEventListener('click', closeYtLinkModal);
+      $('#yt-link-cancel').addEventListener('click', closeYtLinkModal);
+      linkModal.addEventListener('click', (e) => { if (e.target === linkModal) closeYtLinkModal(); });
+      $('#yt-link-save').addEventListener('click', guard(async () => { await saveYtLink($('#yt-link-input').value); }));
+      $('#yt-link-remove').addEventListener('click', guard(async () => { await saveYtLink(''); }));
+      $('#yt-link-input').addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); $('#yt-link-save').click(); }
+        else if (e.key === 'Escape') { e.preventDefault(); closeYtLinkModal(); }
+      });
+    }
+    const sgModal = $('#yt-suggest-modal');
+    if (sgModal) {
+      $('#yt-suggest-close').addEventListener('click', closeYtSuggestModal);
+      $('#yt-suggest-close2').addEventListener('click', closeYtSuggestModal);
+      sgModal.addEventListener('click', (e) => { if (e.target === sgModal) closeYtSuggestModal(); });
+      $('#yt-suggest-refresh').addEventListener('click', guard(async () => { await openYtSuggestModal(); }));
+      $('#yt-suggest-body').addEventListener('click', guard(async (e) => {
+        const b = e.target.closest('[data-yt-apply]');
+        if (b && !b.disabled) await applyYtSuggestion(b);
+      }));
+    }
+    const side = $('#cue-side');
+    if (side) side.addEventListener('click', (e) => {
+      const b = e.target.closest('#cue-side-yt');
+      if (!b) return;
+      const id = S.selItemId;
+      if (id) openYtLinkModal('item', id);
+    });
+  }
+
   function renderCue() {
     const c = S.cue || { items: [] };
     const locked = !!(c.locked || c.status === 'confirmed');
@@ -2970,6 +3203,7 @@
 
     // v2.2.1 — 큐시트 표 바로 위 액션 바: 간결한 시간 표시 + 전송 시각 배지
     renderCueActionbar(c, used, target);
+    renderCueYtBar(c);
     // BACK-TIMING · 오른쪽 패널 · 팔레트 활성 표시
     renderBtBar(c);
     renderBreakingBanner(c);
@@ -3015,6 +3249,7 @@
             <span class="num">${String(i + 1).padStart(2, '0')}</span>
             <span class="rtime" title="소요 시간 · 누적 시작"><i>소요</i><b>${isPh ? '—' : mmss(it.duration_sec)}</b><i>누적</i><b>${mmss(start)}</b></span>
             ${titleHtml}
+            ${ytItemBadgeHtml(it)}
             ${it.skipped ? '<span class="chip skipchip" title="SKIP(보류) — 누적·실방송·초과/여유에서 제외">SKIP</span>' : ''}
             ${it.embargo_at ? `<span class="chip embargo"><svg class="ic"><use href="#i-clock"/></svg>${esc(embargoText(it.embargo_at))}</span>` : ''}
             ${it.subtitle_count ? `<span class="chip cc"><svg class="ic"><use href="#i-cc"/></svg>${it.subtitle_count}</span>` : ''}
@@ -3091,7 +3326,8 @@
       <div class="pv-sec"><div class="pv-h">리포트 본문</div><div class="pv-body pv-script${String(art.body || '').trim() ? '' : ' empty'}">${String(art.body || '').trim() ? esc(art.body) : '본문이 없습니다.'}</div></div>
       <div class="pv-sec"><div class="pv-h">자막 · 수퍼 <span class="pv-sec-n">${subs.length}</span></div>${pvSubtitlesHtml(subs)}</div>
       ${atts.length ? `<div class="pv-sec"><div class="pv-h">첨부 사진 <span class="pv-sec-n">${atts.length}</span></div>${pvAttachmentsHtml(atts, '')}</div>` : ''}
-      ${keys.length ? `<div class="pv-kw"><span class="muted">키워드</span>${keys.map(k => `<span class="hook-pill">#${esc(k)}</span>`).join('')}</div>` : ''}`;
+      ${keys.length ? `<div class="pv-kw"><span class="muted">키워드</span>${keys.map(k => `<span class="hook-pill">#${esc(k)}</span>`).join('')}</div>` : ''}
+      ${ytSafeUrl(art.youtube_url) ? `<div class="row wrap" style="margin-top:4px"><a class="btn tiny yt-watch" ${ytWatchAttrs(ytSafeUrl(art.youtube_url))} title="유튜브 방송 영상 보기 — 새 탭"><span class="yt-play" aria-hidden="true">▶</span>방송 영상 보기</a></div>` : ''}`;
   }
   async function selectPickPreview(articleId) {
     S.pickPreviewId = articleId;
@@ -3121,7 +3357,9 @@
     if (noEl) noEl.textContent = `No.${it.order}`;
     if (it.custom || !it.article_id) {
       const phHint = it.placeholder ? '클릭해서 기사를 고르면 제목·소요·기자·기본 배지가 바로 채워집니다.' : (it.note || '비기사 항목입니다.');
-      box.innerHTML = `<div class="pv-title">${esc(it.title)}</div><div class="pv-meta"><span class="badge">–</span><span>${esc(it.fmt_label || it.type || '비기사')}</span><span>${esc(it.placeholder ? '기사 선택 대기' : (it.duration_text || ''))}</span><span>${it.mic_on ? 'MIC ON' : 'MIC OFF'}</span></div><div class="pv-body"><p>${esc(phHint)}</p></div>`;
+      const ytCustom = ytSafeUrl(it.youtube_url);
+      box.innerHTML = `<div class="pv-title">${esc(it.title)}</div><div class="pv-meta"><span class="badge">–</span><span>${esc(it.fmt_label || it.type || '비기사')}</span><span>${esc(it.placeholder ? '기사 선택 대기' : (it.duration_text || ''))}</span><span>${it.mic_on ? 'MIC ON' : 'MIC OFF'}</span></div><div class="pv-body"><p>${esc(phHint)}</p></div>`
+        + `<div class="row wrap" style="margin-top:4px">${ytCustom ? `<a class="btn tiny yt-watch" ${ytWatchAttrs(ytCustom)} title="유튜브 방송 영상 보기 — 새 탭"><span class="yt-play" aria-hidden="true">▶</span>방송 영상 보기</a>` : ''}${can('cue.edit') && !it.placeholder ? `<button type="button" class="btn tiny soft" id="cue-side-yt">${ytCustom ? '✏ 유튜브 링크' : '＋ 유튜브 링크'}</button>` : ''}</div>`;
       return;
     }
     // RBAC 유지 — 기사 보기 권한이 없는 사용자(아나운서 등)에게는 본문을 노출하지 않는다
@@ -3163,6 +3401,7 @@
     }
     if (S.selItemId !== it.id) return;
     const canEdit = isDesk() || art.author_id === (S.me || {}).id;
+    const ytUrl = ytSafeUrl(it.youtube_url) || ytSafeUrl(art.youtube_url);
     box.innerHTML = `<div class="pv-title">${esc(art.title || it.title)}</div>
       <div class="pv-meta">
         <span class="badge ${esc(ART_BADGE(art.type || it.type))}">${esc(art.type || it.type || '기사')}</span>
@@ -3195,8 +3434,10 @@
       ${keys.length ? `<div class="pv-kw"><span class="muted">키워드</span>${keys.map(k => `<span class="hook-pill">#${esc(k)}</span>`).join('')}</div>` : ''}
       <div class="his" id="cue-side-history">${revHtml}</div>
       <div class="row wrap" style="margin-top:4px">
+        ${ytUrl ? `<a class="btn tiny yt-watch" ${ytWatchAttrs(ytUrl)} title="유튜브 방송 영상 보기 — 새 탭"><span class="yt-play" aria-hidden="true">▶</span>방송 영상 보기</a>` : ''}
         <button type="button" class="btn tiny primary" id="cue-side-edit" ${canEdit ? '' : 'disabled title="본인 기사나 데스크만 수정할 수 있습니다"'}>기사 수정</button>
         <button type="button" class="btn tiny" id="cue-side-copytext">기사 복사</button>
+        ${can('cue.edit') ? `<button type="button" class="btn tiny soft" id="cue-side-yt" title="이 항목의 유튜브 다시보기 링크 설정">${ytUrl ? '✏ 유튜브 링크' : '＋ 유튜브 링크'}</button>` : ''}
       </div>`;
     const hist = $('#cue-side-history');
     if (hist) $$('[data-side-restore]', hist).forEach(btn => btn.addEventListener('click', guard(async () => {
@@ -3804,6 +4045,16 @@
         </div>
         <div class="b4s-evcr-meta">${evcrMeta}</div>
       </section>`;
+    // v2.2.4 — 항목 유튜브 다시보기 링크(확정·방송완료된 큐시트에서도 편집 권한자는 고칠 수 있다)
+    const ytU = ytSafeUrl(it.youtube_url);
+    const ytHtml = `
+      <section class="b4s-sec b4s-yt${ytU ? ' on' : ''}" data-b4s-yt>
+        <div class="b4s-sec-h"><b>유튜브 다시보기</b><span>${ytU ? '링크 있음' : '링크 없음'}</span></div>
+        <div class="b4s-yt-state">${ytU ? `<a class="yt-watch b4s-yt-link" ${ytWatchAttrs(ytU)} title="새 탭에서 방송 영상 보기"><span class="yt-play" aria-hidden="true">▶</span>방송 영상 보기</a>` : '<span class="hint tiny">이 항목의 유튜브 링크가 아직 없습니다.</span>'}</div>
+        <div class="b4s-evcr-btns">
+          ${can('cue.edit') ? `<button type="button" class="b4s-btn${ytU ? '' : ' primary'}" data-b4s="yt-edit">${ytU ? '✏ 링크 수정…' : '유튜브 링크 설정…'}</button>` : ''}
+        </div>
+      </section>`;
     const groupsHtml = NDC.SYMBOL_GROUPS.map(g => {
       const active = st.group === g.id;
       const syms = g.keys.map(k => {
@@ -3818,6 +4069,7 @@
     body.innerHTML = `
       <div class="b4s-item"><span class="b4s-no">No.${String(it.order).padStart(2, '0')}</span><b class="b4s-name" title="${escAttr(it.title || '')}">${esc(it.title || '(제목 없음)')}</b></div>
       ${evcrHtml}
+      ${ytHtml}
       <section class="b4s-sec${st.group === 'video' ? ' active' : ''}">
         <div class="b4s-sec-h"><b>아나운서</b><span>VIDEO 칸 — 누가 읽는지</span></div>
         <div class="b4s-anchors">${anchorHtml}</div>
@@ -4050,6 +4302,7 @@
         <label class="field"><span>기자</span><input id="b4rf-author" value="${escAttr(it.author || '')}" ${it.custom ? '' : 'disabled'}></label>
         <label class="field"><span>슬레이트(S)</span><input id="b4rf-slate" value="${escAttr(it.slate || '')}" maxlength="6" inputmode="numeric"></label>
         <label class="field wide"><span>비고</span><textarea id="b4rf-note" rows="2" placeholder="비고 · 특이사항">${esc(it.note || '')}</textarea></label>
+        <label class="field wide"><span>유튜브 다시보기 링크 (선택 · youtube.com · youtu.be 영상 주소)</span><input id="b4rf-youtube" value="${escAttr(ytSafeUrl(it.youtube_url))}" placeholder="https://www.youtube.com/watch?v=…" autocapitalize="off" spellcheck="false"></label>
       </div>
       <div class="b4rf-flags">
         <button type="button" class="b4rf-flag${it.breaking ? ' on' : ''}" data-b4rf="breaking">🚨 속보</button>
@@ -4096,6 +4349,7 @@
       slate: ($('#b4rf-slate').value || '').trim().slice(0, 6),
       breaking: flagOn('breaking'), float: flagOn('float'), break: flagOn('break'), prompter: flagOn('prompter'),
       skipped: flagOn('skipped'),
+      youtube_url: ($('#b4rf-youtube').value || '').trim(),
     };
     patch.row_kind = patch.float ? 'float' : (patch.break ? 'break' : '');
     if (it.custom) {
@@ -4257,6 +4511,7 @@
       const act = tg.dataset.b4s;
       if (!act) return;
       if (act === 'vcr') { if (st) await toggleB4Vcr(st.itemId); return; }
+      if (act === 'yt-edit') { if (st) openYtLinkModal('item', st.itemId); return; }
       if (act === 'clear-group') { await clearB4Group(tg.dataset.group); return; }
       if (act === 'clear') { closeB4Panel(); return; }
       if (act === 'rowedit') { if (st) openB4RowModal(st.itemId); return; }
@@ -4684,6 +4939,7 @@
         ${keys.length ? `<div class="pv-kw"><span class="muted">키워드</span>${keys.map(k => `<span class="hook-pill">#${esc(k)}</span>`).join('')}</div>` : ''}
       </div>
       <div class="apd-actions">
+        ${ytSafeUrl(art.youtube_url) ? `<a class="btn yt-watch" ${ytWatchAttrs(ytSafeUrl(art.youtube_url))} title="유튜브 방송 영상 보기 — 새 탭"><span class="yt-play" aria-hidden="true">▶</span>방송 영상 보기</a>` : ''}
         <button type="button" class="btn primary" id="ap-detail-choose" ${used ? 'disabled title="이미 다른 행에 편성된 기사입니다"' : ''}><svg class="ic"><use href="#i-plus"/></svg>이 기사로 편성</button>
         <button type="button" class="btn" id="ap-detail-edit">기사 수정</button>
         <button type="button" class="btn ghost" id="ap-detail-cancel">취소</button>
@@ -8131,6 +8387,7 @@ NEWSDESK_GOOGLE_CLIENT_ID / NEWSDESK_GOOGLE_CLIENT_SECRET 환경변수를 설정
     setv('#set-imap-user', inbox.imap_user || ''); setc('#set-imap-enabled', inbox.imap_enabled);
     const evcr = s.evcr || {};
     setv('#evcr-server-url', evcr.server_url || '');
+    setv('#set-youtube-channel', s.youtube_channel_id || (s.public && s.public.youtube_channel_id) || '');
     renderCustomIcons();
     renderSettingsUbcStatus();
     renderEvcrSettings();
@@ -8196,6 +8453,43 @@ NEWSDESK_GOOGLE_CLIENT_ID / NEWSDESK_GOOGLE_CLIENT_SECRET 환경변수를 설정
       const E = await refreshEvcrSettings(true);
       toast(E.status === 'connected' ? ('E-VCR 연결됨 · 클립 ' + (E.count || 0) + '개') : (E.message || 'E-VCR 서버에 연결하지 못했습니다.'));
     }));
+    // v2.2.4 — 유튜브 다시보기 채널 ID 저장 · 최근 영상 확인
+    const ytSaveBtn = $('#set-youtube-save');
+    if (ytSaveBtn) ytSaveBtn.addEventListener('click', guard(async () => {
+      const raw = ($('#set-youtube-channel').value || '').trim();
+      const res = $('#set-youtube-result');
+      try {
+        S.settings = await API.saveSettings({ youtube_channel_id: raw });
+        const saved = (S.settings && S.settings.youtube_channel_id) || '';
+        const inp = $('#set-youtube-channel'); if (inp) inp.value = saved;
+        if (res) res.textContent = saved ? ('유튜브 채널 ID를 저장했습니다: ' + saved) : '채널 ID를 비웠습니다 — 자동 가져오기를 쓰지 않습니다.';
+        toast(saved ? '유튜브 채널 ID를 저장했습니다.' : '유튜브 채널 ID를 비웠습니다.');
+      } catch (e) {
+        if (res) res.textContent = (e && e.message) || '채널 ID를 저장하지 못했습니다.';
+        toast((e && e.message) || '채널 ID를 저장하지 못했습니다.');
+      }
+    }));
+    const ytTestBtn = $('#set-youtube-test');
+    if (ytTestBtn) ytTestBtn.addEventListener('click', guard(async () => {
+      const res = $('#set-youtube-result');
+      const raw = ($('#set-youtube-channel').value || '').trim();
+      const saved = (S.settings && S.settings.youtube_channel_id) || '';
+      if (raw !== saved) {
+        try { S.settings = await API.saveSettings({ youtube_channel_id: raw }); }
+        catch (e) { if (res) res.textContent = (e && e.message) || '채널 ID를 저장하지 못했습니다.'; return; }
+      }
+      if (res) res.textContent = '유튜브 채널의 최근 영상을 확인하는 중…';
+      let r = null;
+      try { r = await API.youtubeFeed(true); }
+      catch (e) { r = { ok: false, message: (e && e.message) || '유튜브 채널 정보를 가져오지 못했습니다.' }; }
+      if (!r || !r.ok) {
+        if (res) res.textContent = (r && r.message) || '유튜브 채널 정보를 가져오지 못했습니다.';
+        return toast((r && r.message) || '유튜브 채널 정보를 가져오지 못했습니다.');
+      }
+      const first = (r.videos || [])[0];
+      if (res) res.textContent = '최근 영상 ' + (r.count || (r.videos || []).length) + '개를 불러왔습니다.' + (first ? (' 첫 영상: ' + first.title) : '');
+      toast('유튜브 채널 영상 ' + (r.count || (r.videos || []).length) + '개를 불러왔습니다.');
+    }));
     const icoFile = $('#ico-file');
     let icoDataUrl = '';
     if (icoFile) icoFile.addEventListener('change', () => {
@@ -8229,6 +8523,7 @@ NEWSDESK_GOOGLE_CLIENT_ID / NEWSDESK_GOOGLE_CLIENT_SECRET 환경변수를 설정
     bindEditor();
     bindCue();
     bindContextMenu();
+    bindYoutubeReplay();
     bindArticleAndIconPickers();
     bindPlan();
     bindNotices();

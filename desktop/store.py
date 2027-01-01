@@ -35,6 +35,7 @@ import demo_samples
 import evcr_bridge
 import exporters
 import icons
+import youtube_replay
 
 KST = timezone(timedelta(hours=9))
 
@@ -358,6 +359,8 @@ DEFAULT_SETTINGS = {
     "evcr": {"server_url": "", "timeout_sec": 3, "cache_sec": 30},
     # v2.2.1 — 큐시트 제작진 사전 명단(작성자·아나운서·TD·뉴스PD)
     "crew_presets": [],
+    # v2.2.4 — 유튜브 다시보기 채널 RSS(선택). 비어 있으면 자동 가져오기를 쓰지 않는다.
+    "youtube_channel_id": "",
 }
 
 
@@ -397,6 +400,14 @@ class Locked(StoreError):
 
 class Unauthorized(StoreError):
     status, code = 401, "unauthorized"
+
+
+def _validate_youtube_url(raw) -> str:
+    """v2.2.4 — 유튜브 다시보기 링크 검증(빈 값 허용). 잘못되면 ValidationError."""
+    try:
+        return youtube_replay.validate_youtube_url(raw)
+    except youtube_replay.YouTubeURLError as exc:
+        raise ValidationError(str(exc)) from exc
 
 
 # ---------------------------------------------------------------- 도우미
@@ -990,6 +1001,7 @@ class Store:
                    "model": str(ai_cfg.get("model") or "bge-m3"),
                    "timeout_sec": float(ai_cfg.get("timeout_sec") or 1.5)},
             "crew_presets": self.crew_presets(),
+            "youtube_channel_id": str(s.get("youtube_channel_id") or ""),
         }
 
     # v2.2.1 — 제작진 사전 명단(설정에 저장 · 데스크가 편집)
@@ -1034,6 +1046,13 @@ class Store:
             if "main_server" in patch:
                 # v2.0.2 — 메인 서버 IP/주소(192.168.0.10:8765). 상단 메인/원격 배지 판정에 쓴다.
                 self._settings["main_server"] = str(patch["main_server"] or "").strip()[:120]
+            if "youtube_channel_id" in patch:
+                # v2.2.4 — 유튜브 채널 RSS 자동 가져오기용 채널 ID(UC + 22자). 비우면 끔.
+                raw_cid = str(patch["youtube_channel_id"] or "").strip()
+                try:
+                    self._settings["youtube_channel_id"] = youtube_replay.normalize_channel_id(raw_cid)
+                except youtube_replay.YouTubeURLError as exc:
+                    raise ValidationError(str(exc)) from exc
             if "drive" in patch and isinstance(patch["drive"], dict):
                 for k, v in patch["drive"].items():
                     if k in self._settings["drive"]:
@@ -1440,7 +1459,10 @@ class Store:
 
     def get_article_public(self, article_id: str, actor: dict | None = None) -> dict:
         doc = self.get_article(article_id)
-        return {**doc, "attachments": self._public_attachments(doc.get("attachments")),
+        # v2.2.4 — 이 기사가 편성된 큐시트 항목에 유튜브 링크가 있으면 기사 보기에도 `▶ 방송 영상 보기` 로 쓴다.
+        yt = youtube_replay.safe_youtube_url(doc.get("youtube_url")) or self.article_youtube_url(article_id)
+        return {**doc, "youtube_url": yt,
+                "attachments": self._public_attachments(doc.get("attachments")),
                 "lock": self._lock_for(article_id, actor)}
 
     def list_articles(self, q: str = "", author: str = "", date: str = "", type_: str = "",
@@ -1459,6 +1481,7 @@ class Store:
             parse_date(date_to)
         items = []
         locks = {aid: self._fresh_lock(e) for aid, e in self._load_locks()["locks"].items()}
+        cue_yt_map: dict[str, str] | None = None
         for doc in self._iter_articles():
             if author and author not in (doc.get("author") or ""):
                 continue
@@ -1483,6 +1506,12 @@ class Store:
                 if not all(tok in hay for tok in q.split()):
                     continue
             summary = self._article_summary(doc, actor)
+            if not summary.get("youtube_url"):
+                if cue_yt_map is None:
+                    cue_yt_map = self._cue_youtube_map()
+                cue_yt = cue_yt_map.get(doc["id"], "")
+                if cue_yt:
+                    summary["youtube_url"] = cue_yt
             lock = locks.get(doc["id"])
             if lock:
                 summary["lock"] = {"user_id": lock.get("user_id"), "name": lock.get("name"),
@@ -1517,6 +1546,7 @@ class Store:
             "attachment_count": len(doc.get("attachments") or []),
             "is_demo": bool(doc.get("is_demo")),
             "is_sample": bool(doc.get("is_sample")),
+            "youtube_url": youtube_replay.safe_youtube_url(doc.get("youtube_url")),
             "outputs": doc.get("outputs") or _clean_outputs({}),
         }
 
@@ -1558,6 +1588,7 @@ class Store:
             "breaking": bool(payload.get("breaking")),
             "duration_sec": duration, "duration_manual": bool(manual),
             "subtitles": subtitles, "embargo_at": embargo, "memo": memo,
+            "youtube_url": _validate_youtube_url(payload.get("youtube_url")),
             "outputs": outputs,
             "attachments": self._clean_attachments(payload.get("attachments"), limit=ATTACHMENT_MAX_PER_ARTICLE,
                                                    label="기사"),
@@ -3034,6 +3065,7 @@ class Store:
                 "subtitle_count": doc.get("subtitle_count", 0),
                 "target_sec": doc.get("target_sec", 0), "updated_at": doc.get("updated_at"),
                 "staff": doc.get("staff") or normalize_staff(doc),
+                "youtube_url": youtube_replay.safe_youtube_url(doc.get("youtube_url")),
             })
         out.sort(key=lambda d: (d["date"], d.get("news_id", "")), reverse=True)
         return out[:limit]
@@ -3082,6 +3114,8 @@ class Store:
             it["evcr_clip"] = evcr_bridge.clean_cue_clip(it.get("evcr_clip"))
             it["evcr_slot"] = "assigned" if it["evcr_clip"] else "empty"
             it["note"] = str(it.get("note") or "")[:300]
+            # v2.2.4 — 항목별 유튜브 다시보기 링크(허용된 유튜브 영상 주소만 남긴다)
+            it["youtube_url"] = youtube_replay.safe_youtube_url(it.get("youtube_url"))
             # v2.0.2 UX — 원고 사본(앵커·본문)·원본 기사 판 번호(옛 큐시트에는 없으므로 빈 값 허용)
             it["anchor"] = str(it.get("anchor") or "")[:20000]
             it["body"] = str(it.get("body") or "")[:60000]
@@ -3201,6 +3235,8 @@ class Store:
             doc["diff_text"] = ""
             doc["diff_state"] = "none"
         doc["staff"] = normalize_staff(doc)
+        # v2.2.4 — 큐시트 전체(방송) 유튜브 다시보기 링크
+        doc["youtube_url"] = youtube_replay.safe_youtube_url(doc.get("youtube_url"))
         doc.setdefault("status", "draft")
         doc.setdefault("locked", False)
         prog = None
@@ -3238,7 +3274,9 @@ class Store:
             "note": str(base.get("note", ""))[:300],
             "subtitles": _clean_subtitles(art.get("subtitles")),
             "embargo_at": str(art.get("embargo_at") or ""),
-            # v2.0.2 UX — 기사 원본의 최신 원고를 큐시트 행에도 함께 보관한다(원본 추적용 article_id 유지).
+            # v2.2.4 — 항목별 유튜브 다시보기 링크(기존 항목에 있으면 유지, 없으면 원본 기사 링크)
+            "youtube_url": youtube_replay.safe_youtube_url(
+                base.get("youtube_url") if "youtube_url" in base else art.get("youtube_url")),
             # 기사가 수정되면 _sync_article_to_cuesheets 가 이 사본들을 즉시 맞춘다.
             "anchor": str(art.get("anchor") or ""),
             "body": str(art.get("body") or ""),
@@ -3309,6 +3347,8 @@ class Store:
             "anchor": str(raw.get("anchor") if "anchor" in raw else base.get("anchor") or "")[:20000],
             "body": str(raw.get("body") if "body" in raw else base.get("body") or "")[:60000],
             "subtitles": [], "embargo_at": "",
+            "youtube_url": youtube_replay.safe_youtube_url(
+                raw.get("youtube_url") if "youtube_url" in raw else base.get("youtube_url")),
             "fmt": str(raw.get("fmt") if "fmt" in raw else base.get("fmt") or ""),
             "placeholder": bool(raw.get("placeholder") if "placeholder" in raw else base.get("placeholder")),
             "mic": str(raw.get("mic") if "mic" in raw else base.get("mic_override") or ""),
@@ -3355,7 +3395,7 @@ class Store:
                                       "breaking", "author", "clip_id", "read", "audio",
                                       "prompter", "slate", "icons", "float", "break", "row_kind",
                                       "fmt", "placeholder", "mic", "anchor", "body", "symbols", "evcr_clip",
-                                      "skipped"):
+                                      "skipped", "youtube_url"):
                                 if k in raw:
                                     merged[k] = raw[k]
                             if "mic" not in raw:
@@ -3370,7 +3410,7 @@ class Store:
                     merged = dict(base)
                     for k in ("status", "note", "breaking", "read", "audio", "prompter", "slate",
                               "icons", "float", "break", "row_kind", "fmt", "mic", "symbols", "evcr_clip",
-                              "skipped"):
+                              "skipped", "youtube_url"):
                         if k in raw:
                             merged[k] = raw[k]
                     if "mic" not in raw:
@@ -3418,6 +3458,7 @@ class Store:
                 "staff": staff,
                 "title": str(payload.get("title", current.get("title", "")) or "")[:80],
                 "target_sec": payload.get("target_sec", current.get("target_sec", 0)),
+                "youtube_url": _validate_youtube_url(payload.get("youtube_url", current.get("youtube_url", ""))),
                 "status": "draft",
                 "locked": False,
                 "updated_at": now_iso(),
@@ -3915,6 +3956,72 @@ class Store:
             return self._write_cue(doc, actor, {
                 "action": "breaking_on" if on else "breaking_clear",
                 "title": target.get("title", ""), "item_id": target["id"], "breaking": on})
+
+    # ───────────────────────── v2.2.4 — 유튜브 다시보기 링크 ─────────────────────────
+    def set_cue_youtube(self, date: str, news_id: str | None, url, actor: dict) -> dict:
+        """큐시트 전체(방송) 유튜브 다시보기 링크 저장·수정·삭제(빈 값).
+
+        방송이 끝나 확정·방송완료된 큐시트에도 편집 권한자(cue.edit)는 언제든 링크를 넣고 고칠 수 있다.
+        잠금과는 무관하게 허용하되, 권한 검사는 반드시 여기서 한다.
+        """
+        self._require_perm(actor, "cue.edit", "유튜브 링크는 데스크만 편집할 수 있습니다.")
+        clean = _validate_youtube_url(url)
+        with self.lock:
+            doc = self.get_cuesheet(date, news_id, create=True)
+            doc["youtube_url"] = clean
+            return self._write_cue(doc, actor, {"action": "youtube_cue", "title": clean})
+
+    def set_item_youtube(self, date: str, news_id: str | None, item_id: str, url, actor: dict) -> dict:
+        """큐시트 항목(리포트·단신 등) 하나의 유튜브 다시보기 링크 저장·수정·삭제(빈 값).
+
+        확정·방송완료된 큐시트에서도 편집 권한자(cue.edit)는 링크만 따로 고칠 수 있다.
+        연결된 기사가 있으면 기사 상세의 `youtube_url` 에도 같은 링크가 보인다(article_youtube_url).
+        """
+        self._require_perm(actor, "cue.edit", "유튜브 링크는 데스크만 편집할 수 있습니다.")
+        clean = _validate_youtube_url(url)
+        with self.lock:
+            doc = self.get_cuesheet(date, news_id, create=True)
+            target = None
+            for it in doc["items"]:
+                if it["id"] == item_id:
+                    it["youtube_url"] = clean
+                    target = it
+                    break
+            if not target:
+                raise NotFound("큐시트 항목을 찾을 수 없습니다.")
+            return self._write_cue(doc, actor, {
+                "action": "youtube_item", "title": target.get("title", ""), "item_id": item_id})
+
+    def _cue_youtube_map(self) -> dict[str, str]:
+        """기사별 유튜브 링크 사전 — 큐시트 파일을 한 번씩만 읽어 {article_id: 가장 최근 링크} 를 만든다."""
+        out: dict[str, str] = {}
+        try:
+            names = sorted(os.listdir(self.cuesheets_dir), reverse=True)
+        except FileNotFoundError:
+            return out
+        for name in names:
+            if not (name.startswith("cue_") and name.endswith(".json")):
+                continue
+            doc = _read_json(os.path.join(self.cuesheets_dir, name), None)
+            if not isinstance(doc, dict):
+                continue
+            for it in doc.get("items") or []:
+                if not isinstance(it, dict):
+                    continue
+                aid = str(it.get("article_id") or "")
+                if not aid or aid in out:
+                    continue
+                url = youtube_replay.safe_youtube_url(it.get("youtube_url"))
+                if url:
+                    out[aid] = url
+        return out
+
+    def article_youtube_url(self, article_id: str) -> str:
+        """기사에 연결된 큐시트 항목들의 유튜브 링크 중 가장 최근 것을 찾는다(없으면 '')."""
+        article_id = str(article_id or "").strip()
+        if not article_id:
+            return ""
+        return self._cue_youtube_map().get(article_id, "")
 
     def _remove_item_from_cue(self, date: str, news_id: str, article_id: str, actor: dict) -> None:
         path = self._cue_path(date, news_id)

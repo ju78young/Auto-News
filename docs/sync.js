@@ -212,6 +212,23 @@
     async setCueEvcrClip(date, news, itemId, clip) {
       return (await this._json(`/api/cuesheets/${date}/${news}/items/${itemId}/evcr-clip`, 'POST', { clip })).cuesheet;
     },
+    /* v2.2.4 — 큐시트 전체·개별 항목 유튜브 다시보기 링크 · 채널 RSS 추천 */
+    async setCueYoutube(date, news, url) {
+      return (await this._json(`/api/cuesheets/${date}/${news}/youtube`, 'PUT', { url })).cuesheet;
+    },
+    async setCueItemYoutube(date, news, itemId, url) {
+      return (await this._json(`/api/cuesheets/${date}/${news}/items/${itemId}/youtube`, 'POST', { url })).cuesheet;
+    },
+    async youtubeFeed(refresh, channelId) {
+      const q = new URLSearchParams();
+      if (refresh) q.set('refresh', '1');
+      if (channelId) q.set('channel_id', channelId);
+      const qs = q.toString();
+      return this._json('/api/youtube/feed' + (qs ? '?' + qs : ''), 'GET');
+    },
+    async youtubeSuggest(date, news) {
+      return this._json(`/api/cuesheets/${date}/${news}/youtube-suggest`, 'GET');
+    },
     async evcrClips(refresh) { return this._json('/api/evcr/clips' + (refresh ? '?refresh=1' : ''), 'GET'); },
     async seedDemoArticles() { return this._json('/api/demo/articles/seed', 'POST', {}); },
     async clearDemoArticles() { return this._json('/api/demo/articles/clear', 'POST', {}); },
@@ -434,8 +451,28 @@
       return { user_id: l.user_id, name: l.name || '', at: l.at, mine: !!(d.session && l.user_id === d.session.id) };
     }
 
+    function ytSafeUrlLocal(raw) {
+      /* v2.2.4 — 유튜브 영상 주소만 허용(서버 youtube_replay.normalize_youtube_url 과 같은 규칙) */
+      const s = String(raw || '').trim();
+      if (!s || /\s/.test(s)) return '';
+      let u; try { u = new URL(s); } catch (e) { return ''; }
+      if (!/^https?:$/.test(u.protocol)) return '';
+      if (u.username || u.password) return '';
+      const host = u.hostname.toLowerCase().replace(/\.$/, '');
+      if (!['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be', 'youtube-nocookie.com', 'www.youtube-nocookie.com'].includes(host)) return '';
+      let vid = '';
+      if (host === 'youtu.be') { const seg = u.pathname.split('/').filter(Boolean); vid = seg[0] || ''; }
+      else if (/^\/watch$/.test(u.pathname)) vid = u.searchParams.get('v') || '';
+      else if (host.indexOf('youtube-nocookie.com') >= 0) { const m = /^\/embed\/([A-Za-z0-9_-]+)/.exec(u.pathname); vid = m ? m[1] : ''; }
+      else { const m = /^\/(?:shorts|embed|live|v)\/([A-Za-z0-9_-]+)/.exec(u.pathname); vid = m ? m[1] : ''; }
+      if (!/^[A-Za-z0-9_-]{6,20}$/.test(vid)) return '';
+      const t = (u.searchParams.get('t') || '').trim();
+      const tOk = !!t && /^(?:\d{1,2}h)?(?:\d{1,3}m)?(?:\d{1,5}s?)?$/.test(t) && /\d/.test(t);
+      return 'https://www.youtube.com/watch?v=' + vid + (tOk ? '&t=' + t.slice(0, 12) : '');
+    }
     function normalizeCue(doc) {
       let total = 0, live = 0, used = 0;
+      doc.youtube_url = ytSafeUrlLocal(doc.youtube_url);
       const cps = Number((db().settings && db().settings.read_cps) || 5.5);
       doc.items = (doc.items || []).map((it, i) => {
         const custom = !it.article_id;
@@ -450,6 +487,7 @@
           subtitles: custom ? [] : cleanSubtitles(it.subtitles),
           embargo_at: it.embargo_at || '', clip_id: it.clip_id || '', note: it.note || '',
           evcr_clip: cleanCueClip(it.evcr_clip), evcr_slot: cleanCueClip(it.evcr_clip) ? 'assigned' : 'empty',
+          youtube_url: ytSafeUrlLocal(it.youtube_url),
           anchor: it.anchor || '', body: it.body || '', breaking: !!it.breaking,
           duration_sec: Number(it.duration_sec) || 0, start_offset: live };
         o.subtitle_count = o.subtitles.length;
@@ -506,7 +544,7 @@
         anchor_excerpt: String(a.anchor || '').trim().replace(/\n/g, ' ').slice(0, 90),
         subtitle_count: (a.subtitles || []).length, embargo_at: a.embargo_at || '', plan_ref: a.plan_ref || '',
         attachment_count: (a.attachments || []).length, lock: lock || undefined,
-        is_demo: !!a.is_demo, is_sample: !!a.is_sample,
+        is_demo: !!a.is_demo, is_sample: !!a.is_sample, youtube_url: ytSafeUrlLocal(a.youtube_url),
       };
     }
     function dur(anchor, body, cps) {
@@ -915,7 +953,14 @@
       async getArticle(id) {
         const d = db(); const a = d.articles.find(x => x.id === id);
         if (!a) throw new ApiError('기사를 찾을 수 없습니다.', 404);
-        return { ...a, lock: lockOf(d, id) };
+        let yt = ytSafeUrlLocal(a.youtube_url);
+        if (!yt) {
+          for (const c of (d.cuesheets || [])) {
+            const hit = (c.items || []).find(it => it.article_id === id && ytSafeUrlLocal(it.youtube_url));
+            if (hit) { yt = ytSafeUrlLocal(hit.youtube_url); break; }
+          }
+        }
+        return { ...a, youtube_url: yt, lock: lockOf(d, id) };
       },
       async lockArticle(id) {
         const d = db(); const a = d.articles.find(x => x.id === id);
@@ -1278,6 +1323,11 @@
         if (c.locked) throw new ApiError('확정된 큐시트입니다. 잠금을 먼저 해제하세요.', 409);
         if (patch.title !== undefined) c.title = patch.title;
         if (patch.target_sec !== undefined) c.target_sec = Number(patch.target_sec) || 0;
+        if (patch.youtube_url !== undefined) {
+          const rawYt = String(patch.youtube_url || '').trim();
+          if (rawYt && !ytSafeUrlLocal(rawYt)) throw new ApiError('유튜브(youtube.com · youtu.be) 영상 주소만 넣을 수 있습니다.', 422);
+          c.youtube_url = rawYt ? ytSafeUrlLocal(rawYt) : '';
+        }
         if (patch.items) {
           c.items = patch.items.map(raw => {
             const a = d.articles.find(x => x.id === raw.article_id);
@@ -1298,7 +1348,8 @@
                          slate: raw.slate !== undefined ? String(raw.slate || '').slice(0, 6) : base.slate,
                         evcr_clip: cleanCueClip(raw.evcr_clip !== undefined ? raw.evcr_clip : base.evcr_clip),
                          fmt: raw.fmt !== undefined ? raw.fmt : (base.fmt || ''), placeholder: !!(raw.placeholder !== undefined ? raw.placeholder : base.placeholder),
-                         skipped: raw.skipped !== undefined ? !!raw.skipped : !!base.skipped };
+                         skipped: raw.skipped !== undefined ? !!raw.skipped : !!base.skipped,
+                         youtube_url: ytSafeUrlLocal(raw.youtube_url !== undefined ? raw.youtube_url : base.youtube_url) };
               }
               return null;
             }
@@ -1313,7 +1364,8 @@
                      prompter: raw.prompter !== undefined ? !!raw.prompter : base.prompter,
                      evcr_clip: cleanCueClip(raw.evcr_clip !== undefined ? raw.evcr_clip : base.evcr_clip),
                      slate: raw.slate !== undefined ? String(raw.slate || '').slice(0, 6) : base.slate,
-                     skipped: raw.skipped !== undefined ? !!raw.skipped : !!base.skipped };
+                     skipped: raw.skipped !== undefined ? !!raw.skipped : !!base.skipped,
+                     youtube_url: ytSafeUrlLocal(raw.youtube_url !== undefined ? raw.youtube_url : base.youtube_url) };
           }).filter(Boolean);
         }
         c.status = 'draft'; c.locked = false; c.updated_at = nowISO(); c.rev++;
@@ -1871,6 +1923,34 @@
         const it = c.items.find(x => x.id === itemId); if (!it) throw new ApiError('큐시트 항목을 찾을 수 없습니다.', 404);
         it.mic = ['on', 'off'].includes(mic) ? mic : '';
         c.updated_at = nowISO(); c.rev++; save(d); return normalizeCue(c);
+      },
+      /* v2.2.4 — 유튜브 다시보기 링크(전체·항목) · 채널 RSS는 PC 서버에서만 직접 가져온다 */
+      async setCueYoutube(date, news, url) {
+        mustAdmin(); const d = db(); const c = await this._cue(date, news, true);
+        const rawYt = String(url || '').trim();
+        if (rawYt && !ytSafeUrlLocal(rawYt)) throw new ApiError('유튜브(youtube.com · youtu.be) 영상 주소만 넣을 수 있습니다.', 422);
+        c.youtube_url = rawYt ? ytSafeUrlLocal(rawYt) : '';
+        c.updated_at = nowISO(); c.rev++; save(d); return normalizeCue(c);
+      },
+      async setCueItemYoutube(date, news, itemId, url) {
+        mustAdmin(); const d = db(); const c = await this._cue(date, news, true);
+        const it = c.items.find(x => x.id === itemId); if (!it) throw new ApiError('큐시트 항목을 찾을 수 없습니다.', 404);
+        const rawYt = String(url || '').trim();
+        if (rawYt && !ytSafeUrlLocal(rawYt)) throw new ApiError('유튜브(youtube.com · youtu.be) 영상 주소만 넣을 수 있습니다.', 422);
+        it.youtube_url = rawYt ? ytSafeUrlLocal(rawYt) : '';
+        if (it.article_id) {
+          const a = d.articles.find(x => x.id === it.article_id);
+          if (a) a.youtube_url = it.youtube_url;
+        }
+        c.updated_at = nowISO(); c.rev++; save(d); return normalizeCue(c);
+      },
+      async youtubeFeed() {
+        return { ok: false, channel_id: '', videos: [], count: 0, cached: false,
+          message: '브라우저(데모·클라우드) 모드에서는 유튜브 채널 RSS를 직접 가져올 수 없습니다. PC 서버에서 사용해 주세요.' };
+      },
+      async youtubeSuggest() {
+        return { ok: false, channel_id: '', videos_count: 0, broadcast: [], items: [],
+          message: '브라우저(데모·클라우드) 모드에서는 유튜브 채널 RSS를 직접 가져올 수 없습니다. PC 서버에서 사용해 주세요.' };
       },
       async seedDemoArticles() { throw new ApiError('테스트 기사 채우기는 PC 서버(관리자)에서만 됩니다.', 400); },
       async clearDemoArticles() { throw new ApiError('테스트 기사 비우기는 PC 서버(관리자)에서만 됩니다.', 400); },

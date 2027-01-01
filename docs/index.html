@@ -374,6 +374,9 @@
         </div>
       </div>
 
+      <!-- v2.2.4 — 방송 종료 후 유튜브 다시보기: 전체 방송 링크 · 항목별 ▶ 배지 · 채널 RSS 추천 -->
+      <div id="cue-yt-bar" class="cue-yt-bar no-print" role="region" aria-label="유튜브 다시보기"></div>
+
       <div class="docker">
         <aside class="picker" id="cue-pool">
           <div class="picker-head">
@@ -783,6 +786,18 @@
             <button type="button" class="btn tiny" id="set-save-basic">저장</button>
           </div>
           <p class="hint tiny">기본 330자/분(5.5자/초 · 한국어 아나운서 평균). 소요시간 = (앵커+본문 공백 제외 글자수) ÷ 낭독 속도, 올림.</p>
+        </div>
+
+        <!-- v2.2.4 — 유튜브 다시보기 채널 RSS(API 키·비용 없음) -->
+        <div class="panel" id="panel-youtube">
+          <h2 class="h2">유튜브 다시보기</h2>
+          <p class="hint">방송이 끝난 뒤 큐시트·항목에 유튜브 다시보기 링크를 달 수 있습니다. 채널 ID를 저장하면 최근 영상 15개를 가져와 제목이 같은 항목을 <b>정확 일치</b>로 먼저 추천합니다(자동 저장 없음 · [적용]을 눌러야 저장).</p>
+          <div class="row">
+            <label class="field inline grow"><span>유튜브 채널 ID (선택 · UC + 22자)</span><input id="set-youtube-channel" placeholder="예: UCxxxxxxxxxxxxxxxxxxxxxx" autocapitalize="off" spellcheck="false"></label>
+            <button type="button" class="btn tiny primary" id="set-youtube-save">저장</button>
+            <button type="button" class="btn tiny" id="set-youtube-test">최근 영상 확인</button>
+          </div>
+          <p id="set-youtube-result" class="hint tiny"></p>
         </div>
 
         <div class="panel">
@@ -1657,6 +1672,41 @@
       <button type="button" class="btn tiny danger" id="b4-row-del">빼기</button>
       <button type="button" class="btn tiny ghost" id="b4-row-close2">닫기</button>
       <button type="button" class="btn tiny primary" id="b4-row-save">저장</button>
+    </footer>
+  </div>
+</div>
+
+<div id="yt-link-modal" class="modal picker-modal hidden" role="dialog" aria-modal="true" aria-labelledby="yt-link-title">
+  <div class="modal-card yt-modal-card">
+    <header class="picker-head-row">
+      <div class="picker-title"><span id="yt-link-title">유튜브 다시보기 링크</span><span id="yt-link-sub" class="hint tiny"></span></div>
+      <button type="button" class="btn tiny ghost" id="yt-link-close">✕ 닫기</button>
+    </header>
+    <div class="yt-modal-body">
+      <label class="field"><span>유튜브 주소 (youtube.com · youtu.be 영상 주소)</span>
+        <input id="yt-link-input" type="url" placeholder="https://www.youtube.com/watch?v=… 또는 https://youtu.be/…" autocapitalize="off" spellcheck="false"></label>
+      <p id="yt-link-hint" class="hint tiny">유튜브 영상 주소만 저장됩니다. 타임스탬프(t=120)는 그대로 보존합니다.</p>
+    </div>
+    <footer class="picker-foot">
+      <button type="button" class="btn tiny danger" id="yt-link-remove">링크 삭제</button>
+      <span class="spacer"></span>
+      <button type="button" class="btn tiny ghost" id="yt-link-cancel">취소</button>
+      <button type="button" class="btn tiny primary" id="yt-link-save">저장</button>
+    </footer>
+  </div>
+</div>
+
+<div id="yt-suggest-modal" class="modal picker-modal hidden" role="dialog" aria-modal="true" aria-labelledby="yt-suggest-title">
+  <div class="modal-card yt-suggest-card">
+    <header class="picker-head-row">
+      <div class="picker-title"><span id="yt-suggest-title">유튜브 채널에서 다시보기 가져오기</span><span id="yt-suggest-sub" class="hint tiny">최근 영상과 제목을 비교한 추천 후보 — [적용]을 눌러야 저장됩니다</span></div>
+      <button type="button" class="btn tiny ghost" id="yt-suggest-close">✕ 닫기</button>
+    </header>
+    <div id="yt-suggest-body" class="yt-suggest-body"></div>
+    <footer class="picker-foot">
+      <span id="yt-suggest-foot" class="hint tiny"></span><span class="spacer"></span>
+      <button type="button" class="btn tiny" id="yt-suggest-refresh">새로고침</button>
+      <button type="button" class="btn tiny ghost" id="yt-suggest-close2">닫기</button>
     </footer>
   </div>
 </div>
