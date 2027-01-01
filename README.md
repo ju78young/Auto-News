@@ -6,6 +6,12 @@
 기사·큐시트·공지는 **Supabase 클라우드 DB(메인)** 또는 **구글 드라이브**와 양방향 동기화되고,
 전산실 중계서버에는 **로컬 SQLite 캐시**(기본 12초 주기, 5~300초 설정)를 두어 오프라인에서도 그대로 동작합니다.
 
+> **v2.2.4 새 기능 — 방송 종료 후 유튜브 다시보기(전체·항목별 링크) · 채널 RSS 제목 매칭 자동 추천 · 기사 연계**
+> · **큐시트 유튜브 다시보기 링크 (전체 · 항목별)** — 큐시트 상단 `▶ 유튜브 다시보기` 바에서 방송 전체 다시보기 주소를 저장하고, 항목마다 `▶` 배지로 그 기사의 영상 링크를 답니다. 링크 모달에서 저장·수정·삭제하며 확정·방송완료된 큐시트에서도 편집 권한자는 고칠 수 있습니다. `youtube.com`·`youtu.be` 등 유튜브 영상 주소만 허용하고(`javascript:`·`data:`·다른 도메인 차단, `t=` 시작 시간 보존) 서버 `youtube_replay.py` 와 화면이 같은 규칙을 씁니다.
+> · **채널 RSS 제목 매칭 자동 추천** — 설정에 채널 ID(`UC` + 22자)를 넣으면 서버가 공식 YouTube RSS만 요청(SSRF 차단 · 6초 타임아웃 · 최근 15개)해 제목을 비교합니다. 말머리 `[단독]`·`[속보]`·`(영상)` 과 채널 꼬리말 `| UBC 뉴스` 를 지운 뒤 **정확 일치(1순위)** → 없을 때만 포함·토큰 유사도 순으로 추천하고, 추천은 후보만 보여 주며 **`[적용]`을 눌러야 저장**됩니다(자동 덮어쓰기 없음).
+> · **기사 연계 · 화면 반영** — 기사 상세의 `youtube_url` 로 연결되어 기사 미리보기·편집 미리보기·B4 패널·우클릭 메뉴·설정에 반영되고, 큐시트 전체 링크·항목 링크·채널 ID는 SQLite·Supabase JSON 에 함께 저장됩니다. 라이트/다크·모바일 390px 대응.
+> · **테스트** — `tests/test_v224_youtube_replay.py` 31건(URL·채널 ID 검증, RSS 파싱, 제목 매칭, Store·Live API·정적 검사) 추가 — 전체 **333 passed / 0 failed**.
+
 > **v2.2.3 새 기능 — 템플릿 메뉴 복구 · 로컬 제어 API CSRF 방어 · Android 브리지/업데이트 검증 · 릴리즈 서명 분리**
 > · **템플릿 메뉴 복구** — 기사 화면 `템플릿 ▾` 가 "불러오는 중…" 에서 멈추던 버그를 고쳤습니다(`API.listTemplates` 호출, 실패하면 안내 문구). 서버·데모 모두 기본 템플릿 5개가 뜨고 하나를 누르면 새 기사가 그 템플릿으로 열립니다.
 > · **로컬 제어 API CSRF 방어** — `/api/shutdown` · `/api/startup` · `/api/open-window` 는 `Content-Type: application/json` 이 아니면 415, `Sec-Fetch-Site: cross-site` 나 다른 `Origin` 은 403으로 거부합니다. 관리자 토큰 · 로컬 실행기 헤더(`X-NewsDesk-Launcher`) · 같은 출처(same-origin) 요청 중 하나여야 실행되며, 데스크 화면의 [서버 완전 종료]와 실행기의 옛 서버 교체는 그대로 동작합니다.
@@ -290,7 +296,7 @@
 - **구글 드라이브 백업** — 폰이 사내망 밖일 때 작성 내용을 내 드라이브(앱 전용 공간)에 백업/복원.
   구글 클라이언트 ID는 PC와 같은 값(데스크톱 앱 유형)을 앱 설정에 붙여 넣으면 됩니다.
 - **자동 업데이트** — 앱 안 [업데이트 확인] → 새 APK 내려받기 → 안드로이드 설치 화면
-- 빌드: `python3 android/build_apk.py --version 2.2.3` (JDK17 + Android SDK 필요)
+- 빌드: `python3 android/build_apk.py --version 2.2.4` (JDK17 + Android SDK 필요)
   `NEWSDESK_GOOGLE_CLIENT_ID` 환경변수나 `android/oauth.properties` 로 클라이언트 ID를 넣으면
   앱에 기본값으로 들어갑니다(코드·깃에는 남지 않음).
 - **릴리즈 서명**: release 빌드는 `NEWSDESK_KEYSTORE_PATH`·`NEWSDESK_KEYSTORE_PASSWORD`·`NEWSDESK_KEY_ALIAS`·`NEWSDESK_KEY_PASSWORD`(환경변수 또는 Gradle 속성)가 필요하며, 없으면 빌드가 설정 오류로 멈춥니다. 로컬 시험용으로만 `--allow-debug-signing`(`-PallowDebugSigning=true`)을 쓸 수 있습니다. 키스토어·비밀번호는 커밋하지 않습니다 — 자세한 절차는 `android/README.md`.
@@ -536,13 +542,13 @@ Playwright 실행에는 브라우저 라이브러리가 필요합니다(Linux �
 
 ```bash
 # 포터블 ZIP (파이썬 런타임 포함)
-python3 desktop/build_pc.py --version 2.2.3
+python3 desktop/build_pc.py --version 2.2.4
 
 # 개인용(로고 미리 적용) — 공개 배포물에는 절대 포함하지 않음
-python3 desktop/build_pc.py --version 2.2.3 --brand-logo path/to/logo.png --personal
+python3 desktop/build_pc.py --version 2.2.4 --brand-logo path/to/logo.png --personal
 
 # Windows 설치파일 (NSIS 필요)
-python3 desktop/build_setup.py --version 2.2.3
+python3 desktop/build_setup.py --version 2.2.4
 ```
 
 릴리즈 자산 이름 규칙: `NewsDesk_Portable_v<버전>.zip`, `NewsDesk_Setup_v<버전>.exe`

@@ -127,7 +127,7 @@ class StaticV220Test(unittest.TestCase):
         srv = open(os.path.join(ROOT, "desktop", "server.py"), encoding="utf-8").read()
         for needle in ("import ai_search", "self.ai_search = ai_search_mod.AISearch",
                        "/api/articles/search/smart", "/api/ai/status", "items/batch",
-                       "api_cue_add_batch", "VERSION = \"2.2.3\""):
+                       "api_cue_add_batch", "VERSION = \"2.2.4\""):
             self.assertIn(needle, srv, needle)
         st = open(os.path.join(ROOT, "desktop", "store.py"), encoding="utf-8").read()
         for needle in ('CG_STATUSES = ["요청", "작업중", "완료", "확인"]',
@@ -146,7 +146,7 @@ class StaticV220Test(unittest.TestCase):
                        '방금 저장한 기사에 필요한 CG 작업이 있나요?', 'id="cgp-skip"', 'id="cgp-mute"',
                        'id="cg-note-modal"', 'id="cgn-text"', 'id="pick-batch-bar"', 'id="pick-batch-go"',
                        'id="pick-batch-clear"', 'data-cg-status="작업중"', 'data-cg-status="확인"',
-                       '<option value="cg">CG 담당</option>', '?v=2.2.3'):
+                       '<option value="cg">CG 담당</option>', '?v=2.2.4'):
             self.assertIn(needle, idx, needle)
         js = read_doc("app.js")
         for needle in ("async function loadAiStatus", "API.smartSearch", "AI 연결됨", "스마트 FTS5 검색",

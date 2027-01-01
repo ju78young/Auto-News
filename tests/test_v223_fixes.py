@@ -7,7 +7,7 @@
   · L-3: 서버 로그 ?token= 가림 · 로그아웃 시 SSE 닫힘·재연결 스팸 없음
   · L-4: 같은 접두사의 형제 폴더(docs_backup) 경로 차단
   · L-5: /api/users/public 최소 필드(id·name·role·active)만 반환
-  · L-7/L-9: 문서 제목 v2.2.3 · 빈 줄 CTA '더블클릭으로 기사 선택'
+  · L-7/L-9: 문서 제목 v2.2.4 · 빈 줄 CTA '더블클릭으로 기사 선택'
 
   LD_LIBRARY_PATH=/workspace/pwlibs/lib python3 -m pytest tests/test_v223_fixes.py -q
 """
@@ -139,9 +139,9 @@ class StaticV223Test(unittest.TestCase):
 
     def test_02_l7_l9_texts(self):
         idx = read_doc("index.html")
-        self.assertIn("통합 보도정보시스템 v2.2.3", idx)
+        self.assertIn("통합 보도정보시스템 v2.2.4", idx)
         self.assertNotIn("통합 보도정보시스템 v2.1", idx)
-        self.assertIn("<title>UBC 울산방송 통합 보도정보시스템 v2.2.3", idx)
+        self.assertIn("<title>UBC 울산방송 통합 보도정보시스템 v2.2.4", idx)
         app = read_doc("app.js")
         self.assertIn('<span class="slot-cta">더블클릭으로 기사 선택</span>', app)
         self.assertNotIn("＋ 기사 선택", app)
@@ -212,8 +212,8 @@ class StaticV223Test(unittest.TestCase):
         for key in ("NEWSDESK_KEYSTORE_PATH", "NEWSDESK_KEYSTORE_PASSWORD",
                     "NEWSDESK_KEY_ALIAS", "NEWSDESK_KEY_PASSWORD", "allowDebugSigning", "GradleException"):
             self.assertIn(key, gradle, key)
-        self.assertIn("?: \"2.2.3\"", gradle)
-        self.assertIn("?: \"23\"", gradle)
+        self.assertIn("?: \"2.2.4\"", gradle)
+        self.assertIn("?: \"24\"", gradle)
         # release 블록이 무조건 디버그 키를 쓰지 않는다
         rel = gradle[gradle.index("release {"):]
         rel = rel[:rel.index("proguardFiles")]
@@ -235,18 +235,18 @@ class StaticV223Test(unittest.TestCase):
         self.assertIn('X-NewsDesk-Launcher', launcher)
 
     def test_08_version_2_2_3_consistent(self):
-        self.assertEqual(server_mod.VERSION, "2.2.3")
-        for rel, needle in (("desktop/build_pc.py", 'default="2.2.3"'),
-                            ("desktop/build_setup.py", 'default="2.2.3"'),
-                            ("android/build_apk.py", 'default="2.2.3"'),
-                            ("android/build_apk.py", 'default="23"')):
+        self.assertEqual(server_mod.VERSION, "2.2.4")
+        for rel, needle in (("desktop/build_pc.py", 'default="2.2.4"'),
+                            ("desktop/build_setup.py", 'default="2.2.4"'),
+                            ("android/build_apk.py", 'default="2.2.4"'),
+                            ("android/build_apk.py", 'default="24"')):
             src = open(os.path.join(ROOT, rel), encoding="utf-8").read()
             self.assertIn(needle, src, rel)
         idx = read_doc("index.html")
         for asset in ("styles_v2.css", "print.css", "print_v2.css", "sync.js", "app.js"):
-            self.assertIn(f"{asset}?v=2.2.3", idx, asset)
+            self.assertIn(f"{asset}?v=2.2.4", idx, asset)
         for doc in ("prompter.html", "viewer.html", "print.html"):
-            self.assertIn("?v=2.2.3", read_doc(doc), doc)
+            self.assertIn("?v=2.2.4", read_doc(doc), doc)
 
 
 # ═══════════════════════════════════════════════════════════════════
